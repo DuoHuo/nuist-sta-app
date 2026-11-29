@@ -111,9 +111,24 @@ class _CampusMapPageState extends State<CampusMapPage>
   bool _placeLoading = false;
   String? _searchError;
   String? _placeError;
-  String get _style => widget.styleUrl.trim().isNotEmpty
-      ? widget.styleUrl
-      : _campus.styleString ?? '';
+  Uri? _proxyOrigin;
+  bool _proxyPending = false;
+  int _proxyRevision = 0;
+  CampusMapResourceProxySource? get _proxySource =>
+      widget.source is CampusMapResourceProxySource
+      ? widget.source as CampusMapResourceProxySource
+      : null;
+  String get _style {
+    final raw = widget.styleUrl.trim().isNotEmpty
+        ? widget.styleUrl
+        : _campus.styleString ?? '';
+    if (raw.isEmpty) return '';
+    final proxy = _proxySource;
+    if (proxy == null) return raw;
+    if (_proxyPending) return '';
+    return proxy.rewriteStyleForProxy(raw, proxyOrigin: _proxyOrigin);
+  }
+
   CampusMapRemoteSource? get _remote => widget.source is CampusMapRemoteSource
       ? widget.source as CampusMapRemoteSource
       : null;
@@ -168,8 +183,31 @@ class _CampusMapPageState extends State<CampusMapPage>
       ..onFirstFailure = _showShuttleToast;
     _search.addListener(_searchChanged);
     _sheet.addListener(_sheetChanged);
+    unawaited(_ensureProxy());
     unawaited(_loadCampus());
     unawaited(_loadWeekClasses());
+  }
+
+  Future<void> _ensureProxy() async {
+    final proxy = _proxySource;
+    final revision = ++_proxyRevision;
+    if (proxy == null) {
+      _proxyOrigin = null;
+      _proxyPending = false;
+      return;
+    }
+    _proxyPending = true;
+    try {
+      final origin = await proxy.ensureResourceProxy();
+      if (!mounted || revision != _proxyRevision) return;
+      setState(() {
+        _proxyOrigin = origin;
+        _proxyPending = false;
+      });
+    } catch (_) {
+      if (!mounted || revision != _proxyRevision) return;
+      setState(() => _proxyPending = false);
+    }
   }
 
   @override
@@ -471,6 +509,7 @@ class _CampusMapPageState extends State<CampusMapPage>
     if (oldWidget.source != widget.source) {
       _clearSelection();
       _campus = const CampusMapSnapshot();
+      unawaited(_ensureProxy());
       unawaited(_loadCampus());
     }
   }

@@ -14,6 +14,7 @@ import '../../core/logging/diagnostic_error.dart';
 import '../../core/network/web_diagnostics.dart';
 import 'campus_building_model.dart';
 import 'campus_map_api.dart';
+import 'campus_map_source.dart';
 import 'campus_map_widgets.dart';
 
 /// Kept in both building details and indoor mode, independent of navigation.
@@ -187,6 +188,9 @@ class _CampusBuildingModelPageState extends State<CampusBuildingModelPage> {
       widget.buildingId,
       levelIndex: _levelIndex,
     );
+    final proxy = widget.source is CampusMapResourceProxySource
+        ? widget.source as CampusMapResourceProxySource
+        : null;
     final supported =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
@@ -232,6 +236,15 @@ class _CampusBuildingModelPageState extends State<CampusBuildingModelPage> {
                   ? _ModelWebView(
                       key: ValueKey('$uri#$_attempt'),
                       uri: uri,
+                      resolveLoadUri: proxy == null
+                          ? null
+                          : (canonical) async {
+                              final origin = await proxy.ensureResourceProxy();
+                              return proxy.rewriteResourceUri(
+                                canonical,
+                                proxyOrigin: origin,
+                              );
+                            },
                       onRetry: () => setState(() => _attempt++),
                     )
                   : _ViewerMessage(
@@ -250,8 +263,14 @@ class _CampusBuildingModelPageState extends State<CampusBuildingModelPage> {
 }
 
 class _ModelWebView extends StatefulWidget {
-  const _ModelWebView({super.key, required this.uri, required this.onRetry});
+  const _ModelWebView({
+    super.key,
+    required this.uri,
+    this.resolveLoadUri,
+    required this.onRetry,
+  });
   final Uri uri;
+  final Future<Uri> Function(Uri canonical)? resolveLoadUri;
   final VoidCallback onRetry;
 
   @override
@@ -278,6 +297,10 @@ class _ModelWebViewState extends State<_ModelWebView> {
 
   Future<void> _initialize() async {
     try {
+      final loadUri = widget.resolveLoadUri == null
+          ? widget.uri
+          : await widget.resolveLoadUri!(widget.uri);
+      if (!mounted) return;
       final controller = WebViewController();
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       final diagnostics = _diagnostics = WebDiagnostics(
@@ -325,8 +348,8 @@ class _ModelWebViewState extends State<_ModelWebView> {
             return target != null &&
                     target.hasAuthority &&
                     (target.scheme == 'http' || target.scheme == 'https') &&
-                    target.origin == widget.uri.origin &&
-                    target.path == widget.uri.path
+                    target.origin == loadUri.origin &&
+                    target.path == loadUri.path
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent;
           },
@@ -336,7 +359,7 @@ class _ModelWebViewState extends State<_ModelWebView> {
           },
           onHttpError: (error) {
             diagnostics.httpError(error);
-            if (error.request?.uri.toString() == widget.uri.toString()) {
+            if (error.request?.uri.toString() == loadUri.toString()) {
               _fail('三维查看页面请求失败（HTTP ${error.response?.statusCode ?? '未知'}）');
             }
           },
@@ -344,7 +367,7 @@ class _ModelWebViewState extends State<_ModelWebView> {
       );
       if (!mounted) return;
       setState(() => _controller = controller);
-      await controller.loadRequest(widget.uri);
+      await controller.loadRequest(loadUri);
     } catch (error, stackTrace) {
       _fail('无法启动三维查看页面，请重试或复制链接到浏览器打开', error: error, stackTrace: stackTrace);
     }

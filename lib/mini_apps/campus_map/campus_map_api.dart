@@ -1,17 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
+import '../../core/auth/campus_transport.dart';
+import '../../core/auth/portal_exceptions.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/diagnostic_error.dart';
 import '../../core/logging/http_diagnostics.dart';
-import '../../core/auth/campus_transport.dart';
 import 'campus_building_model.dart';
 import 'campus_map_data.dart';
 import 'campus_map_photos.dart';
+import 'campus_map_proxy.dart';
 import 'campus_map_resources.dart';
 import 'campus_map_source.dart';
 
@@ -60,7 +63,8 @@ class CampusMapApi
         CampusMapSource,
         CampusMapRemoteSource,
         CampusBuildingModelSource,
-        CampusBuildingPhotosSource {
+        CampusBuildingPhotosSource,
+        CampusMapResourceProxySource {
   CampusMapApi({
     String? baseUrl,
     Dio? dio,
@@ -82,12 +86,90 @@ class CampusMapApi
   final Dio _dio;
   final bool _ownsDio;
   bool _closed = false;
+  CampusMapProxy? _proxy;
+  Future<Uri?>? _proxyFuture;
+  Uri? _proxyOrigin;
   final Map<String, CampusPlace> _places = {};
   final Map<String, Map<String, dynamic>> _buildingDetails = {};
   final Map<(String, String), CampusFloorSnapshot> _floors = {};
 
   @override
   bool get isConfigured => _baseUrl.isNotEmpty;
+
+  @override
+  Future<Uri?> ensureResourceProxy() {
+    if (!isConfigured || kIsWeb || _closed) {
+      return Future.value(null);
+    }
+    final cached = _proxyOrigin;
+    if (cached != null) return Future.value(cached);
+    final pending = _proxyFuture;
+    if (pending != null) return pending;
+
+    final Uri upstreamRoot;
+    try {
+      upstreamRoot = _serverRoot;
+    } on CampusMapApiException {
+      return Future.value(null);
+    }
+
+    late final Future<Uri?> future;
+    future = () async {
+      final proxy = CampusMapProxy(dio: _dio, upstreamOrigin: upstreamRoot);
+      try {
+        final origin = await proxy.start();
+        if (_closed) {
+          await proxy.close();
+          return null;
+        }
+        _proxy = proxy;
+        _proxyOrigin = origin;
+        return origin;
+      } catch (error, stackTrace) {
+        _log.warning(
+          'proxy.start_failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
+        await proxy.close();
+        if (identical(_proxyFuture, future)) {
+          _proxyFuture = null;
+        }
+        return null;
+      }
+    }();
+    return _proxyFuture = future;
+  }
+
+  @override
+  Uri rewriteResourceUri(Uri uri, {Uri? proxyOrigin}) {
+    final effective = proxyOrigin ?? _proxyOrigin;
+    if (effective == null || !isConfigured) return uri;
+    try {
+      return CampusMapProxy.rewriteUri(
+        uri,
+        upstreamOrigin: _serverRoot,
+        proxyOrigin: effective,
+      );
+    } on CampusMapApiException {
+      return uri;
+    }
+  }
+
+  @override
+  String rewriteStyleForProxy(String styleString, {Uri? proxyOrigin}) {
+    final effective = proxyOrigin ?? _proxyOrigin;
+    if (effective == null || !isConfigured) return styleString;
+    try {
+      return CampusMapProxy.rewriteStyleJson(
+        styleString,
+        upstreamOrigin: _serverRoot,
+        proxyOrigin: effective,
+      );
+    } on CampusMapApiException {
+      return styleString;
+    }
+  }
 
   String _url(String path) =>
       '$_baseUrl${_baseUrl.endsWith('/api/v1') ? '' : '/api/v1'}$path';
@@ -212,6 +294,26 @@ class CampusMapApi
       }
       return _object(body['data']);
     } on DioException catch (error, stackTrace) {
+      final credentialError = _findError<PortalCredentialError>(error);
+      if (credentialError != null) {
+        throw CampusMapApiException(
+          '未连接校园网时需先绑定统一门户以启用内置校园 VPN',
+          code: 'vpn_credential_missing',
+          stage: 'request.vpn_auth',
+          cause: credentialError,
+          causeStackTrace: stackTrace,
+        );
+      }
+      final networkError = _findError<PortalNetworkError>(error);
+      if (networkError?.code == 'request_preparation_timeout') {
+        throw CampusMapApiException(
+          '校园 VPN 连接超时，请检查网络后重试',
+          code: 'request_preparation_timeout',
+          stage: 'request.vpn_prepare',
+          cause: networkError,
+          causeStackTrace: stackTrace,
+        );
+      }
       Map<String, dynamic>? body;
       try {
         body = await _responseObject(error.response?.data);
@@ -719,7 +821,25 @@ class CampusMapApi
   void close() {
     if (_closed) return;
     _closed = true;
+    final proxy = _proxy;
+    _proxy = null;
+    _proxyOrigin = null;
+    _proxyFuture = null;
+    if (proxy != null) unawaited(proxy.close());
     if (_ownsDio) _dio.close(force: true);
+  }
+
+  static T? _findError<T extends Object>(Object? root) {
+    Object? current = root;
+    for (var depth = 0; depth < 8 && current != null; depth++) {
+      if (current is T) return current;
+      current = switch (current) {
+        DioException(:final error) => error,
+        DiagnosticError(:final cause) => cause,
+        _ => null,
+      };
+    }
+    return null;
   }
 
   /// 内置样式（assets/map/campus_style.json，服务器样式的打包副本）。服务器给了

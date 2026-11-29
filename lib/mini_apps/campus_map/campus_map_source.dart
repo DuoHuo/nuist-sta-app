@@ -122,6 +122,21 @@ abstract interface class CampusMapRemoteSource {
   });
 }
 
+/// 可将地图静态资源（底图瓦片、字形、精灵图、实拍图片、三维模型页）通过本地代理
+/// 路由到校园传输层（含内置 VPN）的能力接口。
+abstract interface class CampusMapResourceProxySource {
+  /// 启动（或复用已启动的）本地代理，返回代理根地址（如 `http://127.0.0.1:54321`）。
+  /// 未配置或当前平台不支持时返回 null。
+  Future<Uri?> ensureResourceProxy();
+
+  /// 将与地图后端同源的单个地址改写为本地代理地址；非同源或代理未就绪时原样返回。
+  Uri rewriteResourceUri(Uri uri, {Uri? proxyOrigin});
+
+  /// 将 MapLibre 样式 JSON 中同源的 tiles/sprite/glyphs/data 地址改写为本地代理地址。
+  /// 代理未就绪或 JSON 无法解析时原样返回。
+  String rewriteStyleForProxy(String styleString, {Uri? proxyOrigin});
+}
+
 class UnconfiguredCampusMapSource implements CampusMapSource {
   const UnconfiguredCampusMapSource();
   @override

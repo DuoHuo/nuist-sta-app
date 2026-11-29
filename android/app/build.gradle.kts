@@ -219,6 +219,7 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
             $mapDomain
                     $shuttleDomains
                     <domain includeSubdomains="false">duohuo.org.cn</domain>
+                    <domain includeSubdomains="false">127.0.0.1</domain>
                 </domain-config>
             </network-security-config>
             """.trimIndent()

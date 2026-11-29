@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/logging/app_log.dart';
 import 'campus_map_photos.dart';
+import 'campus_map_source.dart';
 import 'campus_map_widgets.dart';
 
 /// 实拍图片浏览页：先看缩略图网格，点开进入大图左右翻页（百度地图式）。
@@ -15,12 +16,14 @@ class CampusPhotoGalleryPage extends StatefulWidget {
     required this.buildingId,
     required this.buildingName,
     this.initialPhotos = const [],
+    this.resolveImageUrl,
   });
 
   final CampusBuildingPhotosSource? source;
   final String buildingId;
   final String buildingName;
   final List<CampusPhoto> initialPhotos;
+  final String Function(String url)? resolveImageUrl;
 
   @override
   State<CampusPhotoGalleryPage> createState() => _CampusPhotoGalleryPageState();
@@ -33,11 +36,45 @@ class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
   late List<CampusPhoto> _photos = widget.initialPhotos;
   bool _loading = false;
   String? _error;
+  Uri? _proxyOrigin;
 
   @override
   void initState() {
     super.initState();
-    if (_photos.isEmpty) _load();
+    if (_photos.isEmpty) {
+      _load();
+    } else if (widget.resolveImageUrl == null &&
+        widget.source is CampusMapResourceProxySource) {
+      unawaited(_ensureProxy());
+    }
+  }
+
+  Future<void> _ensureProxy() async {
+    final source = widget.source;
+    if (source is! CampusMapResourceProxySource) return;
+    final proxy = source as CampusMapResourceProxySource;
+    try {
+      final origin = await proxy.ensureResourceProxy();
+      if (!mounted || origin == _proxyOrigin) return;
+      setState(() => _proxyOrigin = origin);
+    } catch (_) {
+      // 代理启动失败时回退直连地址。
+    }
+  }
+
+  String _resolveUrl(String url) {
+    final resolver = widget.resolveImageUrl;
+    if (resolver != null) return resolver(url);
+    final source = widget.source;
+    if (source case final CampusMapResourceProxySource proxy) {
+      final parsed = Uri.tryParse(url);
+      if (parsed != null) {
+        return proxy
+            .rewriteResourceUri(parsed, proxyOrigin: _proxyOrigin)
+            .toString();
+      }
+    }
+    return url;
   }
 
   Future<void> _load() async {
@@ -51,13 +88,21 @@ class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
       _error = null;
     });
     try {
-      final photos = await _log.operation(
+      final proxyFuture = source is CampusMapResourceProxySource
+          ? (source as CampusMapResourceProxySource)
+                .ensureResourceProxy()
+                .catchError((Object _) => null)
+          : Future<Uri?>.value(null);
+      final photosFuture = _log.operation(
         'photos.load',
         () => source.loadBuildingPhotos(widget.buildingId),
         resultFields: (items) => {'count': items.length},
       );
+      final origin = await proxyFuture;
+      final photos = await photosFuture;
       if (!mounted) return;
       setState(() {
+        _proxyOrigin = origin;
         _photos = photos;
         _loading = false;
       });
@@ -77,6 +122,7 @@ class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
           photos: _photos,
           initialIndex: index,
           buildingName: widget.buildingName,
+          resolveImageUrl: _resolveUrl,
         ),
       ),
     );
@@ -176,7 +222,7 @@ class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
             borderRadius: BorderRadius.circular(12),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: _PhotoImage(photo: photo),
+              child: _PhotoImage(photo: photo, resolveImageUrl: _resolveUrl),
             ),
           ),
         );
@@ -192,11 +238,13 @@ class CampusPhotoViewerPage extends StatefulWidget {
     required this.photos,
     required this.buildingName,
     this.initialIndex = 0,
+    this.resolveImageUrl,
   });
 
   final List<CampusPhoto> photos;
   final String buildingName;
   final int initialIndex;
+  final String Function(String url)? resolveImageUrl;
 
   @override
   State<CampusPhotoViewerPage> createState() => _CampusPhotoViewerPageState();
@@ -253,6 +301,7 @@ class _CampusPhotoViewerPageState extends State<CampusPhotoViewerPage> {
                   child: _PhotoImage(
                     photo: widget.photos[index],
                     fit: BoxFit.contain,
+                    resolveImageUrl: widget.resolveImageUrl,
                   ),
                 ),
               ),
@@ -279,16 +328,22 @@ class _CampusPhotoViewerPageState extends State<CampusPhotoViewerPage> {
 }
 
 class _PhotoImage extends StatelessWidget {
-  const _PhotoImage({required this.photo, this.fit = BoxFit.cover});
+  const _PhotoImage({
+    required this.photo,
+    this.fit = BoxFit.cover,
+    this.resolveImageUrl,
+  });
   final CampusPhoto photo;
   final BoxFit fit;
+  final String Function(String url)? resolveImageUrl;
 
   @override
   Widget build(BuildContext context) {
     final colors = MapPalette.of(context);
+    final effectiveUrl = resolveImageUrl?.call(photo.url) ?? photo.url;
     return LayoutBuilder(
       builder: (context, constraints) {
-        ImageProvider provider = NetworkImage(photo.url);
+        ImageProvider provider = NetworkImage(effectiveUrl);
         if (fit == BoxFit.cover &&
             constraints.hasBoundedWidth &&
             constraints.hasBoundedHeight) {
@@ -359,6 +414,8 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
   List<CampusPhoto> _photos = const [];
   bool _loading = false;
   String? _error;
+  Uri? _proxyOrigin;
+  int _revision = 0;
 
   @override
   void initState() {
@@ -372,11 +429,26 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
     if (oldWidget.buildingId != widget.buildingId ||
         oldWidget.source != widget.source) {
       _photos = const [];
+      _proxyOrigin = null;
       unawaited(_load());
     }
   }
 
+  String _resolveUrl(String url) {
+    final source = widget.source;
+    if (source case final CampusMapResourceProxySource proxy) {
+      final parsed = Uri.tryParse(url);
+      if (parsed != null) {
+        return proxy
+            .rewriteResourceUri(parsed, proxyOrigin: _proxyOrigin)
+            .toString();
+      }
+    }
+    return url;
+  }
+
   Future<void> _load() async {
+    final revision = ++_revision;
     final source = widget.source;
     if (source == null) {
       setState(() => _error = '当前地图服务未提供实拍图片');
@@ -387,14 +459,22 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
       _error = null;
     });
     try {
-      final photos = await source.loadBuildingPhotos(widget.buildingId);
-      if (!mounted) return;
+      final proxyFuture = source is CampusMapResourceProxySource
+          ? (source as CampusMapResourceProxySource)
+                .ensureResourceProxy()
+                .catchError((Object _) => null)
+          : Future<Uri?>.value(null);
+      final photosFuture = source.loadBuildingPhotos(widget.buildingId);
+      final origin = await proxyFuture;
+      final photos = await photosFuture;
+      if (!mounted || revision != _revision) return;
       setState(() {
+        _proxyOrigin = origin;
         _photos = photos;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || revision != _revision) return;
       setState(() {
         _loading = false;
         _error = error is CampusPhotoException ? error.message : '实拍图片加载失败';
@@ -410,6 +490,7 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
           buildingId: widget.buildingId,
           buildingName: widget.buildingName,
           initialPhotos: _photos,
+          resolveImageUrl: _resolveUrl,
         ),
       ),
     );
@@ -506,7 +587,10 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
                     borderRadius: BorderRadius.circular(10),
                     child: SizedBox(
                       width: 96,
-                      child: _PhotoImage(photo: _photos[index]),
+                      child: _PhotoImage(
+                        photo: _photos[index],
+                        resolveImageUrl: _resolveUrl,
+                      ),
                     ),
                   ),
                 ),

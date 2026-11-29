@@ -30,6 +30,8 @@
 	<string>用于扫描另一台设备上显示的通行密钥二维码</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
 		<key>NSExceptionDomains</key>
 		<dict>
 			<key>duohuo.org.cn</key>
