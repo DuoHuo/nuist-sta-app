@@ -51,7 +51,7 @@ JSON 的前五个字段与 Python 参考实现的 `passkey.local.json` 一致，
 - `request()` 的 `send` 回调在会话失效时可能执行两次，不要在回调里放有副作用的逻辑。
 - 「测试登录」要调 `verifyCredential` 而不是普通登录，因为票根还有效时普通登录会走 SSO 快路径、不会碰 Passkey，测不出凭据是否已被吊销。
 
-## 会话复用与常见坑
+## 会话复用与边界处理
 
 - Cookie 用 `PersistCookieJar` 存在系统安全存储里，必须同时开 `persistSession: true` 和 `ignoreExpires: true`（`CASTGC` 和 `JSESSIONID` 都没有 `expires`）。
 - 门户和 VPN 共用自定义的 `PortalCookieManager`。默认的 `dio_cookie_manager` 会把重定向响应的 Cookie 存到 `Location` 目标上，容易引发偶发无限重定向；另外个别学校系统（如劳动教育）在 HTTPS 下返回 `SameSite=None` 却漏了 `Secure`，标准解析会抛错丢掉整批 Cookie。`PortalCookieManager` 改为每跳按响应来源保存，并剥离非法的 `SameSite` 属性做单条容错。
@@ -68,7 +68,7 @@ JSON 的前五个字段与 Python 参考实现的 `passkey.local.json` 一致，
 | `PortalCredentialError` | 凭据被吊销、未绑定或解析失败（常见特征：`startAssertion` 返回 HTTP 200 且 `message` 为「未查询到设备信息」） | 引导重新绑定 |
 | `PortalLoginError` | 响应结构异常、service 不匹配、重登后仍跳回登录页 | 提示稍后再试 |
 
-不要把没网说成需要重新绑定，会让用户白跑一趟。
+避免将网络故障误报为凭据失效，否则会误导用户进行不必要的重新绑定。
 
 ## 服务白名单
 

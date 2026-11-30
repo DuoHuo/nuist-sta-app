@@ -2,7 +2,7 @@
 
 小程序有两条接入路线：原生 Flutter（体验统一、可做离线缓存）和 H5（任意 Web 技术栈，用通用 WebView 承载）。
 
-动手前可以先看一眼 [架构说明](architecture.md#appmanifest-与注册表)，首页宫格、首页卡片、学习页卡片和全屏详情页都由 `AppManifest` 声明，在注册表加一行就能接进去。
+动手前建议先阅读 [架构说明](architecture.md#appmanifest-与注册表)，首页宫格、首页卡片、学习页卡片和全屏详情页都由 `AppManifest` 声明，在注册表加一行就能接进去。
 
 ## 方式一：最小原生小程序
 
@@ -93,7 +93,7 @@ class MyController extends ChangeNotifier {
 }
 ```
 
-Store 的所有读写都要 `try/catch` 退化成没有存储，否则没有平台通道的 widget 测试会挂。
+Store 的所有读写都要 `try/catch` 退化成没有存储，否则在没有平台通道的 widget 测试环境中会失败。
 
 ## 方式三：H5 小程序
 
@@ -137,7 +137,7 @@ final response = await PortalSession.instance.request(
 - 校内主机名从 `CampusHosts` 派生，不要硬编码域名。
 - `request()` 的回调在会话失效重登后可能执行两次，不要在里面放有副作用的逻辑。
 - H5 小程序打开 `requiresPortal: true` 后，承载页会先把会话 Cookie 灌进 WebView 再加载页面。
-- 业务层按 `PortalNetworkError`、`PortalCredentialError`、`PortalLoginError` 区分错误，别把断网提示成需要重新绑定。
+- 业务层按 `PortalNetworkError`、`PortalCredentialError`、`PortalLoginError` 区分错误，避免将网络故障误报为凭据失效。
 
 ## 提交前自查
 

@@ -73,7 +73,7 @@ lib/
 
 Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback="true"`）和 `lib/core/theme.dart`（`PredictiveBackPageTransitionsBuilder`）全局开启。写页面时注意两点：
 
-- 不要在 Android 上随便给全屏表单加 `fullscreenDialog: true`，它会把预测性返回手势关掉；需要关闭图标直接在顶栏配就行，iOS 如需模态语义按平台区分。
+- 在 Android 上不要为全屏表单设置 `fullscreenDialog: true`，否则会禁用预测性返回手势；如需关闭按钮直接在顶栏配置即可，iOS 的模态语义按平台单独处理。
 - 需要拦截返回时用 `PopScope`，提前用状态算好 `canPop`（比如有未保存内容、正在写入、网页有历史、地图开着选中面板），条件消失就立刻放开；不要用已废弃的 `WillPopScope`，也不要一直把 `canPop` 设为 `false`。
 
 系统返回会依次交给全局弹层、最近操作栏、另一可见栏，最后才交给系统退出；手势开始后会冻结目标，避免半途切栏或窄屏退场时底栏提前重排。如果改动了路由或返回拦截，测试要从真实入口进页面，覆盖手势跟随、取消、完成和明暗主题；没做真机手势验证要在 PR 里写明。

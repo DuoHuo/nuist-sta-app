@@ -109,7 +109,7 @@ await _log.operation(
 - 按语义选级别：`DEBUG` 记缓存命中和内部重试，`INFO` 记主要操作完成和耗时，`WARNING` 记可恢复失败或降级，`ERROR` 记业务中断和关键保存失败，`FATAL` 留给未捕获异常。
 - 跨层包装异常时实现 `DiagnosticError`，带上原始 `cause` 和 `stackTrace`；降级、跳过或取消用 `outcomeForResult` / `AppLog.reportOutcome` 显式上报。
 - 网络客户端挂载 `installHttpDiagnostics` 后会自动做脱敏采集，API 层不用再手动打印响应体，也不要输出未脱敏的 Cookie、Token、学号、成绩或私钥。
-- 在「关于」页连点 5 次版本号可以解锁诊断入口，在「设置 → 诊断与日志」查看、导出或清除（不会自动上传）。
+- 在「关于」页连续点击 5 次版本号可以解锁诊断入口，在「设置 → 诊断与日志」中查看、导出或清除（不会自动上传）。
 
 脱敏规则、存储轮转和采集边界见 [日志与诊断](docs/logging.md)。
 

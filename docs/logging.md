@@ -2,7 +2,7 @@
 
 debug 和 release 构建都会在本机保留脱敏后的诊断日志，方便排查网络、教务解析、VPN 和桌面小组件问题。日志不自动上传，也不接入遥测或崩溃上报 SDK。
 
-## 业务代码怎么记日志
+## 业务代码日志规范
 
 入口在 `lib/core/logging/app_log.dart`，业务代码不要直接调用 `print`、`debugPrint` 或 `developer.log`。
 

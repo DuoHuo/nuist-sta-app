@@ -18,7 +18,7 @@
 | `fetchSchedule` | `POST …/wdkb/modules/xskcb/cxxszhxqkb.do` | `XNXQDM=` | `datas.cxxszhxqkb.rows[]`（周课表） |
 | `fetchUnscheduled` | `POST …/wdkb/modules/xskcb/xswpkc.do` | `XNXQDM=` | `datas.xswpkc.rows[]`（未排课，归入「其他课程」） |
 
-解析时有几个坑要注意：
+解析注意事项：
 
 - 学期接口不返回开学日，开学日由 `dqzc.do` 反推：`week1Monday = date(RQ) - (XQJ - 1)天 - (ZC - 1)周`。
 - 总周数取所有课程（教务课加手动课）最晚有课的那一周，无有效周次时默认 20；已知开学日时，落在第 1–104 周内的考试日期也会延长总周数。
@@ -47,7 +47,7 @@
 
 - 稳定键：正常课程用 `KCH|KXH|SKXQ|KSJC|JSJC|SKZC`，未排课用 `other|KCH|KXH`，教务考试用 `exam|KCH|date|start`。
 - 6 种变动类型（`TimetableChangeType`）：`added`、`removed`、`locationChanged`、`teacherChanged`、`timeChanged`、`retakeFlagChanged`。
-- 同一门课（`KCH + KXH`）在同一次同步里同时出现 `removed` 和 `added` 时，一对一归并为 `timeChanged`（优先配对同星期同节次），避免连弹两条。
+- 同一门课（`KCH + KXH`）在同一次同步里同时出现 `removed` 和 `added` 时，一对一归并为 `timeChanged`（优先配对同星期同节次），避免重复触发多条提醒。
 - 比对前教师名单统一逗号并排序（顺序变了不误报），`JASMC` 的空串与 `null` 等价，忽略 `rows` 顺序和冗余展示字段。
 - 每条记录带 `time`、`courseWeeks`、`termStartDate` 和内容指纹 `fingerprint`；通知过的指纹不再重复弹窗，同一时段再次变化会生成新指纹并重新提醒。
 
