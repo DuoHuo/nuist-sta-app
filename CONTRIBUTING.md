@@ -1,38 +1,31 @@
 # 贡献指南
 
-欢迎参与 NUIST++。项目采用“壳 + 注册表 + 小程序”的结构，功能可以由不同成员独立开发，
-再通过注册表接入主应用。本文只保留开发、检查和协作所需的约定。
+欢迎参与 NUIST++。项目采用「壳 + 注册表 + 小程序」的结构，各个功能模块可以独立开发，最后在注册表登记一行就能接入主应用。
 
-## 开始之前
+本文主要写本地开发、测试、提交和发版会用到的约定，架构设计和底层细节放在 [docs/](docs/) 下。
 
-### 环境要求
+## 环境要求
 
-- Flutter 3.47.4，stable channel
-- Android SDK 和 NDK，NDK 版本跟随 Flutter 工程配置
-- Rust 1.90.0，通过 `rustup` 安装
-- Android 开发需要 Android arm64 设备或 arm64 模拟器，不支持 x86 模拟器
-- Windows 本机运行 Rust 测试还需要 Visual Studio C++ Build Tools 和 Windows SDK
+- Flutter `3.47.4`（stable），Dart SDK `^3.13.3`
+- JDK `21`（推荐 Temurin；Android Gradle 构建用，Kotlin/Java 字节码目标为 17）
+- Android SDK 与 NDK，`minSdk = 26`（Android 8.0+），NDK 版本跟随工程配置；仅支持 `arm64-v8a` 真机或 arm64 模拟器，不支持 x86 模拟器
+- Rust `1.90.0`，通过 `rustup` 安装（首次进入 `native/vpn` 运行 `cargo --version` 时会按 `rust-toolchain.toml` 自动安装对应工具链和 `aarch64-linux-android` target）
+- Windows 本机跑 Rust 测试还需要 Visual Studio C++ Build Tools 和 Windows SDK
 
-首次进入 `native/vpn` 并运行 `cargo --version` 时，`rustup` 会按照
-`rust-toolchain.toml` 安装固定工具链和 `aarch64-linux-android` target；首次安装需要联网。
-
-检查 Flutter 版本并拉取依赖：
+拉取依赖并检查版本：
 
 ```bash
 flutter --version
 flutter pub get
 ```
 
-本地构建的包名一律带 `.debug` 后缀（`dev.duohuo.nuist_sta_app.debug`），无论 `debug` 还是
-`release` 构建，可以与正式包共存。后缀由 `android/app/build.gradle.kts` 的默认配置决定，
-禁止在本地用 `APP_ID_SUFFIX` 等环境变量或修改构建脚本覆盖；只有 GitHub Actions 的
-正式发布流程会去掉后缀。
+### 本地包名与调试签名
 
-本地构建必须使用仓库内的团队调试签名 `android/app/debug-team.keystore`，keystore 密码、
-别名（`androiddebugkey`）和 key 密码均为 Android 调试默认值 `android`。不要换用个人
-签名，否则同一台设备上的调试包会因签名不一致而无法覆盖安装。
+本地构建的包名固定带 `.debug` 后缀（`dev.duohuo.nuist_sta_app.debug`），`debug` 和 `release` 都一样，方便和正式版共存。不要通过 `APP_ID_SUFFIX` 或改 `android/app/build.gradle.kts` 去掉后缀，也不要在本地传 `APP_CHANNEL=release`——正式包名和 `release` 渠道只由 GitHub Actions 发版流程注入。
 
-### 运行与构建
+本地统一用仓库里的团队调试签名 `android/app/debug-team.keystore`（keystore 密码、别名 `androiddebugkey`、key 密码都是 Android 默认值 `android`）。不要换成个人签名，否则同设备上的调试包无法直接覆盖安装。
+
+## 运行、构建与测试
 
 ```bash
 flutter run
@@ -40,11 +33,11 @@ flutter test
 flutter build apk --target-platform android-arm64
 ```
 
-Android 构建会通过 NDK 从源码编译并打包校园 VPN 动态库。
+构建 Android APK 时，Gradle 会自动调用 NDK 从源码编译并打包校园 VPN 动态库。
 
-### Rust 和 FFI
+### Rust 与 FFI 测试
 
-在 `native/vpn` 下执行 Rust 命令，以使用项目固定的工具链：
+进入 `native/vpn` 执行 Rust 命令，确保用到 `rust-toolchain.toml` 固定的版本：
 
 ```bash
 cd native/vpn
@@ -53,7 +46,7 @@ cargo build --locked --target-dir ../../build/rust-host
 cd ../..
 ```
 
-第二条命令生成本机动态库。使用以下命令启用默认跳过的真实 FFI 测试：
+第二条命令会编出宿主机动态库，用来跑默认跳过的真实 FFI 测试（连的是本地合成网关，只验证协议和 FFI，不依赖学校真实 VPN）：
 
 ```bash
 # Linux
@@ -66,44 +59,63 @@ flutter test --dart-define=VPN_NATIVE_LIBRARY=build/rust-host/debug/nuist_vpn.dl
 flutter test --dart-define=VPN_NATIVE_LIBRARY=build/rust-host/debug/libnuist_vpn.dylib
 ```
 
-这些测试使用合成网关，只验证本地协议和 FFI，不代表学校真实 VPN 一定可用。
-
 ## 项目结构
 
 ```text
 lib/
-├── core/               # 壳与所有小程序共用的能力，如统一门户登录
-├── shell/              # 首页、学习页、我的页等大 APP 壳
-├── mini_apps/          # 每个小程序一个自包含目录
-│   └── registry.dart   # 全量注册表：新增小程序通常只需登记一行
-├── app.dart            # MaterialApp.router 和主题
+├── core/               # 壳与小程序共用的能力（统一门户、VPN、日志、主题、布局、导航）
+├── shell/              # 首页、学习、我的、公告、更新等主壳
+├── mini_apps/          # 每个小程序一个目录
+│   └── registry.dart   # 全量注册表，增删模块通常只改这里
+├── app.dart            # MaterialApp.router、主题和全局生命周期
 └── router.dart         # go_router 路由表
 ```
 
-详细的路由、状态管理、网络和架构债说明见[架构文档](docs/architecture.md)。
+开发新模块先看 [新增一个小程序](docs/mini-app-guide.md) 和 [架构说明](docs/architecture.md)。几条基本边界：
 
-## 新增小程序
+- `lib/mini_apps/<app>/` 只能依赖 `lib/core/` 和第三方包，不能 import `lib/shell/` 或其他小程序（CI 会检查）。
+- 页面跳转用 `AppNavigation.push(context, '/apps/<id>')`，返回用 `AppNavigation.pop(context, result)`，不要用 `go`。
+- 需要登录的接口统一走 `PortalSession`，不要自己写登录流程。
+- Store 的读写都必须 `try/catch`，失败时退化为没有缓存，避免无平台通道的 widget 测试报错。
 
-优先阅读[新增一个小程序](docs/mini-app-guide.md)。小程序有两条接入路径：
+## 代码约定
 
-- 原生 Flutter：适合需要统一体验、复杂交互或离线能力的功能
-- H5：适合 Web 技术栈开发，由通用 WebView 承载
+- 格式遵循 `dart format` 默认风格；`lib/` 内部用相对路径 import；注释和公开 API 文档写中文，公开类与方法加 `///`。
+- 取色一律用 `AppPalette.of(context)`，不要直接引用 `AppColors` / `AppColorsDark`，也不要假定界面一定是浅色。
+- Controller 用 `ChangeNotifier` 单例和幂等的 `ensureStarted()`；API 层管网络和解析，Store 层管本地 JSON，页面层只管展示和交互。
+- 日志统一用 `AppLog`，不要直接调 `print`、`debugPrint` 或 `developer.log`。
+- 不引入遥测、崩溃上报或统计 SDK；除学校系统和现有非学校出口（社团自有服务、校园地图后端、小公交公开服务）外，新增外联先和维护者确认，且非学校出口不能带凭据、Cookie 或学号。
+- 项目采用 AGPL-3.0，不能引入闭源的 `com.google.android.gms` 和 `com.google.mlkit`。增删或升级依赖前在 PR 里说明理由，并一并提交 `pubspec.lock`（涉及 Rust/Gradle/C++ 依赖时同步更新 `assets/licenses/native_licenses.txt`），不要顺手跑 `flutter pub upgrade`。
 
-必须遵守以下边界：
+## 日志写法
 
-- `lib/mini_apps/<app>/` 只能依赖 `lib/core/` 和第三方包
-- 小程序不得 import `lib/shell/` 或其他小程序
-- 需要登录的接口统一使用 `PortalSession`，不要自行实现登录
-- 普通 `AppManifest(...)` 的 `entry` 与 `url` 必须恰好提供一个
-- 仅提供学习卡片、没有详情入口的模块使用 `AppManifest.cardOnly(...)`，必须提供
-  `id`、`label` 和 `studyCard`，不提供 `entry/url`，也不进入首页宫格
-- `id` 全局唯一，`label` 不要与已有小程序重名
-- Store 的读写必须 `try/catch`，失败时退化为没有存储
-- 进入小程序使用 `context.push('/apps/<id>')`，不要使用 `go`
+入口在 `lib/core/logging/app_log.dart`：
+
+```dart
+static final _log = AppLog.logger('free_classroom.controller');
+
+await _log.operation(
+  'query',
+  () async {
+    // 内部的 API、Store 和重试会自动归到同一个 Trace 下
+  },
+  fields: {'force': force},
+);
+```
+
+日常写业务代码注意几件事：
+
+- 一次用户操作或后台同步建一个 `operation`（Trace），不要给组件重建、滚动或普通点击建 Trace。
+- 按语义选级别：`DEBUG` 记缓存命中和内部重试，`INFO` 记主要操作完成和耗时，`WARNING` 记可恢复失败或降级，`ERROR` 记业务中断和关键保存失败，`FATAL` 留给未捕获异常。
+- 跨层包装异常时实现 `DiagnosticError`，带上原始 `cause` 和 `stackTrace`；降级、跳过或取消用 `outcomeForResult` / `AppLog.reportOutcome` 显式上报。
+- 网络客户端挂载 `installHttpDiagnostics` 后会自动做脱敏采集，API 层不用再手动打印响应体，也不要输出未脱敏的 Cookie、Token、学号、成绩或私钥。
+- 在「关于」页连续点击 5 次版本号可以解锁诊断入口，在「设置 → 诊断与日志」中查看、导出或清除（不会自动上传）。
+
+脱敏规则、存储轮转和采集边界见 [日志与诊断](docs/logging.md)。
 
 ## 提交前检查
 
-CI 要求以下检查通过：
+本地提交前建议跑完这几条：
 
 ```bash
 dart format lib test
@@ -112,120 +124,73 @@ flutter test
 cd native/vpn && cargo test --locked --target-dir ../../build/rust-host && cd ../..
 ```
 
-此外，CI 还会检查小程序依赖方向、敏感字面量、启动图标是否与源图一致、commit 格式，
-运行加载本机 VPN 动态库的 FFI 测试（见上文「Rust 和 FFI」），并编译 Android arm64 debug APK。
-提交前本地跑完这些命令，可以尽早发现问题。
+CI（`.github/workflows/ci.yml`）会并行跑三个任务：`rust-test`、`flutter-test`（含依赖方向检查、敏感字面量扫描、图标一致性校验、本机 VPN 动态库编译、格式化、静态分析与 FFI 测试）和 `build-debug-apk`。
 
-## 代码约定
+纯 Markdown 改动会跳过 `ci.yml`，但仍会走 `commit-lint.yml` 检查提交格式和身份。
 
-- 遵循 `dart format` 默认风格
-- 注释和公开 API 文档使用中文；公开的类和方法写 `///` 文档注释
-- `lib/` 内部使用相对路径 import
-- 取色一律用 `AppPalette.of(context)`，它随当前主题明暗返回对应色值；`AppColors` /
-  `AppColorsDark` 只用于构造主题，业务代码不要直接引用。明暗可由用户手动切换，不要假定浅色
-- Controller 使用 `ChangeNotifier` 单例和幂等的 `ensureStarted()`
-- API 层负责网络和解析，Store 层负责本地 JSON，页面层不直接处理这些细节
-- 日志统一使用 `AppLog`，不得直接调用 `print`、`debugPrint` 或 `developer.log`
-- 不新增遥测、崩溃上报、统计 SDK；除学校业务系统和现有的社团自有服务、校园地图后端、
-  小公交接口外，新增网络出口需先与维护者确认，且非学校出口不得携带凭据、Cookie 或学号
+## Commit 规范
 
-新增或升级第三方依赖前，先在 PR 中说明理由，并同时提交 `pubspec.yaml` 和 `pubspec.lock`。
-不要顺手执行 `flutter pub upgrade`。
-
-## 日志与诊断
-
-日志入口位于 `lib/core/logging/app_log.dart`。作用域使用稳定的英文模块名，事件名使用
-`lower_snake_case` 或点分层级；字段只放布尔值、数字、枚举和短小的安全字符串：
-
-```dart
-static final _log = AppLog.logger('free_classroom.controller');
-
-await _log.operation(
-  'query',
-  () async {
-    // 网络请求、解析与缓存写入；内部自动继承同一个 Trace。
-  },
-  fields: {'force': force},
-);
-```
-
-级别约定：
-
-- `DEBUG`：缓存命中、重试、内部阶段；始终本地留存，默认不在控制台逐条展开
-- `INFO`：刷新、同步、导入导出等主要操作完成及耗时
-- `WARNING`：可恢复失败、沿用缓存、存储损坏或降级
-- `ERROR`：业务无法继续、关键持久化失败
-- `FATAL`：未捕获的 Flutter / 平台异常
-
-一次用户操作或后台任务使用一个 Trace，内部 API、Store 与重试使用 Span。不要给每个函数、
-点击、筛选或组件重建创建 Trace，也不要自行把 Trace ID 放入 HTTP 请求头。
-
-传入 `error` 和原始 `stackTrace`，包装错误实现 `DiagnosticError` 并保留 cause、causeStackTrace、
-固定原因码和阶段。业务正常返回不等于成功；使用 `outcomeForResult` 或 `AppLog.reportOutcome`
-报告降级、取消、跳过等结果。网络客户端在最终适配器安装 `installHttpDiagnostics`，以在解析前
-保留完整脱敏请求与响应；不要在 API 层重复抄录正文。`details` 用于完整诊断上下文。
-Cookie、Authorization、ticket、JWT、Passkey、私钥、签名、PIN、设备标识和可识别个人信息
-由统一出口定点遮蔽；禁止直接输出未经处理的原文。缺失或中断的采集必须明确记录原因。
-
-开发和正式构建均本地留存完整诊断，最长 7 天。事件索引约 2 MiB，大正文使用压缩附件，
-附件按未压缩内容计入 64 MiB 留存预算；超限清理历史操作，不裁剪正文冒充完整。
-「关于」页版本号五连击解锁入口，详细模式控制控制台输出。
-用户在「设置 → 诊断与日志」查看关联操作、主动导出完整内容或清除；日志不自动上传。
-
-## Commit 与分支
-
-一个 commit 只做一件事，格式如下：
+一个 commit 只做一件事，格式为：
 
 ```text
 <type>(<scope>): <中文摘要>
 ```
 
-常用 `type`：
+`scope` 可省略，用 `kebab-case` 或 `snake_case`，涉及多个模块时用逗号加空格分隔（例如 `fix(bulletin, campus-map): ...`）。
 
-| type | 用途 |
-|---|---|
-| `feat` | 新功能或用户可感知的改进 |
-| `fix` | 修复问题 |
-| `docs` | 只改文档 |
-| `refactor` | 不改变行为的重构 |
-| `test` | 只改测试 |
-| `build` / `ci` | 构建、依赖或 CI 配置 |
-| `chore` | 其他维护工作 |
+### 允许的 `type`
 
-摘要使用中文，简洁说明用户能感知的变化，不加句号。发版以外不要使用 `chore(release)`。
+| type | 用途 | 进入 Release Notes |
+|---|---|---|
+| `feat` | 新功能或用户可感知的改进 | 是 |
+| `fix` | 修复问题 | 是 |
+| `docs` | 只改文档 | 是 |
+| `refactor` | 不改变行为的重构 | 否 |
+| `perf` | 性能优化 | 否 |
+| `test` | 只改测试 | 否 |
+| `style` | 格式化等不影响逻辑的改动 | 否 |
+| `build` / `ci` | 构建、依赖或 CI 配置 | 否 |
+| `chore` | 其他维护工作（`chore(release)` 仅发版用） | 否 |
+| `revert` | 回滚提交 | 否 |
 
-示例：
+常用 `scope` 按模块取名即可，例如 `timetable`、`campus-map`、`bulletin`、`electricity`、`free-classroom`、`library`、`sunshine-run`、`score`、`academic`、`labor`、`innovation`、`auth`、`vpn`、`portal-bind`、`shell`、`navigation`、`ui`、`update`、`announcement`、`logging`、`android`、`workflow`。
+
+摘要用中文说清变化，末尾不加句号（`.` 或 `。`）；长度不超过 20 个字符时不强制中文（例如 `chore: release v0.3.2`）。分支名建议用 `<type>/<简述>`，默认从 `main` 切出并通过 PR 合并。
 
 ```text
 feat(free-classroom): 支持按楼层筛选
 fix(electricity): 修复只有一条记录时折线图不显示
-docs: 补充新增小程序指南
+docs: 更新贡献指南与架构说明
 ```
 
-分支名建议使用 `<type>/<简述>`，例如 `feat/score-query`、`fix/electricity-chart`。
-默认从 `main` 切分支并通过 PR 合并；小改动也要保持同样的检查和提交格式。
+## AI 辅助开发
+
+可以使用 AI 工具辅助写代码，但提交的作者和责任人始终是开发者本人：
+
+- `git config user.name` 和 `user.email` 必须使用个人真实身份，不能包含 `codex`、`claude`、`copilot`、`cursor`、`gemini`、`devin` 或 `@local` 等字样。
+- commit 信息、PR 标题与正文不要加 `Co-Authored-By: <AI>`、`Generated with ...`、`Claude-Session:` 等署名。
+- AI 代理在本仓库工作的完整约束见 [AGENTS.md](AGENTS.md)。以上身份和署名规则由 `.github/workflows/commit-lint.yml` 自动检查。
 
 ## PR 与安全
 
-- 一个 PR 只处理一个主题，标题使用 commit 格式
-- PR 描述写清动机、行为变化、测试结果和已知限制
-- 发现安全漏洞不要公开 Issue，请先私下联系维护者
-- 签名密钥、`*.nuistkey`、Cookie、`.env` 和真实个人数据不得进入仓库
-- 测试夹具必须脱敏，涉及学号、姓名、成绩等内容时使用合成数据；mock 学号统一用 `202512340001`，这是 CI 学号守卫唯一放行的 12 位数字
-- 校内域名/IP/密钥禁止明文：hex 编码集中存放在 `lib/core/config/campus_config.dart`，业务代码统一从 `CampusHosts` 派生，见 [校园地址与密钥](docs/configuration.md)；CI 的敏感字面量守卫会拦截
+- 一个 PR 只处理一个主题，标题按 Commit 规范填写，正文写清动机、改动点、测试结果和已知限制。
+- 发现安全漏洞请私下联系维护者，不要发公开 Issue。
+- 不要把签名密钥、`*.nuistkey`、Cookie、`.env` 或真实个人数据提交到仓库。
+- 测试夹具必须脱敏，mock 学号统一用 `202512340001`（CI 学号守卫唯一放行的 12 位数字）。
+- 校内域名、IP 和内置密钥禁止明文写入源码或文档，统一 hex 编码放在 `lib/core/config/campus_config.dart`，见 [校园地址与密钥](docs/configuration.md)。
 
 ## 发版
 
-仅维护者执行：
+仅维护者操作，由 `.github/workflows/build-release.yml` 完成：
 
-1. 将 `pubspec.yaml` 的版本改为 `x.y.z+N`，每次发版递增 `N`
-2. 提交 `chore(release): vX.Y.Z`
-3. 创建并推送 tag：`git tag vX.Y.Z && git push origin main vX.Y.Z`
-4. `build-release.yml` 会自动构建、生成 release notes 并发布到 Releases
+1. **推 tag 自动发版**：把 `pubspec.yaml` 的 `version` 改为 `x.y.z+N`（递增 `N`），提交 `chore(release): vX.Y.Z`，再打 tag 推送：`git tag vX.Y.Z && git push origin main vX.Y.Z`。工作流会自动去掉 `.debug` 后缀、注入 `APP_CHANNEL=release` 做混淆构建，并按 commit 前缀生成 Release Notes 发布。
+2. **手动触发（`workflow_dispatch`）**：在 GitHub Actions 页面手动运行 `Build Release`，可选 `dev` 或 `release` 渠道；选 `release` 时只能在 `main` 分支执行，且要填指向当前提交的已有 tag。
 
 ## 相关文档
 
-- [架构文档](docs/architecture.md)：目录、路由、状态管理、网络和已知架构债
-- [新增一个小程序](docs/mini-app-guide.md)：原生与 H5 的接入步骤
-- [统一门户登录](docs/portal-auth.md)：登录状态、异常类型和安全边界
-- [路线图](docs/roadmap.md)：待开发功能和排期
+- [架构说明](docs/architecture.md)
+- [新增一个小程序](docs/mini-app-guide.md)
+- [统一门户登录](docs/portal-auth.md)
+- [校园地址与密钥](docs/configuration.md)
+- [日志与诊断](docs/logging.md)
+- [路线图](docs/roadmap.md)
