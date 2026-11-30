@@ -1,69 +1,54 @@
 # 校园地址与密钥的存储方式
 
-学校要求仓库源码里不出现校内域名、IP 和密钥的明文。做法是**把真实值 hex 编码后
-集中存放在一个文件里**，运行时解码使用；`flutter run` / `flutter build` 都不需要
-额外参数。
+仓库源码和文档中不能出现校内域名、校园 IP 和内置密钥的明文。我们的做法是把这些值 **hex 编码后集中存放在一个文件里**，运行时再解码使用；本地 `flutter run` / `flutter build` 不需要传额外参数。
 
-> ⚠️ 这是**编码，不是加密**。拿到源码或 APK 的人都能还原，所以这些值按"公开"
-> 对待，不要当成真正的机密；它的唯一目的是让仓库里不出现字面量。
+> ⚠️ **这是编码，不是加密。** 拿到源码或 APK 都能直接还原，因此它们在安全上等同于公开值，只用来通过仓库的字面量检查，绝不要用来存放真正的机密。
 
-## 唯一入口
+## 唯一配置入口
 
-`lib/core/config/campus_config.dart`：
+`lib/core/config/campus_config.dart` 集中存放 6 个 hex 常量：
 
-| 常量（hex） | 解码后 |
+| 常量（hex） | 解码后的用途 |
 |---|---|
-| `_rootHex` | 校园根域，所有子域由它派生 |
-| `_mapBaseUrlHex` | 校园地图后端地址（HTTPS 域名，`duohuo.org.cn` 的地图子域） |
-| `_shuttlePageUrlHex` | 小公交公开页面地址（第三方 HTTP 页面） |
-| `_shuttleApiHostHex` | 小公交实时状态服务主机（第三方公网 IP） |
+| `_rootHex` | 校园根域名，其余校内子域均由它派生 |
+| `_mapBaseUrlHex` | 校园地图后端地址（`duohuo.org.cn` 的 HTTPS 地图子域） |
+| `_shuttlePageUrlHex` | 校园小公交公开页面地址（第三方 HTTP 页面） |
+| `_shuttleApiHostHex` | 校园小公交实时状态服务主机（第三方公网 IP） |
 | `_passkeyExportKeyHex` | 通行密钥导出用的内置 AES 密钥（16 个 ASCII 字符） |
 | `_vpnSpaKeyHex` | Enlink SSL VPN 的 SPA 敲门密钥 |
 
-导出的 `CampusHosts` 中，`authserver` / `jwxt` / `icard` / `iportal` / `bulletin` /
-`labor` / `cxcyjy` / `cxxf` / `vpnController` 由根域派生，`shuttleApi` 直接解码自
-`_shuttleApiHostHex`；业务代码只引用 `CampusHosts`。
+导出的 `CampusHosts` 包含：
+- 由根域名派生的子域：`authserver`、`jwxt`、`icard`、`iportal`、`bulletin`、`labor`（注意 CAS 要求首字母大写）、`cxcyjy`、`cxxf`、`library`、`vpnController`；
+- 直接解码的主机：`shuttleApi`。
 
-社团自有服务（公告、贡献者名单）的地址不属于校内地址，以明文常量放在
-`lib/core/config/api_endpoints.dart`，不做 hex 编码。
+业务代码**只引用 `CampusHosts`**，不自己拼接根域。
 
-**改地址或密钥**时只改这一处。生成 hex：
+社团自有服务不属于校内地址，以明文常量放在 `lib/core/config/api_endpoints.dart` 中，包括：应用公告、应用更新（`kUpdateEndpoint`）、贡献者名单、课表 WakeUp 分享与导入端点。
+
+### 修改或生成 hex
+
+需要修改上述地址或密钥时，只改 `campus_config.dart` 一处即可（仅支持 ASCII）：
 
 ```bash
-python -c "print('your-host.example'.encode().hex())"
-# 或 PowerShell
+python3 -c "print('your-host.example'.encode().hex())"
+
+# PowerShell
 -join ('your-host.example'.ToCharArray() | ForEach-Object { [int][char]$_ | ForEach-Object { $_.ToString('x2') } })
 ```
 
-只支持 ASCII（解码用 `String.fromCharCodes`）。
+## Android 明文放行清单（NSC）
 
-## Android 明文放行清单
+Android 的网络安全配置（Network Security Config）是原生 XML，不能执行 Dart。`android/app/build.gradle.kts` 会在构建时用正则读取 `campus_config.dart` 中的 `_mapBaseUrlHex`、`_shuttlePageUrlHex` 和 `_shuttleApiHostHex`，解码后动态生成 NSC 到 `build/app/generated/nsc/`（不入库）：
 
-`android/app/src/main/res/xml/` 下的 NSC 是原生资源，不能执行 Dart。`android/app/build.gradle.kts` 会从 `campus_config.dart` 里用正则取出
-`_mapBaseUrlHex`、`_shuttlePageUrlHex`、`_shuttleApiHostHex`，解码出主机名后生成 NSC，
-输出到 `build/app/generated/nsc/`（不入库）：
+- **release**：放行地图主机、两个小公交主机、`duohuo.org.cn` 以及 **`127.0.0.1`**。
+  - 小公交页面和状态服务为 HTTP，必须放行明文；
+  - `127.0.0.1` 用于校园地图本地环回代理（`CampusMapProxy`），让 MapLibre 原生层在校外也能经由内置 VPN 加载瓦片与静态资源；
+  - 地图后端已切到 HTTPS，保留明文放行项是为了兼容本地联调临时切回 HTTP。
+- **debug**：在 release 基础上额外放行 `localhost` / `10.0.2.2`，并信任用户安装的 CA 证书（方便抓包调试）。
 
-- release：只放行地图主机、两个小公交主机和 `duohuo.org.cn`。小公交页面与状态服务都是
-  HTTP，必须明文放行；地图现在是 HTTPS 域名，它的明文放行实际不会用到，保留是为了兼容
-  本地把地址临时改成 HTTP 的情况；
-- debug：额外放行 `127.0.0.1` / `localhost` / `10.0.2.2`，并信任用户 CA（抓包用）。
+## 代码约定与 CI 守卫
 
-## 代码约定
-
-- 校内域名一律从 `CampusHosts` 派生，禁止硬编码；明文值只能出现在
-  `campus_config.dart` 的 hex 常量里（且必须是 hex）。
-- 只模板化主机名；路径、大小写、尾斜杠保持服务端原样（CAS 精确匹配 service）。
-- 配置值在运行时解码，所以是 `final` 而不是 `const`；需要默认参数的 API 用可空
-  参数 + `??` 兜底。
-- CI 的 `Check for sensitive literals` 会扫描 `lib` / `test` / `assets` / `android` /
-  `ios` / `native` / `docs` 和根目录的 `README.md` / `AGENTS.md` / `CONTRIBUTING.md`，
-  拦截：`*.edu.cn`、`202.19x` IP、明文私钥、硬编码的导出密钥、12 位学号（合成夹具白名单
-  除外）。规则刻意写成通用正则，避免守卫脚本自身泄露真实值。
-
-## 边界
-
-- **二进制里仍是明文**：本方案只保证仓库源码的字面量检查通过，APK 里解包/运行
-  都能拿到真实值。若验收也扫二进制，只能改成服务端下发配置。
-- 误提交真实值（或把 hex 换回明文）时，改文件不够：需要重写 git 历史。
-- 密钥（`_passkeyExportKeyHex` / `_vpnSpaKeyHex`）随源码公开，按已泄露处理，不要
-  用于真正的机密。
+- 校内主机名一律从 `CampusHosts` 派生，严禁明文硬编码；只模板化主机名，路径、大小写和尾斜杠必须与服务端保持原样（CAS 会精确校验 `service`）。
+- 由于运行时才解码，派生主机名是 `final` 而非 `const`；需要默认参数的 API 请用可空参数加 `??` 兜底。
+- CI 的 `Check for sensitive literals` 会扫描源码、原生目录和文档，拦截校内域名后缀、校园网段 IP、明文私钥、硬编码导出密钥，以及白名单 `202512340001` 以外的 12 位学号。
+- **误提交明文怎么办**：只改文件盖掉不够，必须重写 Git 历史彻底清除。
