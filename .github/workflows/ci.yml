@@ -281,9 +281,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # 仓库不提交 android/gradlew，按 gradle-wrapper.properties 直接安装对应版本的 gradle 命令。
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
+          gradle-version: wrapper
+          build-root-directory: android
           cache-read-only: true
 
       - name: Configure Gradle for CI
@@ -337,6 +340,7 @@ jobs:
       - name: Run Android Lint (Release)
         run: |
           set -euo pipefail
-          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}" "$FLUTTER_ROOT" > android/local.properties
+          # 生成 android/local.properties 与插件注册文件，不触发完整打包。
+          flutter build apk --release --target-platform android-arm64 --config-only
           cd android
-          ./gradlew :app:lintVitalRelease
+          gradle :app:lintVitalRelease
