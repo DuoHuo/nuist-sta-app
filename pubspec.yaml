@@ -41,12 +41,12 @@ dependencies:
   cookie_jar: ^4.0.9
   dio_cookie_manager: ^3.5.0
   pointycastle: ^4.0.0
-  asn1lib: ^1.6.5
+  asn1lib: ^1.6.9
   fl_chart: ^1.2.0
   path_provider: ^2.1.6
-  maplibre_gl: ^0.28.0
-  share_plus: ^13.3.0
-  file_picker: ^13.1.0
+  maplibre_gl: ^0.28.1
+  share_plus: ^13.3.1
+  file_picker: ^13.4.1
   qr_flutter: ^4.1.0
   # 课表：网络恢复后补同步。7.3.2 起依赖 dbus ^0.8，与 geolocator_linux 0.2.6 冲突。
   connectivity_plus: ^7.3.1
