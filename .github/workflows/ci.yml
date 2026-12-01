@@ -175,12 +175,17 @@ jobs:
       # 缓存组件 gradle-actions-caching 为闭源，按 Gradle Technologies Terms of Use 使用。
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-cleanup: always
 
-      # 打开 Gradle 构建缓存，让 lint、R8 等任务在输入不变时直接复用结果。
-      - name: Enable Gradle build cache
+      # 打开 Gradle 构建缓存并收紧 CI 堆内存，避免与 Dart/Rust 编译器争抢内存。
+      - name: Configure Gradle for CI
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          echo "org.gradle.caching=true" >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          {
+            echo "org.gradle.caching=true"
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -262,3 +267,76 @@ jobs:
           path: build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 14
           if-no-files-found: error
+
+  android-lint:
+    if: "!startsWith(github.event.head_commit.message, 'chore(release)') && !startsWith(github.event.pull_request.title, 'chore(release)')"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+
+      - name: Configure Gradle for CI
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          {
+            echo "org.gradle.caching=true"
+            echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -XX:+HeapDumpOnOutOfMemoryError"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Resolve Android NDK version
+        run: |
+          set -euo pipefail
+          NDK_VERSION="$(sed -n 's/.*val ndkVersion: String = "\([^"]*\)".*/\1/p' \
+            "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")"
+          test -n "$NDK_VERSION"
+          echo "NDK_VERSION=$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Restore Android NDK and CMake
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}-cmake-3.22.1
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Set up Rust
+        working-directory: native/vpn
+        run: |
+          rustup show
+          cargo --version
+
+      - name: Restore Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/vpn -> ../../build/rust-vpn
+          shared-key: android-vpn
+          key: ${{ hashFiles('native/vpn/rust-toolchain.toml') }}
+          save-if: false
+
+      - name: Run Android Lint (Release)
+        run: |
+          set -euo pipefail
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}" "$FLUTTER_ROOT" > android/local.properties
+          cd android
+          ./gradlew :app:lintVitalRelease

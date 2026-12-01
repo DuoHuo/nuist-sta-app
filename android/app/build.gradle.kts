@@ -24,6 +24,12 @@ android {
         compose = true
     }
 
+    lint {
+        // 默认开启 release lint；仅在 CI 已由前置门禁覆盖并通过环境变量显式跳过时关闭，
+        // 避免发布打包阶段与 R8 争抢 CPU。
+        checkReleaseBuilds = System.getenv("SKIP_RELEASE_LINT") != "true"
+    }
+
     val signingKeyPath = System.getenv("SIGNING_KEY_PATH")
     val signingStorePassword = System.getenv("KEYSTORE_PASSWORD")
     val signingKeyAlias = System.getenv("KEY_ALIAS")
