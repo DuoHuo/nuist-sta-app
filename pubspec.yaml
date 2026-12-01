@@ -54,7 +54,7 @@ dependencies:
   # 校园地图：加速度计 + 磁力计算朝向，画定位蓝点的方向箭头。
   sensors_plus: ^7.1.1
   flutter_markdown_plus: ^1.0.12
-  flutter_zxing: ^3.1.1
+  flutter_zxing: ^4.0.0
   camera: ^0.12.2
   flutter_miuix: ^1.4.0
 
