@@ -165,6 +165,22 @@ class MainActivity : FlutterActivity() {
         if (!flutterEngine.plugins.has(AppIconPlugin::class.java)) {
             flutterEngine.plugins.add(AppIconPlugin())
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nuist/native_licenses")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "read") {
+                    result.notImplemented()
+                } else {
+                    try {
+                        val content = applicationContext.assets
+                            .open("native_licenses.txt")
+                            .bufferedReader(Charsets.UTF_8)
+                            .use { it.readText() }
+                        result.success(content)
+                    } catch (_: Exception) {
+                        result.success(null)
+                    }
+                }
+            }
     }
 
     // 明暗切换（configChanges 含 uiMode，Activity 不重建）：桌面小组件按新配色重绘。

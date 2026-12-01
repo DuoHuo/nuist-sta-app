@@ -88,8 +88,6 @@ flutter:
     - assets/map/campus_style.json
     # 隐私政策页直接渲染仓库根目录的这份文件，不另存副本。
     - PRIVACY.md
-    # 原生组件（Rust、Gradle、内置 C++ 库）的许可证正文，供「开源许可」页登记。
-    - assets/licenses/native_licenses.txt
     - assets/js/portal_passkey.js
     # 端上调试控制台，只在 debug 构建注入页面（见 PortalBindPage._injectVConsole）。
     - assets/js/vconsole.min.js

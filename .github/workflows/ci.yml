@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - '**'
+      - '!dependabot/**'
     paths-ignore:
       - '**/*.md'
       - '.github/ISSUE_TEMPLATE/**'
@@ -235,6 +236,24 @@ jobs:
           test -n "$BASE_VERSION"
           flutter build apk --debug --target-platform android-arm64 \
             --build-name="${BASE_VERSION}+${SHORT_SHA}" --dart-define=APP_CHANNEL=ci
+
+      - name: Verify generated native licenses
+        run: |
+          set -euo pipefail
+          licenses="$(unzip -p build/app/outputs/flutter-apk/app-debug.apk assets/native_licenses.txt)"
+          test -n "$licenses"
+          for expected in smoltcp rustls ring webpki-roots org.apache.poi:poi net.sourceforge.jexcelapi:jxl app.opendocument:odr-core-android org.maplibre.gl zint; do
+            grep -qiF "$expected" <<<"$licenses" || {
+              echo "::error::APK 内自动生成的 assets/native_licenses.txt 缺少 $expected"
+              exit 1
+            }
+          done
+          for forbidden in windows-sys windows-link; do
+            if grep -qiF "$forbidden" <<<"$licenses"; then
+              echo "::error::APK 内自动生成的 assets/native_licenses.txt 不应包含宿主机依赖 $forbidden"
+              exit 1
+            fi
+          done
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7

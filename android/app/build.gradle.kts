@@ -1,4 +1,12 @@
+import groovy.json.JsonSlurper
 import java.net.URI
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+import org.w3c.dom.Element
 
 plugins {
     id("com.android.application")
@@ -300,3 +308,458 @@ androidComponents.onVariants { variant ->
 }
 
 tasks.named("preBuild").configure { dependsOn(buildVpnRust) }
+
+
+// ===== 构建期自动生成原生组件许可证清单（不入库） =====
+// 聚合三类 Flutter 不会自动收集的原生依赖许可证：
+// 1. native/vpn 针对 aarch64-linux-android 实际链接的 Rust crate（自动排除宿主机依赖）
+// 2. Android RuntimeClasspath 的 Maven/Gradle 依赖（POM 许可证 + JAR/AAR 内置 LICENSE/NOTICE）
+// 3. Flutter 插件内嵌的原生子库（如 flutter_zxing 内置的 Zint）及 assets 下的 NOTICE.txt
+abstract class GenerateNativeLicenses : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val rustManifestFiles: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val vpnRustRootDir: DirectoryProperty
+
+    @get:Input
+    abstract val cargoExecutable: Property<String>
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val packageConfigFile: RegularFileProperty
+
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val extraNoticeDir: DirectoryProperty
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val runtimeClasspathFiles: ConfigurableFileCollection
+
+    @get:Input
+    abstract val variantName: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val sections = mutableListOf<Pair<String, String>>()
+        sections += collectRustLicenses()
+        sections += collectGradleLicenses()
+        sections += collectExtraNotices()
+        sections += collectFlutterPluginNativeLicenses()
+
+        require(sections.isNotEmpty()) { "未能收集到任何原生组件许可证" }
+
+        val content = sections.joinToString("
+
+-----8<-----
+
+") { (title, body) ->
+            "$title
+
+$body"
+        }
+        val outDir = outputDirectory.get().asFile
+        outDir.mkdirs()
+        outDir.resolve("native_licenses.txt").writeText(content + "
+", Charsets.UTF_8)
+    }
+
+    private fun runCommand(workDir: File, vararg args: String): String {
+        val process = ProcessBuilder(*args)
+            .directory(workDir)
+            .redirectErrorStream(false)
+            .start()
+        val stdout = process.inputStream.bufferedReader(Charsets.UTF_8).readText()
+        val stderr = process.errorStream.bufferedReader(Charsets.UTF_8).readText()
+        val exitCode = process.waitFor()
+        require(exitCode == 0) {
+            "执行命令失败 (${args.joinToString(" ")}): exit=$exitCode
+$stderr"
+        }
+        return stdout
+    }
+
+    private fun normalizeText(raw: String): String =
+        raw.replace("
+", "
+").replace("
+", "
+").trim()
+
+    private fun isLicenseFileName(name: String): Boolean {
+        val upper = name.uppercase()
+        val skipExts = listOf(
+            ".DART", ".KT", ".JAVA", ".SWIFT", ".C", ".CPP", ".CC", ".H", ".HPP",
+            ".RS", ".PY", ".SH", ".JSON", ".YAML", ".YML", ".XML", ".CLASS",
+            ".PRO", ".PROPERTIES", ".PNG", ".JPG", ".JPEG", ".WEBP", ".SO", ".JAR", ".AAR"
+        )
+        if (skipExts.any { upper.endsWith(it) }) return false
+        return upper.startsWith("LICENSE") || upper.startsWith("LICENCE") ||
+            upper.startsWith("COPYING") || upper.startsWith("NOTICE")
+    }
+
+    private fun collectRustLicenses(): List<Pair<String, String>> {
+        val rustDir = vpnRustRootDir.get().asFile
+        val cargo = cargoExecutable.get()
+
+        // 用 cargo tree 精准获取 aarch64-linux-android 的运行期 normal 依赖，自动排除 dev/build 与宿主机依赖。
+        val treeOut = runCommand(
+            rustDir,
+            cargo, "tree", "--locked",
+            "--target", "aarch64-linux-android",
+            "--edges", "normal",
+            "--prefix", "none",
+            "--format", "{p}",
+        )
+        val runtimeCrates = linkedSetOf<Pair<String, String>>()
+        for (rawLine in treeOut.lineSequence()) {
+            val line = rawLine.trim().removeSuffix(" (*)").trim()
+            if (line.isEmpty()) continue
+            val parts = line.split(" ")
+            if (parts.size < 2) continue
+            val name = parts[0]
+            val version = parts[1].removePrefix("v")
+            if (name == "nuist_vpn") continue
+            runtimeCrates += (name to version)
+        }
+
+        val metaOut = runCommand(
+            rustDir,
+            cargo, "metadata", "--format-version", "1",
+            "--locked", "--filter-platform", "aarch64-linux-android",
+        )
+        @Suppress("UNCHECKED_CAST")
+        val meta = JsonSlurper().parseText(metaOut) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val packages = meta["packages"] as? List<Map<String, Any?>> ?: emptyList()
+
+        // 按许可证正文去重聚合，减少重复全文。
+        val groupedByBody = linkedMapOf<String, MutableList<String>>()
+        for (pkg in packages.sortedBy { "${it["name"]}:${it["version"]}" }) {
+            val name = pkg["name"] as? String ?: continue
+            val version = pkg["version"] as? String ?: continue
+            if ((name to version) !in runtimeCrates) continue
+            val manifestPath = pkg["manifest_path"] as? String ?: continue
+            val spdx = pkg["license"] as? String ?: ""
+            val crateDir = File(manifestPath).parentFile
+            val label = "$name $version"
+
+            val rootFiles = crateDir.listFiles()
+                ?.filter { it.isFile && isLicenseFileName(it.name) }
+                ?.sortedBy { it.name }
+                ?: emptyList()
+
+            val chosenFiles = mutableListOf<File>()
+            val hasAnd = spdx.contains(" AND ", ignoreCase = true) || name == "ring"
+            if (!hasAnd && spdx.contains(" OR ", ignoreCase = true)) {
+                val mit = rootFiles.firstOrNull { it.name.uppercase().contains("MIT") }
+                if (mit != null) {
+                    chosenFiles += mit
+                } else if (rootFiles.isNotEmpty()) {
+                    chosenFiles += rootFiles.first()
+                }
+            } else {
+                chosenFiles += rootFiles
+                if (hasAnd) {
+                    crateDir.walkTopDown()
+                        .maxDepth(4)
+                        .filter { f ->
+                            f.isFile && f.parentFile != crateDir && isLicenseFileName(f.name) &&
+                                !f.relativeTo(crateDir).path.split(File.separatorChar).any {
+                                    it.equals("test", true) || it.equals("tests", true) ||
+                                        it.equals("examples", true)
+                                }
+                        }
+                        .sortedBy { it.relativeTo(crateDir).path }
+                        .forEach { chosenFiles += it }
+                }
+            }
+
+            if (chosenFiles.isEmpty()) {
+                val fallback = if (spdx.isNotBlank()) "SPDX License: $spdx" else "License metadata unavailable"
+                groupedByBody.getOrPut(fallback) { mutableListOf() }.add(label)
+            } else {
+                for (file in chosenFiles.distinctBy { it.canonicalPath }) {
+                    val body = normalizeText(file.readText(Charsets.UTF_8))
+                    if (body.isNotEmpty()) {
+                        groupedByBody.getOrPut(body) { mutableListOf() }.add(label)
+                    }
+                }
+            }
+        }
+
+        return groupedByBody.map { (body, labels) ->
+            "Rust 依赖（校园 VPN 核心）：${labels.distinct().joinToString("、")}" to body
+        }
+    }
+
+    private fun parsePomInfo(pomFile: File): Pair<List<Pair<String, String>>, Triple<String, String, String>?> {
+        return try {
+            val dbf = DocumentBuilderFactory.newInstance()
+            dbf.isNamespaceAware = false
+            val doc = dbf.newDocumentBuilder().parse(pomFile)
+            val root = doc.documentElement
+
+            fun directChild(parent: Element, tag: String): Element? {
+                val children = parent.childNodes
+                for (i in 0 until children.length) {
+                    val node = children.item(i)
+                    if (node is Element && node.tagName == tag) return node
+                }
+                return null
+            }
+
+            fun childText(parent: Element, tag: String): String? =
+                directChild(parent, tag)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+
+            val licenses = mutableListOf<Pair<String, String>>()
+            val licensesEl = directChild(root, "licenses")
+            if (licensesEl != null) {
+                val nodes = licensesEl.childNodes
+                for (i in 0 until nodes.length) {
+                    val node = nodes.item(i)
+                    if (node is Element && node.tagName == "license") {
+                        val name = childText(node, "name") ?: ""
+                        val url = childText(node, "url") ?: ""
+                        if (name.isNotEmpty() || url.isNotEmpty()) {
+                            licenses += (name to url)
+                        }
+                    }
+                }
+            }
+
+            val parentEl = directChild(root, "parent")
+            val parentCoords = if (parentEl != null) {
+                val g = childText(parentEl, "groupId")
+                val a = childText(parentEl, "artifactId")
+                val v = childText(parentEl, "version")
+                if (g != null && a != null && v != null) Triple(g, a, v) else null
+            } else {
+                null
+            }
+
+            licenses to parentCoords
+        } catch (_: Exception) {
+            emptyList<Pair<String, String>>() to null
+        }
+    }
+
+    private fun extractEmbeddedLicensesFromArchive(archive: File): List<String> {
+        if (!archive.isFile) return emptyList()
+        val ext = archive.extension.lowercase()
+        if (ext != "jar" && ext != "aar") return emptyList()
+        val found = mutableListOf<String>()
+
+        fun isEmbeddedNoticePath(entryName: String): Boolean {
+            val normalized = entryName.replace('\', '/').trimStart('/')
+            val parts = normalized.split('/')
+            val fileName = parts.lastOrNull() ?: return false
+            if (!isLicenseFileName(fileName)) return false
+            return parts.size == 1 || (parts.size == 2 && parts[0].equals("META-INF", ignoreCase = true))
+        }
+
+        try {
+            ZipFile(archive).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (entry.isDirectory) continue
+                    val name = entry.name
+                    if (isEmbeddedNoticePath(name) && entry.size in 1..262_144) {
+                        val text = normalizeText(zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).readText())
+                        if (text.isNotEmpty()) found += text
+                    } else if (ext == "aar" && name == "classes.jar") {
+                        ZipInputStream(zip.getInputStream(entry)).use { zis ->
+                            while (true) {
+                                val inner = zis.nextEntry ?: break
+                                if (!inner.isDirectory && isEmbeddedNoticePath(inner.name)) {
+                                    val bytes = zis.readBytes()
+                                    if (bytes.size in 1..262_144) {
+                                        val text = normalizeText(bytes.toString(Charsets.UTF_8))
+                                        if (text.isNotEmpty()) found += text
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // 忽略无法作为 zip 打开的产物，回退到 POM 许可证元数据。
+        }
+        return found.distinct()
+    }
+
+    private fun collectGradleLicenses(): List<Pair<String, String>> {
+        val config = project.configurations.getByName("${variantName.get()}RuntimeClasspath")
+        val components = config.incoming.resolutionResult.allComponents
+            .mapNotNull { it.id as? ModuleComponentIdentifier }
+            .distinctBy { "${it.group}:${it.module}:${it.version}" }
+            .sortedBy { "${it.group}:${it.module}:${it.version}" }
+
+        if (components.isEmpty()) return emptyList()
+
+        val filesByCoord = mutableMapOf<String, MutableList<File>>()
+        for (artifact in config.incoming.artifactView { lenient(true) }.artifacts.artifacts) {
+            val id = artifact.id.componentIdentifier as? ModuleComponentIdentifier ?: continue
+            val coord = "${id.group}:${id.module}:${id.version}"
+            filesByCoord.getOrPut(coord) { mutableListOf() }.add(artifact.file)
+        }
+
+        val pomFiles = mutableMapOf<String, File>()
+        val queryResult = project.dependencies.createArtifactResolutionQuery()
+            .forComponents(components)
+            .withArtifacts(MavenModule::class.java, MavenPomArtifact::class.java)
+            .execute()
+        for (comp in queryResult.resolvedComponents) {
+            val id = comp.id as? ModuleComponentIdentifier ?: continue
+            val pom = comp.getArtifacts(MavenPomArtifact::class.java)
+                .filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>()
+                .firstOrNull()?.file ?: continue
+            pomFiles["${id.group}:${id.module}:${id.version}"] = pom
+        }
+
+        val parentCache = mutableMapOf<String, Pair<List<Pair<String, String>>, Triple<String, String, String>?>>()
+        fun resolvePomLicenses(pom: File, depth: Int = 0): List<Pair<String, String>> {
+            val (lics, parent) = parsePomInfo(pom)
+            if (lics.isNotEmpty() || parent == null || depth >= 3) return lics
+            val key = "${parent.first}:${parent.second}:${parent.third}"
+            val cached = parentCache[key]
+            if (cached != null) return cached.first
+            val parentQuery = project.dependencies.createArtifactResolutionQuery()
+                .forModule(parent.first, parent.second, parent.third)
+                .withArtifacts(MavenModule::class.java, MavenPomArtifact::class.java)
+                .execute()
+            val parentPom = parentQuery.resolvedComponents.firstOrNull()
+                ?.getArtifacts(MavenPomArtifact::class.java)
+                ?.filterIsInstance<org.gradle.api.artifacts.result.ResolvedArtifactResult>()
+                ?.firstOrNull()?.file ?: return emptyList()
+            val resolved = resolvePomLicenses(parentPom, depth + 1)
+            parentCache[key] = (resolved to null)
+            return resolved
+        }
+
+        val groupedByBody = linkedMapOf<String, MutableList<String>>()
+        for (id in components) {
+            val coord = "${id.group}:${id.module}:${id.version}"
+            val embeddedTexts = filesByCoord[coord]
+                ?.flatMap { extractEmbeddedLicensesFromArchive(it) }
+                ?.distinct()
+                ?: emptyList()
+
+            if (embeddedTexts.isNotEmpty()) {
+                for (body in embeddedTexts) {
+                    groupedByBody.getOrPut(body) { mutableListOf() }.add(coord)
+                }
+            } else {
+                val pomLics = pomFiles[coord]?.let { resolvePomLicenses(it) } ?: emptyList()
+                val body = if (pomLics.isNotEmpty()) {
+                    pomLics.joinToString("
+") { (name, url) ->
+                        listOfNotNull(
+                            name.takeIf { it.isNotEmpty() }?.let { "License: $it" },
+                            url.takeIf { it.isNotEmpty() }?.let { "URL: $it" },
+                        ).joinToString("
+")
+                    }
+                } else {
+                    "License metadata not declared in POM ($coord)"
+                }
+                groupedByBody.getOrPut(body) { mutableListOf() }.add(coord)
+            }
+        }
+
+        return groupedByBody.map { (body, coords) ->
+            "Android 依赖：${coords.distinct().joinToString("、")}" to body
+        }
+    }
+
+    private fun collectExtraNotices(): List<Pair<String, String>> {
+        val dir = extraNoticeDir.orNull?.asFile ?: return emptyList()
+        if (!dir.isDirectory) return emptyList()
+        return dir.walkTopDown()
+            .filter { it.isFile && it.name.equals("NOTICE.txt", ignoreCase = true) }
+            .sortedBy { it.relativeTo(dir).path }
+            .mapNotNull { file ->
+                val body = normalizeText(file.readText(Charsets.UTF_8))
+                if (body.isEmpty()) return@mapNotNull null
+                val rel = file.relativeTo(dir).path.replace('\', '/')
+                "原生组件声明：$rel" to body
+            }
+            .toList()
+    }
+
+    private fun collectFlutterPluginNativeLicenses(): List<Pair<String, String>> {
+        val cfgFile = packageConfigFile.orNull?.asFile ?: return emptyList()
+        if (!cfgFile.isFile) return emptyList()
+        @Suppress("UNCHECKED_CAST")
+        val cfg = JsonSlurper().parseText(cfgFile.readText(Charsets.UTF_8)) as? Map<String, Any?> ?: return emptyList()
+        @Suppress("UNCHECKED_CAST")
+        val pkgs = cfg["packages"] as? List<Map<String, Any?>> ?: return emptyList()
+
+        val skipDirs = setOf("test", "tests", "example", "examples", ".git", "build", "doc", "docs", ".dart_tool")
+        val sections = mutableListOf<Pair<String, String>>()
+
+        for (pkg in pkgs.sortedBy { it["name"] as? String ?: "" }) {
+            val pkgName = pkg["name"] as? String ?: continue
+            val rootUri = pkg["rootUri"] as? String ?: continue
+            val pkgDir = try {
+                val uri = URI(rootUri)
+                if (uri.scheme == "file") File(uri) else cfgFile.parentFile.resolve(rootUri).normalize()
+            } catch (_: Exception) {
+                continue
+            }
+            if (!pkgDir.isDirectory) continue
+
+            // 只扫描子目录中的内嵌原生库 LICENSE（包根目录 LICENSE 已由 Flutter 自动收集）。
+            pkgDir.walkTopDown()
+                .onEnter { d -> d == pkgDir || d.name.lowercase() !in skipDirs }
+                .filter { f -> f.isFile && f.parentFile != pkgDir && isLicenseFileName(f.name) }
+                .sortedBy { it.relativeTo(pkgDir).path }
+                .forEach { file ->
+                    val body = normalizeText(file.readText(Charsets.UTF_8))
+                    if (body.isNotEmpty()) {
+                        val rel = file.relativeTo(pkgDir).path.replace('\', '/')
+                        sections += ("Flutter 插件内置原生库：$pkgName（$rel）" to body)
+                    }
+                }
+        }
+        return sections
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val task = tasks.register<GenerateNativeLicenses>(
+        "generate${variant.name.replaceFirstChar { it.uppercase() }}NativeLicenses",
+    ) {
+        dependsOn(buildVpnRust)
+        vpnRustRootDir.set(vpnRustRoot)
+        rustManifestFiles.from(
+            vpnRustRoot.resolve("Cargo.toml"),
+            vpnRustRoot.resolve("Cargo.lock"),
+        )
+        cargoExecutable.set(providers.environmentVariable("VPN_CARGO").orElse("cargo"))
+        val pkgCfg = rootProject.file("../.dart_tool/package_config.json")
+        if (pkgCfg.isFile) {
+            packageConfigFile.set(pkgCfg)
+        }
+        val assetsDir = project.file("src/main/assets")
+        if (assetsDir.isDirectory) {
+            extraNoticeDir.set(assetsDir)
+        }
+        runtimeClasspathFiles.from(project.provider { configurations.findByName("${variant.name}RuntimeClasspath") ?: files() })
+        variantName.set(variant.name)
+        outputDirectory.set(layout.buildDirectory.dir("generated/nativeLicenses/${variant.name}"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(
+        task,
+        GenerateNativeLicenses::outputDirectory,
+    )
+}

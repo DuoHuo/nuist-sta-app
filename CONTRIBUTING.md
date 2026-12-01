@@ -85,7 +85,7 @@ lib/
 - Controller 用 `ChangeNotifier` 单例和幂等的 `ensureStarted()`；API 层管网络和解析，Store 层管本地 JSON，页面层只管展示和交互。
 - 日志统一用 `AppLog`，不要直接调 `print`、`debugPrint` 或 `developer.log`。
 - 不引入遥测、崩溃上报或统计 SDK；除学校系统和现有非学校出口（社团自有服务、校园地图后端、小公交公开服务）外，新增外联先和维护者确认，且非学校出口不能带凭据、Cookie 或学号。
-- 项目采用 AGPL-3.0，不能引入闭源的 `com.google.android.gms` 和 `com.google.mlkit`。增删或升级依赖前在 PR 里说明理由，并一并提交 `pubspec.lock`（涉及 Rust/Gradle/C++ 依赖时同步更新 `assets/licenses/native_licenses.txt`），不要顺手跑 `flutter pub upgrade`。
+- 项目采用 AGPL-3.0，不能引入闭源的 `com.google.android.gms` 和 `com.google.mlkit`。增删或升级依赖前在 PR 里说明理由，并一并提交 `pubspec.lock`（Rust/Gradle/插件内置原生库的许可证在 Android 构建期自动生成，无需手工维护），不要顺手跑 `flutter pub upgrade`。
 
 ## 日志写法
 
