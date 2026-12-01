@@ -356,19 +356,12 @@ abstract class GenerateNativeLicenses : DefaultTask() {
 
         require(sections.isNotEmpty()) { "未能收集到任何原生组件许可证" }
 
-        val content = sections.joinToString("
-
------8<-----
-
-") { (title, body) ->
-            "$title
-
-$body"
+        val content = sections.joinToString("\n\n-----8<-----\n\n") { (title, body) ->
+            "$title\n\n$body"
         }
         val outDir = outputDirectory.get().asFile
         outDir.mkdirs()
-        outDir.resolve("native_licenses.txt").writeText(content + "
-", Charsets.UTF_8)
+        outDir.resolve("native_licenses.txt").writeText(content + "\n", Charsets.UTF_8)
     }
 
     private fun runCommand(workDir: File, vararg args: String): String {
@@ -380,18 +373,13 @@ $body"
         val stderr = process.errorStream.bufferedReader(Charsets.UTF_8).readText()
         val exitCode = process.waitFor()
         require(exitCode == 0) {
-            "执行命令失败 (${args.joinToString(" ")}): exit=$exitCode
-$stderr"
+            "执行命令失败 (${args.joinToString(" ")}): exit=$exitCode\n$stderr"
         }
         return stdout
     }
 
     private fun normalizeText(raw: String): String =
-        raw.replace("
-", "
-").replace("
-", "
-").trim()
+        raw.replace("\r\n", "\n").replace("\r", "\n").trim()
 
     private fun isLicenseFileName(name: String): Boolean {
         val upper = name.uppercase()
@@ -558,7 +546,7 @@ $stderr"
         val found = mutableListOf<String>()
 
         fun isEmbeddedNoticePath(entryName: String): Boolean {
-            val normalized = entryName.replace('\', '/').trimStart('/')
+            val normalized = entryName.replace('\\', '/').trimStart('/')
             val parts = normalized.split('/')
             val fileName = parts.lastOrNull() ?: return false
             if (!isLicenseFileName(fileName)) return false
@@ -661,13 +649,11 @@ $stderr"
             } else {
                 val pomLics = pomFiles[coord]?.let { resolvePomLicenses(it) } ?: emptyList()
                 val body = if (pomLics.isNotEmpty()) {
-                    pomLics.joinToString("
-") { (name, url) ->
+                    pomLics.joinToString("\n") { (name, url) ->
                         listOfNotNull(
                             name.takeIf { it.isNotEmpty() }?.let { "License: $it" },
                             url.takeIf { it.isNotEmpty() }?.let { "URL: $it" },
-                        ).joinToString("
-")
+                        ).joinToString("\n")
                     }
                 } else {
                     "License metadata not declared in POM ($coord)"
@@ -690,7 +676,7 @@ $stderr"
             .mapNotNull { file ->
                 val body = normalizeText(file.readText(Charsets.UTF_8))
                 if (body.isEmpty()) return@mapNotNull null
-                val rel = file.relativeTo(dir).path.replace('\', '/')
+                val rel = file.relativeTo(dir).path.replace('\\', '/')
                 "原生组件声明：$rel" to body
             }
             .toList()
@@ -726,7 +712,7 @@ $stderr"
                 .forEach { file ->
                     val body = normalizeText(file.readText(Charsets.UTF_8))
                     if (body.isNotEmpty()) {
-                        val rel = file.relativeTo(pkgDir).path.replace('\', '/')
+                        val rel = file.relativeTo(pkgDir).path.replace('\\', '/')
                         sections += ("Flutter 插件内置原生库：$pkgName（$rel）" to body)
                     }
                 }
