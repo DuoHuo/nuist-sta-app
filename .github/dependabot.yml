@@ -11,7 +11,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "dart"
     open-pull-requests-limit: 5
+    ignore:
+      # 7.3.2 起依赖 dbus ^0.8，与 geolocator_linux 0.2.6 冲突
+      - dependency-name: "connectivity_plus"
+        versions:
+          - ">=7.3.2"
     groups:
       pub-minor-patch:
         update-types:
@@ -24,6 +37,14 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "rust"
     open-pull-requests-limit: 5
     groups:
       cargo-minor-patch:
@@ -37,8 +58,26 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "android"
     open-pull-requests-limit: 5
     groups:
+      # 主副包必须同版本升级，避免 major 更新拆成多个 PR 导致编译失败
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+      apache-poi:
+        patterns:
+          - "org.apache.poi:*"
+      androidx-glance:
+        patterns:
+          - "androidx.glance:*"
       gradle-minor-patch:
         update-types:
           - "minor"
@@ -49,4 +88,16 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 5
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "ci"
     open-pull-requests-limit: 3
+    groups:
+      github-actions-all:
+        patterns:
+          - "*"

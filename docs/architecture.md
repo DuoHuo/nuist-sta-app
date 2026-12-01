@@ -173,7 +173,7 @@ debug 和 release 构建都在本机留存完整脱敏诊断日志，不自动�
 
 项目按 AGPL-3.0 发布，不能打包闭源的 Google Play Services（`com.google.android.gms`）和 ML Kit（`com.google.mlkit`）：扫码用 `flutter_zxing`，定位用原生 `LocationManager`（`DeviceLocationPlugin.kt`），`android/gradle.properties` 关闭了 `maplibre_gl.playServicesLocation`，`android/app/build.gradle.kts` 全局排除了上述两个 group。
 
-「开源许可」页由 Flutter 自动汇总 Dart 依赖的 LICENSE；Rust（`native/vpn`）、Gradle 和 C++ 原生库的许可证放在 `assets/licenses/native_licenses.txt`，增删或升级对应依赖时需同步更新。
+「开源许可」页由 Flutter 自动汇总 Dart 依赖的 LICENSE；Rust（`native/vpn`）、Android Gradle 依赖以及 Flutter 插件内置原生库的许可证在 Android 构建期由 Gradle 自动生成到 APK 的 `assets/native_licenses.txt`，无需手工维护。
 
 ## 测试
 

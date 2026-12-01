@@ -49,6 +49,12 @@ jobs:
 
           fail=0
           for sha in $commits; do
+            author_name=$(git log -1 --format='%an' "$sha")
+            author_email=$(git log -1 --format='%ae' "$sha")
+            if [[ "$author_name" == "dependabot[bot]" && "$author_email" == *"dependabot[bot]@users.noreply.github.com" ]]; then
+              continue
+            fi
+
             subject=$(git log -1 --format=%s "$sha")
             summary_text=${subject#*: }
             problems=()

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -310,26 +311,18 @@ void main() {
       expect(entries.first.paragraphs.first.text, '正文甲');
     });
 
-    test('打包的许可证资源覆盖 Rust、Gradle 与内置库', () async {
-      final source = await rootBundle.loadString(nativeLicensesAsset);
-      final names = parseNativeLicenses(source)
-          .expand((e) => e.packages)
-          .join('\n');
-      for (final expected in [
-        'smoltcp',
-        'rustls',
-        'ring',
-        'webpki-roots',
-        'Apache POI',
-        'jxl',
-        'odr-core-android',
-        'MapLibre',
-        'zxing-cpp',
-      ]) {
-        expect(names, contains(expected));
-      }
-      expect(source, contains('GNU LESSER GENERAL PUBLIC LICENSE'));
-      expect(source, contains('Apache License'));
+    test('registerNativeLicenses 登记加载到的条目并在读取失败时静默跳过', () async {
+      registerNativeLicenses(loader: () async => '测试原生组件\n\n测试许可证正文');
+      registerNativeLicenses(loader: () async => throw StateError('模拟读取失败'));
+      final entries = await LicenseRegistry.licenses.toList();
+      expect(
+        entries.any(
+          (e) =>
+              e.packages.contains('测试原生组件') &&
+              e.paragraphs.any((p) => p.text == '测试许可证正文'),
+        ),
+        isTrue,
+      );
     });
   });
 }
