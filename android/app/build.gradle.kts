@@ -113,7 +113,7 @@ dependencies {
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // 旧版 Word（.doc）由 HWPF 转成静态 HTML 预览。
     implementation("org.apache.poi:poi:5.5.1")
-    implementation("org.apache.poi:poi-scratchpad:5.5.1")
+    implementation("org.apache.poi:poi-scratchpad:6.0.0")
     implementation("net.sourceforge.jexcelapi:jxl:2.6.12") {
         // JExcelAPI 在没有 Log4j 时使用自带日志后端。
         exclude(group = "log4j", module = "log4j")
