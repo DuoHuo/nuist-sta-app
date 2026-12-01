@@ -337,8 +337,8 @@ abstract class GenerateNativeLicenses : DefaultTask() {
     abstract val extraNoticeDir: DirectoryProperty
 
     @get:InputFiles
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
-    abstract val runtimeClasspathFiles: ConfigurableFileCollection
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val dependencyLockFiles: ConfigurableFileCollection
 
     @get:Input
     abstract val variantName: Property<String>
@@ -595,7 +595,15 @@ abstract class GenerateNativeLicenses : DefaultTask() {
         if (components.isEmpty()) return emptyList()
 
         val filesByCoord = mutableMapOf<String, MutableList<File>>()
-        for (artifact in config.incoming.artifactView { lenient(true) }.artifacts.artifacts) {
+        val artifactTypeAttr = org.gradle.api.attributes.Attribute.of("artifactType", String::class.java)
+        val jarView = config.incoming.artifactView {
+            lenient(true)
+            componentFilter { it is ModuleComponentIdentifier }
+            attributes {
+                attribute(artifactTypeAttr, "android-classes-jar")
+            }
+        }
+        for (artifact in jarView.artifacts.artifacts) {
             val id = artifact.id.componentIdentifier as? ModuleComponentIdentifier ?: continue
             val coord = "${id.group}:${id.module}:${id.version}"
             filesByCoord.getOrPut(coord) { mutableListOf() }.add(artifact.file)
@@ -740,7 +748,11 @@ androidComponents.onVariants { variant ->
         if (assetsDir.isDirectory) {
             extraNoticeDir.set(assetsDir)
         }
-        runtimeClasspathFiles.from(project.provider { configurations.findByName("${variant.name}RuntimeClasspath") ?: files() })
+        dependencyLockFiles.from(
+            project.file("build.gradle.kts"),
+            rootProject.file("settings.gradle.kts"),
+            rootProject.file("../pubspec.lock"),
+        )
         variantName.set(variant.name)
         outputDirectory.set(layout.buildDirectory.dir("generated/nativeLicenses/${variant.name}"))
     }
