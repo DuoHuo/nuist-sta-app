@@ -1,22 +1,231 @@
+import 'package:flutter/foundation.dart';
+
 import '../../core/logging/diagnostic_error.dart';
 import 'timetable_schedule_event.dart';
 
-/// 教务「我的考试安排」（studentWdksapApp / cxxsksap）响应解析（第 11 条，
-/// 本目录 README.md「教务考试安排接口」§2–§3）。纯函数，不做 IO、不打日志。
+/// 考试安排页专用展示元信息（仅随 `exam_meta.json` 存本机，不写入课表日程）。
+/// 只存校区、楼栋、教室、座位号与清理后的考试批次名；不读不存学号（XH / XSBH）。
+@immutable
+class ExamDisplayMeta {
+  const ExamDisplayMeta({
+    this.campusName = '',
+    this.buildingName = '',
+    this.roomName = '',
+    this.seatNumber = '',
+    this.examBatchName = '',
+  });
+
+  final String campusName;
+  final String buildingName;
+  final String roomName;
+  final String seatNumber;
+  final String examBatchName;
+
+  bool get isEmpty =>
+      campusName.isEmpty &&
+      buildingName.isEmpty &&
+      roomName.isEmpty &&
+      seatNumber.isEmpty &&
+      examBatchName.isEmpty;
+
+  Map<String, dynamic> toJson() => {
+    if (campusName.isNotEmpty) 'campusName': campusName,
+    if (buildingName.isNotEmpty) 'buildingName': buildingName,
+    if (roomName.isNotEmpty) 'roomName': roomName,
+    if (seatNumber.isNotEmpty) 'seatNumber': seatNumber,
+    if (examBatchName.isNotEmpty) 'examBatchName': examBatchName,
+  };
+
+  static ExamDisplayMeta? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    String s(String key) =>
+        raw[key] is String ? (raw[key] as String).trim() : '';
+    final meta = ExamDisplayMeta(
+      campusName: s('campusName'),
+      buildingName: s('buildingName'),
+      roomName: s('roomName'),
+      seatNumber: s('seatNumber'),
+      examBatchName: s('examBatchName'),
+    );
+    return meta.isEmpty ? null : meta;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ExamDisplayMeta &&
+      other.campusName == campusName &&
+      other.buildingName == buildingName &&
+      other.roomName == roomName &&
+      other.seatNumber == seatNumber &&
+      other.examBatchName == examBatchName;
+
+  @override
+  int get hashCode => Object.hash(
+    campusName,
+    buildingName,
+    roomName,
+    seatNumber,
+    examBatchName,
+  );
+}
+
+/// 教务「暂未安排考务」课程条目（来自 `cxyxkwapkwdkc.do`）。
+@immutable
+class UnscheduledExamCourse {
+  const UnscheduledExamCourse({
+    required this.courseCode,
+    required this.courseName,
+    this.teacher = '',
+  });
+
+  final String courseCode;
+  final String courseName;
+  final String teacher;
+
+  Map<String, dynamic> toJson() => {
+    'courseCode': courseCode,
+    'courseName': courseName,
+    if (teacher.isNotEmpty) 'teacher': teacher,
+  };
+
+  static UnscheduledExamCourse? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final code = raw['courseCode'] is String
+        ? (raw['courseCode'] as String).trim()
+        : '';
+    final name = raw['courseName'] is String
+        ? (raw['courseName'] as String).trim()
+        : '';
+    if (code.isEmpty || name.isEmpty) return null;
+    final teacher = raw['teacher'] is String
+        ? (raw['teacher'] as String).trim()
+        : '';
+    return UnscheduledExamCourse(
+      courseCode: code,
+      courseName: name,
+      teacher: teacher,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is UnscheduledExamCourse &&
+      other.courseCode == courseCode &&
+      other.courseName == courseName &&
+      other.teacher == teacher;
+
+  @override
+  int get hashCode => Object.hash(courseCode, courseName, teacher);
+}
+
+/// 考试安排页轻量本地存储模型（按当前学期 [termCode] 作用域保存）。
+@immutable
+class ExamMetaData {
+  const ExamMetaData({
+    this.termCode = '',
+    this.details = const {},
+    this.unscheduledCourses = const [],
+    this.markedDoneCourseCodes = const {},
+  });
+
+  final String termCode;
+  final Map<String, ExamDisplayMeta> details;
+  final List<UnscheduledExamCourse> unscheduledCourses;
+  final Set<String> markedDoneCourseCodes;
+
+  bool get isEmpty =>
+      termCode.isEmpty &&
+      details.isEmpty &&
+      unscheduledCourses.isEmpty &&
+      markedDoneCourseCodes.isEmpty;
+
+  ExamMetaData copyWith({
+    String? termCode,
+    Map<String, ExamDisplayMeta>? details,
+    List<UnscheduledExamCourse>? unscheduledCourses,
+    Set<String>? markedDoneCourseCodes,
+  }) => ExamMetaData(
+    termCode: termCode ?? this.termCode,
+    details: details ?? this.details,
+    unscheduledCourses: unscheduledCourses ?? this.unscheduledCourses,
+    markedDoneCourseCodes: markedDoneCourseCodes ?? this.markedDoneCourseCodes,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'termCode': termCode,
+    'details': {
+      for (final entry in details.entries)
+        if (!entry.value.isEmpty) entry.key: entry.value.toJson(),
+    },
+    'unscheduledCourses': [for (final c in unscheduledCourses) c.toJson()],
+    'markedDoneCourseCodes': [
+      for (final code in markedDoneCourseCodes)
+        if (code.trim().isNotEmpty) code.trim(),
+    ],
+  };
+
+  static ExamMetaData fromJson(Map<String, dynamic> raw) {
+    final termCode = raw['termCode'] is String
+        ? (raw['termCode'] as String).trim()
+        : '';
+    final details = <String, ExamDisplayMeta>{};
+    final rawDetails = raw['details'];
+    if (rawDetails is Map) {
+      for (final entry in rawDetails.entries) {
+        if (entry.key is! String || (entry.key as String).trim().isEmpty) {
+          continue;
+        }
+        final parsed = ExamDisplayMeta.tryFromJson(entry.value);
+        if (parsed != null) details[(entry.key as String).trim()] = parsed;
+      }
+    }
+    final unscheduled = <UnscheduledExamCourse>[];
+    final seenCodes = <String>{};
+    final rawUnscheduled = raw['unscheduledCourses'];
+    if (rawUnscheduled is List) {
+      for (final item in rawUnscheduled) {
+        final parsed = UnscheduledExamCourse.tryFromJson(item);
+        if (parsed != null && seenCodes.add(parsed.courseCode)) {
+          unscheduled.add(parsed);
+        }
+      }
+    }
+    final markedDone = <String>{};
+    final rawMarked = raw['markedDoneCourseCodes'];
+    if (rawMarked is List) {
+      for (final item in rawMarked) {
+        if (item is String && item.trim().isNotEmpty) {
+          markedDone.add(item.trim());
+        }
+      }
+    }
+    return ExamMetaData(
+      termCode: termCode,
+      details: Map.unmodifiable(details),
+      unscheduledCourses: List.unmodifiable(unscheduled),
+      markedDoneCourseCodes: Set.unmodifiable(markedDone),
+    );
+  }
+}
+
+/// 教务「我的考试安排」（studentWdksapApp / cxxsksap & cxyxkwapkwdkc）响应解析。
+/// 纯函数，不做 IO、不打日志。
 ///
-/// 只取需要的字段：KCH / KCM / KSRQ / KSKSSJ / KSJSSJ / JASMC / JXLMC / BZ /
-/// SFAPSJ。学号（XH / XSBH）、监考或主讲教师（ZJJSXM）与内部 ID 一律不读、不入库。
+/// 已排考试只取 KCH / KCM / KSRQ / KSKSSJ / KSJSSJ / JASMC / JXLMC / XXXQMC /
+/// ZWH / KSMC / SFAPSJ；学号（XH / XSBH）与内部 ID 一律不读、不入库。
 class ExamParser {
   ExamParser._();
 
   /// 解析结果：[exams] 为可入库的考试（kind=exam、source=jwxt，按 examKey 去重，
-  /// 先出现的保留）；[skippedCourseCodes] 为因格式不对被丢弃的行的课程号
-  /// （仅供脱敏日志；缺课程号的行记为空串）。未排时间（SFAPSJ≠1 或时间为空）
-  /// 属于正常跳过，不计入。
-  static ({List<ScheduleEvent> exams, List<String> skippedCourseCodes}) parse(
-    Object? decoded, {
-    String? expectedTermCode,
-  }) {
+  /// 先出现的保留）；[details] 按 examKey 保存校区/楼栋/教室/座位号/批次展示元信息；
+  /// [skippedCourseCodes] 为因格式不对被丢弃的行的课程号（仅供脱敏日志）。
+  /// 未排时间（SFAPSJ≠1 或时间为空）属于正常跳过，不计入。
+  static ({
+    List<ScheduleEvent> exams,
+    Map<String, ExamDisplayMeta> details,
+    List<String> skippedCourseCodes,
+  })
+  parse(Object? decoded, {String? expectedTermCode}) {
     if (decoded is! Map) {
       throw const ExamResponseError(
         '教务考试接口未返回 JSON',
@@ -39,9 +248,14 @@ class ExamParser {
   }
 
   /// 逐行解析；坏行只丢这一行。若传入 [expectedTermCode]，跳过明确标有其他 `XNXQDM` 的跨学期考试。
-  static ({List<ScheduleEvent> exams, List<String> skippedCourseCodes})
+  static ({
+    List<ScheduleEvent> exams,
+    Map<String, ExamDisplayMeta> details,
+    List<String> skippedCourseCodes,
+  })
   parseRows(List<Object?> rows, {String? expectedTermCode}) {
     final exams = <ScheduleEvent>[];
+    final details = <String, ExamDisplayMeta>{};
     final skipped = <String>[];
     final seen = <String>{};
     final targetTerm = expectedTermCode?.trim() ?? '';
@@ -62,15 +276,19 @@ class ExamParser {
         continue;
       }
       switch (r) {
-        case ExamRowOk(:final exam):
-          if (seen.add(exam.jwxtKey!)) exams.add(exam);
+        case ExamRowOk(:final exam, :final meta):
+          final key = exam.jwxtKey!;
+          if (seen.add(key)) {
+            exams.add(exam);
+            if (!meta.isEmpty) details[key] = meta;
+          }
         case ExamRowUnscheduled():
           break;
         case ExamRowMalformed(:final courseCode):
           skipped.add(courseCode);
       }
     }
-    return (exams: exams, skippedCourseCodes: skipped);
+    return (exams: exams, details: details, skippedCourseCodes: skipped);
   }
 
   /// 单行映射。
@@ -109,11 +327,81 @@ class ExamParser {
       start: start,
       end: end,
       location: room.isNotEmpty ? room : building,
-      note: cleanRemark(_str(row['BZ'])),
+      // 实测教务 BZ 为系统自动生成的无意义文案（如「考试申请审核通过生成」），
+      // 不再同步到 ScheduleEvent.note，保留本地 note 供用户自行填写。
+      note: '',
       courseCode: kch,
     );
-    return ExamRowOk(exam);
+    final meta = ExamDisplayMeta(
+      campusName: _str(row['XXXQMC']),
+      buildingName: building,
+      roomName: room,
+      seatNumber: _str(row['ZWH']),
+      examBatchName: cleanBatchName(_str(row['KSMC'])),
+    );
+    return ExamRowOk(exam, meta: meta);
   }
+
+  /// 解析「暂未安排考务」课程接口（`cxyxkwapkwdkc.do`）响应；
+  /// 只取 KCH / KCM / ZJJSXM，按 KCH 去重，不读不存学号（XH / XSBH）。
+  static List<UnscheduledExamCourse> parseUnscheduled(Object? decoded) {
+    if (decoded is! Map) {
+      throw const ExamResponseError(
+        '未排考务接口未返回 JSON',
+        code: 'response_invalid_json',
+      );
+    }
+    if ('${decoded['code'] ?? ''}' != '0') {
+      throw const ExamResponseError('未排考务接口返回错误', code: 'service_rejected');
+    }
+    final datas = decoded['datas'];
+    final section = datas is Map ? datas['cxyxkwapkwdkc'] : null;
+    final rows = section is Map ? section['rows'] : null;
+    if (rows is! List) {
+      throw const ExamResponseError(
+        '未排考务接口缺少 rows',
+        code: 'response_rows_missing',
+      );
+    }
+    return parseUnscheduledRows(rows);
+  }
+
+  /// 逐行解析未排考务课程；缺课程号或课程名的行跳过，按 KCH 去重保留首次出现。
+  static List<UnscheduledExamCourse> parseUnscheduledRows(List<Object?> rows) {
+    final result = <UnscheduledExamCourse>[];
+    final seen = <String>{};
+    for (final row in rows) {
+      if (row is! Map) continue;
+      final code = _str(row['KCH']);
+      final name = _str(row['KCM']);
+      if (code.isEmpty || name.isEmpty) continue;
+      if (!seen.add(code)) continue;
+      result.add(
+        UnscheduledExamCourse(
+          courseCode: code,
+          courseName: name,
+          teacher: _str(row['ZJJSXM']),
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// 清理教务考试批次名 `KSMC`：去掉前置 `(本)2026-2027-1学期 `、`（本）2026-2027-1学期 `
+  /// 或 `2026-2027-1学期 ` 等冗余学期前缀。
+  static String cleanBatchName(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .replaceFirst(_batchPrefixWithTag, '')
+        .replaceFirst(_batchPrefixPlain, '')
+        .trim();
+  }
+
+  static final _batchPrefixWithTag = RegExp(
+    r'^[（(][^）)]+[）)]\s*\d{4}-\d{4}-\d+学期\s*',
+  );
+  static final _batchPrefixPlain = RegExp(r'^\d{4}-\d{4}-\d+学期\s*');
 
   /// 本地 id 由 examKey 决定：同一场考试再次拉到 id 不变（EX14），教务改了日期 /
   /// 开始时间则是新 id（EX15）。
@@ -132,6 +420,7 @@ class ExamParser {
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i].trim();
       if (line.startsWith('考试审核通过生成') ||
+          line.startsWith('考试申请审核通过生成') ||
           (removeLegacySeat && i == 0 && _legacySeatLine.hasMatch(line))) {
         removed = true;
       } else {
@@ -181,8 +470,9 @@ sealed class ExamRowResult {
 }
 
 class ExamRowOk extends ExamRowResult {
-  const ExamRowOk(this.exam);
+  const ExamRowOk(this.exam, {this.meta = const ExamDisplayMeta()});
   final ScheduleEvent exam;
+  final ExamDisplayMeta meta;
 }
 
 /// 未排时间（SFAPSJ≠1 或日期/时间为空）。

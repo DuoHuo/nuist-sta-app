@@ -759,7 +759,15 @@ void main() {
       );
       await tester.pumpAndSettle();
       for (final entry in {'future': 13, 'past': 6}.entries) {
+        if (entry.key == 'past') {
+          await tester.tap(find.byKey(const Key('exams_page_past_toggle')));
+          await tester.pumpAndSettle();
+        }
         await tester.tap(find.byKey(Key('exams_page_row_${entry.key}')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('exam_detail_view_in_timetable')),
+        );
         await tester.pumpAndSettle();
         expect(_c.viewingWeek, entry.value);
         expect(

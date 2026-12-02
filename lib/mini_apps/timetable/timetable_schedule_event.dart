@@ -190,6 +190,16 @@ class ExamOverride {
   final String? location;
   final String? note;
 
+  /// 是否未对原考试做任何改动（既非删除，也无任何覆盖字段）。
+  bool get isNoOp =>
+      !deleted &&
+      title == null &&
+      date == null &&
+      start == null &&
+      end == null &&
+      location == null &&
+      note == null;
+
   /// 把覆盖套到教务原考试上（删除的返回 null）。id 与原考试相同。
   ScheduleEvent? applyTo(ScheduleEvent e) {
     if (deleted) return null;

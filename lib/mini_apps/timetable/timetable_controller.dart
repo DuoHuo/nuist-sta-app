@@ -14,6 +14,7 @@ import 'timetable_change_format.dart';
 import 'timetable_colors.dart';
 import 'timetable_course_group.dart';
 import 'timetable_date_edits.dart';
+import 'timetable_exam_merge.dart';
 import 'timetable_exam_parser.dart';
 import 'timetable_import_models.dart';
 import 'timetable_multi_models.dart';
@@ -1213,6 +1214,34 @@ class TimetableController extends ChangeNotifier {
     return TimetableApi.fetchExams(term);
   }
 
+  /// 测试用：替换含展示元信息的教务考试拉取；设置后优先于 [fetchExams]。
+  @visibleForTesting
+  static Future<ExamFetchResult?> Function(String term)? fetchExamsWithMeta;
+
+  /// 测试用：替换教务「暂未安排考务」课程拉取；失败时降级保留缓存，不影响已排考试同步。
+  @visibleForTesting
+  static Future<List<UnscheduledExamCourse>?> Function(String term)
+  fetchUnscheduledExams = _defaultFetchUnscheduledExams;
+
+  static Future<List<UnscheduledExamCourse>?> _defaultFetchUnscheduledExams(
+    String term,
+  ) async {
+    if (!identical(fetchSnapshot, _defaultFetch)) return null;
+    return TimetableApi.fetchUnscheduledExams(term);
+  }
+
+  static Future<ExamFetchResult?> _fetchExamResult(String term) async {
+    final withMeta = fetchExamsWithMeta;
+    if (withMeta != null) return withMeta(term);
+    if (!identical(fetchExams, _defaultFetchExams)) {
+      final list = await fetchExams(term);
+      if (list == null) return null;
+      return ExamFetchResult(exams: list);
+    }
+    if (!identical(fetchSnapshot, _defaultFetch)) return null;
+    return TimetableApi.fetchExamsWithMeta(term);
+  }
+
   /// 测试用：替换教务可选学期列表查询。
   @visibleForTesting
   static Future<List<JwxtTermOption>> Function() fetchAvailableTerms =
@@ -1262,6 +1291,9 @@ class TimetableController extends ChangeNotifier {
   /// 「今天」（Asia/Shanghai），测试可替换。
   @visibleForTesting
   static DateTime Function() clock = TimetableApi.shanghaiToday;
+
+  /// 当前日期（Asia/Shanghai 零点，遵循测试时钟 [clock]）。
+  DateTime get today => _today;
 
   DateTime get _today {
     final t = clock();
@@ -1481,6 +1513,7 @@ class TimetableController extends ChangeNotifier {
     _examOverrides = Map.unmodifiable(
       ScheduleStore.parseExamOverrides(bundle.examOverrides),
     );
+    _examMeta = ScheduleStore.parseExamMeta(bundle.examMeta);
     _jwxtExamsBaselinePending = ScheduleStore.parseJwxtExamsBaselinePending(
       bundle.scheduleEvents,
     );
@@ -2332,6 +2365,14 @@ class TimetableController extends ChangeNotifier {
           }
           // 第 11 条：课表成功后拉考试（不受 showExams 影响）。考试失败不影响本次课表
           // 同步结果、成功时间与离线补同步逻辑，已有考试保留。
+          if (termChanged && !_examMeta.isEmpty) {
+            _examMeta = ExamMetaData(termCode: effectiveTerm);
+            try {
+              await _inScope(() => ScheduleStore.saveExamMeta(_examMeta));
+            } on TimetablePersistenceException {
+              // 存储不可用时保留内存状态。
+            }
+          }
           final previousJwxtExams = [
             for (final e in _scheduleEvents)
               if (e.isFromJwxt && e.isExam) e,
@@ -2523,6 +2564,7 @@ class TimetableController extends ChangeNotifier {
     _dateEdits = const [];
     _daySwaps = const [];
     _examOverrides = const {};
+    _examMeta = const ExamMetaData();
     _lastSyncSuccessAt = null;
     _lastAutomaticAttemptAt = null;
     debugBeforeRefreshLocal = null;
@@ -2596,6 +2638,8 @@ class TimetableController extends ChangeNotifier {
           if (!e.isFromJwxt) e,
       ]);
     }
+    final hadExamMeta = !_examMeta.isEmpty;
+    _examMeta = const ExamMetaData();
     TimetablePersistenceException? firstFailure;
     Future<void> attemptCleanup(Future<void> Function() action) async {
       try {
@@ -2622,6 +2666,12 @@ class TimetableController extends ChangeNotifier {
         await attemptCleanup(
           () =>
               _inScope(() => ScheduleStore.saveJwxtExamsBaselinePending(false)),
+        );
+      }
+      if (hadExamMeta) {
+        await attemptCleanup(
+          () =>
+              _inScope(() => ScheduleStore.saveExamMeta(const ExamMetaData())),
         );
       }
       _jwxtExamsBaselinePending = false;
@@ -2689,6 +2739,7 @@ class TimetableController extends ChangeNotifier {
                   } else {
                     await ScheduleStore.saveJwxtExamsBaselinePending(false);
                   }
+                  await ScheduleStore.saveExamMeta(const ExamMetaData());
                   await TimetableStore.removeTermSettingKeys();
                 },
               );
@@ -3298,14 +3349,20 @@ class TimetableController extends ChangeNotifier {
     var histExamsSucceeded = false;
     List<ScheduleEvent> cleanedHistExams = const [];
     try {
-      final exams = await fetchExams(trimmed);
-      if (exams != null) {
+      final fetched = await _fetchExamResult(trimmed);
+      if (fetched != null) {
         cleanedHistExams = _filterExamsToTermWindow([
-          for (final e in exams)
+          for (final e in fetched.exams)
             ExamParser.cleanImportedExam(
               e.copyWith(source: ScheduleSource.jwxt, kind: ScheduleKind.exam),
             ),
         ], snapshot.settings);
+        final histKeys = {for (final e in cleanedHistExams) ?e.jwxtKey};
+        final histDetails = {
+          for (final entry in fetched.details.entries)
+            if (histKeys.contains(entry.key) && !entry.value.isEmpty)
+              entry.key: entry.value,
+        };
         await TimetableStore.withScheduleScope(id, () async {
           final existingEvents = await ScheduleStore.readEvents();
           final otherColors = await ScheduleStore.readOtherColors();
@@ -3319,6 +3376,23 @@ class TimetableController extends ChangeNotifier {
             otherColors,
             clearJwxtExamsBaselinePending: true,
           );
+          final existingExamMeta = await ScheduleStore.readExamMeta();
+          final sameTerm =
+              existingExamMeta.termCode.isEmpty ||
+              existingExamMeta.termCode == trimmed;
+          final nextHistMeta = ExamMetaData(
+            termCode: trimmed,
+            details: Map.unmodifiable(histDetails),
+            unscheduledCourses: sameTerm
+                ? existingExamMeta.unscheduledCourses
+                : const [],
+            markedDoneCourseCodes: sameTerm
+                ? existingExamMeta.markedDoneCourseCodes
+                : const {},
+          );
+          if (!nextHistMeta.isEmpty || !existingExamMeta.isEmpty) {
+            await ScheduleStore.saveExamMeta(nextHistMeta);
+          }
         });
         histExamsSucceeded = true;
       }
@@ -4933,6 +5007,120 @@ class TimetableController extends ChangeNotifier {
   /// 教务考试覆盖（按原始 examKey），`exam_overrides.json`。
   Map<String, ExamOverride> _examOverrides = const {};
 
+  /// 考试安排页轻量本地存储（展示元信息、暂未安排考务课程、本地已考标注），`exam_meta.json`。
+  ExamMetaData _examMeta = const ExamMetaData();
+
+  /// 当前学期有效的考试安排页元信息（缓存属于其他学期时按空处理）。
+  ExamMetaData get examMeta {
+    final currentTerm = settings.termCode.trim();
+    if (_examMeta.termCode.isNotEmpty &&
+        currentTerm.isNotEmpty &&
+        _examMeta.termCode != currentTerm) {
+      return const ExamMetaData();
+    }
+    return _examMeta;
+  }
+
+  /// 查询某场教务考试的展示元信息（校区/楼栋/教室/座位号/批次）；手动考试返回 null。
+  ExamDisplayMeta? examDisplayMetaOf(ScheduleEvent event) {
+    if (!event.isFromJwxt || !event.isExam) return null;
+    final rawKey = jwxtExamKeyOf(event.id) ?? event.jwxtKey;
+    if (rawKey == null) return null;
+    return examMeta.details[rawKey];
+  }
+
+  /// 该教务考试的考场地点是否已被用户在本地覆盖。
+  bool isJwxtExamLocationOverridden(ScheduleEvent event) {
+    if (!event.isFromJwxt || !event.isExam) return false;
+    final rawKey = jwxtExamKeyOf(event.id) ?? event.jwxtKey;
+    if (rawKey == null) return false;
+    return _examOverrides[rawKey]?.location != null;
+  }
+
+  Object? _unscheduledCacheKey;
+  List<UnscheduledExamCourse> _unscheduledCoursesCache = const [];
+  List<UnscheduledExamCourse> _markedDoneUnscheduledCache = const [];
+
+  void _ensureUnscheduledCache() {
+    final meta = examMeta;
+    final events = _effectiveEvents;
+    final cacheKey = (events, meta);
+    if (_unscheduledCacheKey == cacheKey) return;
+    _unscheduledCacheKey = cacheKey;
+    if (meta.unscheduledCourses.isEmpty) {
+      _unscheduledCoursesCache = const [];
+      _markedDoneUnscheduledCache = const [];
+      return;
+    }
+    final scheduled = <String>{
+      for (final e in events)
+        if (e.isExam && (e.courseCode ?? '').trim().isNotEmpty)
+          e.courseCode!.trim(),
+    };
+    final pending = <UnscheduledExamCourse>[];
+    final marked = <UnscheduledExamCourse>[];
+    for (final c in meta.unscheduledCourses) {
+      if (scheduled.contains(c.courseCode)) continue;
+      if (meta.markedDoneCourseCodes.contains(c.courseCode)) {
+        marked.add(c);
+      } else {
+        pending.add(c);
+      }
+    }
+    _unscheduledCoursesCache = List.unmodifiable(pending);
+    _markedDoneUnscheduledCache = List.unmodifiable(marked);
+  }
+
+  /// 仍显示在「暂未安排考务」中的课程（自动隐藏已有考试安排或已标注「已考试」的课程）。
+  List<UnscheduledExamCourse> get unscheduledExamCourses {
+    _ensureUnscheduledCache();
+    return _unscheduledCoursesCache;
+  }
+
+  /// 已由用户本地标注为「已考试」的未排考务课程（展示在「已结束」分组内）。
+  List<UnscheduledExamCourse> get markedDoneUnscheduledExams {
+    _ensureUnscheduledCache();
+    return _markedDoneUnscheduledCache;
+  }
+
+  /// 保存考试安排页元信息到 `exam_meta.json`。
+  Future<void> saveExamMeta(ExamMetaData meta) async {
+    await _inScope(() => ScheduleStore.saveExamMeta(meta));
+    _examMeta = meta;
+    notifyListeners();
+  }
+
+  /// 将暂未安排考务的课程本地标注为「已考试」。
+  Future<void> markUnscheduledExamDone(String courseCode) async {
+    final code = courseCode.trim();
+    if (code.isEmpty) return;
+    final base = examMeta;
+    if (base.markedDoneCourseCodes.contains(code)) return;
+    final next = base.copyWith(
+      termCode: base.termCode.isNotEmpty
+          ? base.termCode
+          : settings.termCode.trim(),
+      markedDoneCourseCodes: Set.unmodifiable({
+        ...base.markedDoneCourseCodes,
+        code,
+      }),
+    );
+    await saveExamMeta(next);
+  }
+
+  /// 取消暂未安排考务课程的本地「已考试」标注。
+  Future<void> unmarkUnscheduledExamDone(String courseCode) async {
+    final code = courseCode.trim();
+    if (code.isEmpty) return;
+    final base = examMeta;
+    if (!base.markedDoneCourseCodes.contains(code)) return;
+    final nextCodes = {...base.markedDoneCourseCodes}..remove(code);
+    final next = base.copyWith(
+      markedDoneCourseCodes: Set.unmodifiable(nextCodes),
+    );
+    await saveExamMeta(next);
+  }
+
   /// 「其他」日程按名称固定的色号（`schedule_events.json` 顶层 `otherColors`）。
   /// 一经分配不再重算；删掉某名称的最后一条日程也保留（无害）。
   Map<String, int> _otherColors = const {};
@@ -5002,15 +5190,16 @@ class TimetableController extends ChangeNotifier {
   }
 
   /// 课表同步成功后拉教务考试并整批替换（覆盖层由 [replaceJwxtExams] 按 examKey
-  /// 保留 / 清理）。任何失败只记一条通用日志，已有考试不动。
+  /// 保留 / 清理），同时顺序拉取暂未安排考务的课程列表（失败时降级保留本地缓存）。
+  /// 任何失败只记一条通用日志，已有考试不动。
   Future<List<ScheduleEvent>?> _syncExams(
     String term, {
     required int bindingRevision,
   }) async {
     final host = _manager ?? this;
-    final List<ScheduleEvent>? exams;
+    final ExamFetchResult? fetched;
     try {
-      exams = await fetchExams(term);
+      fetched = await _fetchExamResult(term);
     } catch (error, stackTrace) {
       if (bindingRevision != host._portalBindingRevision) return null;
       AppLog.reportOutcome('degraded', reason: 'exams_fetch_failed');
@@ -5022,9 +5211,10 @@ class TimetableController extends ChangeNotifier {
       );
       return null;
     }
-    if (bindingRevision != host._portalBindingRevision || exams == null) {
+    if (bindingRevision != host._portalBindingRevision || fetched == null) {
       return null;
     }
+    final exams = fetched.exams;
     final scopedExams =
         activeStorageId != kDefaultScheduleId &&
             isHistoricalSchedule(activeStorageId)
@@ -5032,10 +5222,6 @@ class TimetableController extends ChangeNotifier {
         : exams;
     try {
       await replaceJwxtExams(scopedExams);
-      return [
-        for (final e in _scheduleEvents)
-          if (e.isFromJwxt && e.isExam) e,
-      ];
     } catch (error, stackTrace) {
       if (bindingRevision != host._portalBindingRevision) return null;
       AppLog.reportOutcome('degraded', reason: 'exams_save_failed');
@@ -5047,11 +5233,90 @@ class TimetableController extends ChangeNotifier {
       );
       return null;
     }
+    if (bindingRevision != host._portalBindingRevision) return null;
+
+    // 顺序拉取暂未安排考务课程（复用 _examApp 会话）；失败时降级保留缓存。
+    List<UnscheduledExamCourse>? fetchedUnscheduled;
+    try {
+      fetchedUnscheduled = await fetchUnscheduledExams(term);
+    } catch (error, stackTrace) {
+      if (bindingRevision != host._portalBindingRevision) return null;
+      AppLog.reportOutcome(
+        'degraded',
+        reason: 'unscheduled_exams_fetch_failed',
+      );
+      _log.warning(
+        'exams.unscheduled_fetch_failed_using_existing',
+        fields: {
+          'stage': 'sync.exams.unscheduled',
+          'outcome': 'cache_fallback',
+        },
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+    if (bindingRevision != host._portalBindingRevision) return null;
+
+    final scopedKeys = {for (final e in scopedExams) ?e.jwxtKey};
+    final scopedDetails = <String, ExamDisplayMeta>{
+      for (final entry in fetched.details.entries)
+        if (scopedKeys.contains(entry.key) && !entry.value.isEmpty)
+          entry.key: entry.value,
+    };
+    final sameTerm = _examMeta.termCode.isEmpty || _examMeta.termCode == term;
+    final nextMeta = ExamMetaData(
+      termCode: term,
+      details: Map.unmodifiable(scopedDetails),
+      unscheduledCourses: List.unmodifiable(
+        fetchedUnscheduled ??
+            (sameTerm ? _examMeta.unscheduledCourses : const []),
+      ),
+      markedDoneCourseCodes: Set.unmodifiable(
+        sameTerm ? _examMeta.markedDoneCourseCodes : const {},
+      ),
+    );
+    final hasMeaningfulMeta =
+        nextMeta.details.isNotEmpty ||
+        nextMeta.unscheduledCourses.isNotEmpty ||
+        nextMeta.markedDoneCourseCodes.isNotEmpty;
+    if (hasMeaningfulMeta || !_examMeta.isEmpty) {
+      try {
+        await _inScope(() => ScheduleStore.saveExamMeta(nextMeta));
+        _examMeta = nextMeta;
+        notifyListeners();
+      } catch (error, stackTrace) {
+        if (bindingRevision != host._portalBindingRevision) return null;
+        AppLog.reportOutcome('degraded', reason: 'exam_meta_save_failed');
+        _log.warning(
+          'exams.meta_save_failed',
+          fields: {'stage': 'sync.exams.meta_save', 'outcome': 'degraded'},
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+    }
+
+    return [
+      for (final e in _scheduleEvents)
+        if (e.isFromJwxt && e.isExam) e,
+    ];
   }
 
   Object? _effectiveEventSources;
   List<ScheduleEvent> _effectiveEventCache = const [];
+  Map<String, ScheduleEvent> _effectiveEventById = const {};
   final _eventsByDate = <DateTime, List<ScheduleEvent>>{};
+
+  List<ScheduleEvent>? _rawEventIndexSource;
+  Map<String, ScheduleEvent> _rawEventById = const {};
+
+  List<ScheduleEvent>? _mergedExamsSource;
+  List<ScheduleEvent> _mergedExamsCache = const [];
+  Map<String, ScheduleEvent> _mergedExamById = const {};
+
+  Object? _partitionedExamsKey;
+  List<ScheduleEvent> _upcomingExamsCache = const [];
+  List<ScheduleEvent> _pastExamsCache = const [];
 
   /// 套用考试覆盖后的日程（删除的教务考试不在其中），id 不变。
   /// 日程与覆盖记录都按新集合替换，翻周等界面通知不重复套用和排序。
@@ -5068,6 +5333,7 @@ class TimetableController extends ChangeNotifier {
           else
             e,
       ]);
+      _effectiveEventById = {for (final e in _effectiveEventCache) e.id: e};
       _eventsByDate.clear();
       for (final event in _effectiveEventCache) {
         final date = event.date;
@@ -5085,6 +5351,81 @@ class TimetableController extends ChangeNotifier {
   /// 全部日程（考试 + 其他，含教务与手动；已套用教务考试的编辑/删除），
   /// 未按 showExams 开关过滤。
   List<ScheduleEvent> get scheduleEvents => _effectiveEvents;
+
+  /// 按 id O(1) 查找套用覆盖后的日程（未做教务/手动合并）。
+  ScheduleEvent? scheduleEventById(String id) {
+    _effectiveEvents;
+    return _effectiveEventById[id];
+  }
+
+  void _ensureMergedExams() {
+    final events = _effectiveEvents;
+    if (identical(_mergedExamsSource, events)) return;
+    _mergedExamsSource = events;
+    _mergedExamsCache = List.unmodifiable(
+      mergeExams([
+        for (final e in events)
+          if (e.isExam) e,
+      ]),
+    );
+    _mergedExamById = {for (final e in _mergedExamsCache) e.id: e};
+  }
+
+  /// 按 id O(1) 查找合并去重后的考试（与列表卡片展示一致）。
+  ScheduleEvent? mergedExamById(String id) {
+    _ensureMergedExams();
+    return _mergedExamById[id];
+  }
+
+  void _ensurePartitionedExams(DateTime today) {
+    _ensureMergedExams();
+    final day = DateTime(today.year, today.month, today.day);
+    final key = (_mergedExamsCache, day);
+    if (_partitionedExamsKey == key) return;
+    _partitionedExamsKey = key;
+    final upcoming = <ScheduleEvent>[];
+    final past = <ScheduleEvent>[];
+    for (final e in _mergedExamsCache) {
+      final examDay = DateTime(e.date.year, e.date.month, e.date.day);
+      if (examDay.isBefore(day)) {
+        past.add(e);
+      } else {
+        upcoming.add(e);
+      }
+    }
+    upcoming.sort((a, b) {
+      final d = DateTime(
+        a.date.year,
+        a.date.month,
+        a.date.day,
+      ).compareTo(DateTime(b.date.year, b.date.month, b.date.day));
+      if (d != 0) return d;
+      return a.start.compareTo(b.start);
+    });
+    past.sort((a, b) {
+      final d = DateTime(
+        b.date.year,
+        b.date.month,
+        b.date.day,
+      ).compareTo(DateTime(a.date.year, a.date.month, a.date.day));
+      if (d != 0) return d;
+      return b.start.compareTo(a.start);
+    });
+    _upcomingExamsCache = List.unmodifiable(upcoming);
+    _pastExamsCache = List.unmodifiable(past);
+  }
+
+  /// [today]（只取年月日）起往后的合并后考试，按日期与开始时间升序（带缓存）。
+  List<ScheduleEvent> upcomingExamsOn(DateTime today) {
+    _ensurePartitionedExams(today);
+    return _upcomingExamsCache;
+  }
+
+  /// 早于 [today]（只取年月日）的合并后考试，按日期与开始时间倒序（带缓存）。
+  List<ScheduleEvent> pastExamsOn(DateTime today) {
+    _ensurePartitionedExams(today);
+    return _pastExamsCache;
+  }
 
   /// 某天要显示的日程：考试受 [TimetableSettings.showExams] 控制，「其他」不受。
   /// 按开始时间排序。
@@ -5125,10 +5466,11 @@ class TimetableController extends ChangeNotifier {
   }
 
   ScheduleEvent? _rawEvent(String id) {
-    for (final e in _scheduleEvents) {
-      if (e.id == id) return e;
+    if (!identical(_rawEventIndexSource, _scheduleEvents)) {
+      _rawEventIndexSource = _scheduleEvents;
+      _rawEventById = {for (final e in _scheduleEvents) e.id: e};
     }
-    return null;
+    return _rawEventById[id];
   }
 
   /// 教务考试的原始 examKey（课程号 + 原日期 + 原开始时间），供
@@ -5151,15 +5493,26 @@ class TimetableController extends ChangeNotifier {
   }
 
   /// 编辑日程（按 [event].id 找）：手动的直接改；教务考试写覆盖层（按原 examKey，
-  /// 只记与教务原值不同的字段）。id 不存在返回 false。
+  /// 只记与教务原值不同的字段；若改回与教务原值完全一致，则移除覆盖记录）。id 不存在返回 false。
   Future<bool> updateScheduleEvent(ScheduleEvent event) async {
     final raw = _rawEvent(event.id);
     if (raw == null) return false;
     if (raw.isFromJwxt) {
       final key = raw.jwxtKey!;
+      final diff = ExamOverride.diff(raw, event);
+      if (diff.isNoOp) {
+        if (!_examOverrides.containsKey(key)) return true;
+        final next = Map<String, ExamOverride>.from(_examOverrides)
+          ..remove(key);
+        final unmodifiable = Map<String, ExamOverride>.unmodifiable(next);
+        await _inScope(() => ScheduleStore.saveExamOverrides(unmodifiable));
+        _examOverrides = unmodifiable;
+        _notifyEvents();
+        return true;
+      }
       final next = Map<String, ExamOverride>.unmodifiable({
         ..._examOverrides,
-        key: ExamOverride.diff(raw, event),
+        key: diff,
       });
       await _inScope(() => ScheduleStore.saveExamOverrides(next));
       _examOverrides = next;

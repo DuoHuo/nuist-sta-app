@@ -27,6 +27,7 @@ class ScheduleStore {
   static const scheduleEventsFile = 'schedule_events.json';
   static const courseEditsFile = 'course_edits.json';
   static const examOverridesFile = 'exam_overrides.json';
+  static const examMetaFile = 'exam_meta.json';
   static const syncStateFile = 'sync_state.json';
   static const daySwapsFile = 'day_swaps.json';
   static const int schemaVersion = 1;
@@ -241,6 +242,22 @@ class ScheduleStore {
       _write(examOverridesFile, {
         'overrides': [for (final o in map.values) o.toJson()],
       });
+
+  // ---- 考试安排页元信息（仅当前学期）----
+
+  /// 读 `exam_meta.json`；缺失或损坏返回空模型。
+  static Future<ExamMetaData> readExamMeta() async =>
+      parseExamMeta(await _read(examMetaFile));
+
+  /// 从已解码 JSON 解析考试元信息。
+  static ExamMetaData parseExamMeta(Map<String, dynamic> raw) {
+    if (raw.isEmpty) return const ExamMetaData();
+    return ExamMetaData.fromJson(raw);
+  }
+
+  /// 写入考试安排页元信息（原子替换，保留未知顶层键）。
+  static Future<void> saveExamMeta(ExamMetaData meta) =>
+      _write(examMetaFile, meta.toJson());
 
   // ---- 自动同步节流 ----
 

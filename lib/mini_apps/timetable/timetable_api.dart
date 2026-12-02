@@ -93,6 +93,9 @@ class TimetableApi {
   static final Uri _examListUrl = Uri.parse(
     '$_base/jwapp/sys/$_examAppName/WdksapController/cxxsksap.do',
   );
+  static final Uri _unscheduledExamsUrl = Uri.parse(
+    '$_base/jwapp/sys/$_examAppName/modules/wdksap/cxyxkwapkwdkc.do',
+  );
 
   /// cxxsksap 表单：只有 `requestParamStr`（JSON 字符串）。
   static Map<String, String> examForm(String termCode) => {
@@ -102,11 +105,10 @@ class TimetableApi {
     }),
   };
 
-  /// 拉取 [termCode]（课表同步用的 XNXQDM）的考试安排，解析为 kind=exam、
-  /// source=jwxt 的 [ScheduleEvent]。失败（非 2xx、code≠0、非 JSON、会话失效）抛错，
-  /// 由调用方保留已有考试。成功且无考试 → 空列表。
+  /// 拉取 [termCode]（课表同步用的 XNXQDM）的考试安排及其展示元信息（校区/楼栋/教室/座位号/批次）。
+  /// 失败（非 2xx、code≠0、非 JSON、会话失效）抛错，由调用方保留已有考试。
   /// 日志只记跳过的条数，不记课程号、学号、教师或响应正文。
-  static Future<List<ScheduleEvent>> fetchExams(String termCode) async {
+  static Future<ExamFetchResult> fetchExamsWithMeta(String termCode) async {
     final decoded = await _post(
       _examListUrl,
       examForm(termCode),
@@ -125,7 +127,25 @@ class TimetableApi {
         },
       );
     }
-    return r.exams;
+    return ExamFetchResult(exams: r.exams, details: r.details);
+  }
+
+  /// 拉取 [termCode]（课表同步用的 XNXQDM）的考试安排，解析为 kind=exam、
+  /// source=jwxt 的 [ScheduleEvent]。
+  static Future<List<ScheduleEvent>> fetchExams(String termCode) async =>
+      (await fetchExamsWithMeta(termCode)).exams;
+
+  /// 拉取 [termCode] 暂未安排考务的课程列表（复用 `_examApp` 会话）。
+  static Future<List<UnscheduledExamCourse>> fetchUnscheduledExams(
+    String termCode,
+  ) async {
+    final decoded = await _post(_unscheduledExamsUrl, {
+      'XNXQDM': termCode,
+    }, app: _examApp);
+    if (decoded == null) {
+      throw const ExamResponseError('未排考务接口未返回 JSON');
+    }
+    return ExamParser.parseUnscheduled(decoded);
   }
 
   /// 拉取指定学期周课表行（已解析为 [Course]）。
@@ -595,6 +615,14 @@ class TimetableApi {
     }
     return null;
   }
+}
+
+/// `cxxsksap.do` 一次拉取结果：含日程事件与考试安排页专用展示元信息。
+class ExamFetchResult {
+  const ExamFetchResult({this.exams = const [], this.details = const {}});
+
+  final List<ScheduleEvent> exams;
+  final Map<String, ExamDisplayMeta> details;
 }
 
 /// 教务会话失效且单次重登后仍失效。

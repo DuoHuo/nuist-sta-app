@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_navigation.dart';
 import 'timetable_controller.dart';
-import 'timetable_exam_merge.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_schedule_event_layout.dart';
 import 'timetable_theme.dart';
@@ -20,25 +19,7 @@ import 'timetable_theme.dart';
 List<ScheduleEvent> upcomingExams(
   TimetableController controller, {
   required DateTime today,
-}) {
-  final day = DateTime(today.year, today.month, today.day);
-  final exams = mergeExams([
-    for (final e in controller.scheduleEvents)
-      if (e.isExam &&
-          !DateTime(e.date.year, e.date.month, e.date.day).isBefore(day))
-        e,
-  ]);
-  exams.sort((a, b) {
-    final d = DateTime(
-      a.date.year,
-      a.date.month,
-      a.date.day,
-    ).compareTo(DateTime(b.date.year, b.date.month, b.date.day));
-    if (d != 0) return d;
-    return a.start.compareTo(b.start);
-  });
-  return exams;
-}
+}) => controller.upcomingExamsOn(today);
 
 /// 距今天的天数（today / date 都只取年月日）。date 早于今天返回负数。
 int examDaysAway(DateTime today, DateTime date) {
@@ -55,6 +36,84 @@ String examCountdownLabel(DateTime today, DateTime date) {
   if (n == 1) return '明天';
   if (n == 2) return '后天';
   return '还有 $n 天';
+}
+
+/// 将原始座位号格式化为 `XX号座`；已含「座」字时原样保留，空值返回空串。
+String formatExamSeatLabel(String rawSeat) {
+  final s = rawSeat.trim();
+  if (s.isEmpty) return '';
+  if (s.endsWith('座')) return s;
+  if (s.endsWith('号')) return '$s座';
+  return '$s号座';
+}
+
+/// 考试倒计时紧急度标签：
+/// - 今天 / 明天：考试色实心胶囊 + 自适应高对比文字
+/// - 2–3 天：考试色加粗
+/// - 4–7 天：橙色加粗
+/// - 其余：中性灰
+/// - 已过去：中性灰「已结束」
+class ExamCountdownBadge extends StatelessWidget {
+  const ExamCountdownBadge({
+    super.key,
+    required this.today,
+    required this.date,
+    required this.examAccent,
+  });
+
+  final DateTime today;
+  final DateTime date;
+  final Color examAccent;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = TimetableTheme.colorsOf(context);
+    final days = examDaysAway(today, date);
+    final label = examCountdownLabel(today, date);
+    if (days >= 0 && days <= 1) {
+      final fg = TimetableTheme.readableCellText(
+        examAccent,
+        TimetableTheme.examText,
+      );
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: examAccent,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+            color: fg,
+          ),
+        ),
+      );
+    }
+    final Color color;
+    final FontWeight weight;
+    if (days >= 2 && days <= 3) {
+      color = examAccent;
+      weight = FontWeight.w600;
+    } else if (days >= 4 && days <= 7) {
+      color = colors.warning;
+      weight = FontWeight.w600;
+    } else {
+      color = colors.hint;
+      weight = FontWeight.w500;
+    }
+    return Text(
+      label,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: weight,
+        height: 1.2,
+        color: color,
+      ),
+    );
+  }
 }
 
 /// 主页「考试安排」卡片。
@@ -85,7 +144,7 @@ class _TimetableExamsCardState extends State<TimetableExamsCard> {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
-        final now = widget.now?.call() ?? DateTime.now();
+        final now = widget.now?.call() ?? _controller.today;
         final exams = upcomingExams(_controller, today: now);
         // 一场近期考试都没有：整张卡片隐藏。
         if (exams.isEmpty) return const SizedBox.shrink();
@@ -174,7 +233,7 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// 一场考试的一行：色条 + 科目（考试胶囊）/ 日期 · 倒计时 · 时间 / 考场 / 备注。
+/// 一场考试的一行：左侧 3dp 色条 + 课程名与右上倒计时 / 日期时间 / 仅教室名与右对齐座位号。
 class _ExamRow extends StatelessWidget {
   const _ExamRow({
     required this.controller,
@@ -197,6 +256,10 @@ class _ExamRow extends StatelessWidget {
     final subStyle = TimetableTheme.microStyle(
       color: done ? colors.hint : colors.labelText,
     );
+    final meta = controller.examDisplayMetaOf(event);
+    final seatLabel = formatExamSeatLabel(meta?.seatNumber ?? '');
+    final hasRoomOrSeat = event.location.isNotEmpty || seatLabel.isNotEmpty;
+
     return InkWell(
       key: Key('exams_card_row_${event.id}'),
       onTap: onTap,
@@ -232,10 +295,13 @@ class _ExamRow extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Flexible(
+                        Expanded(
                           child: Text(
                             event.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -244,36 +310,59 @@ class _ExamRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        SchedulePill(
-                          key: const Key('exams_card_exam_pill'),
-                          text: schedulePillLabel(event),
-                          color: done ? colors.hint : accent,
+                        const SizedBox(width: 8),
+                        ExamCountdownBadge(
+                          key: Key('exams_card_countdown_${event.id}'),
+                          today: today,
+                          date: event.date,
+                          examAccent: accent,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
-                      [
-                        scheduleDateText(event.date),
-                        examCountdownLabel(today, event.date),
-                        scheduleTimeText(event),
-                      ].join(' · '),
+                      '${scheduleDateText(event.date)}  ${scheduleTimeText(event)}',
                       key: const Key('exams_card_row_time'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: subStyle,
                     ),
-                    if (event.location.isNotEmpty)
-                      Text(
-                        '@${event.location}',
-                        key: const Key('exams_card_row_location'),
-                        style: subStyle,
+                    if (hasRoomOrSeat) ...[
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: event.location.isNotEmpty
+                                ? Text(
+                                    event.location,
+                                    key: const Key('exams_card_row_location'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: subStyle,
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          if (seatLabel.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              seatLabel,
+                              key: Key('exams_card_seat_${event.id}'),
+                              style: subStyle,
+                            ),
+                          ],
+                        ],
                       ),
-                    if (event.note.isNotEmpty)
+                    ],
+                    if (event.note.trim().isNotEmpty) ...[
+                      const SizedBox(height: 2),
                       Text(
-                        event.note,
+                        event.note.trim(),
                         key: const Key('exams_card_row_note'),
-                        style: subStyle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TimetableTheme.microStyle(color: colors.hint),
                       ),
+                    ],
                   ],
                 ),
               ),

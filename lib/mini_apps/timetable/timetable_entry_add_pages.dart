@@ -32,6 +32,9 @@ Future<ScheduleEvent?> showAddExamPage(
   BuildContext context, {
   required TimetableController controller,
   DateTime? initialDate,
+  String? pageTitle,
+  String? initialTitle,
+  String? initialCourseCode,
 }) {
   return Navigator.of(context).push<ScheduleEvent>(
     AppPageRoute(
@@ -39,6 +42,9 @@ Future<ScheduleEvent?> showAddExamPage(
       builder: (_) => TimetableAddExamPage(
         controller: controller,
         initialDate: initialDate,
+        pageTitle: pageTitle,
+        initialTitle: initialTitle,
+        initialCourseCode: initialCourseCode,
       ),
     ),
   );
@@ -511,23 +517,32 @@ class TimetableAddExamPage extends StatelessWidget {
     super.key,
     required this.controller,
     this.initialDate,
+    this.pageTitle,
+    this.initialTitle,
+    this.initialCourseCode,
   });
 
   final TimetableController controller;
   final DateTime? initialDate;
+  final String? pageTitle;
+  final String? initialTitle;
+  final String? initialCourseCode;
 
   @override
   Widget build(BuildContext context) => _StandaloneEventAddScaffold(
     controller: controller,
     kind: ScheduleKind.exam,
-    pageTitle: '添加考试',
+    pageTitle: pageTitle ?? '添加考试',
     nameLabel: '考试名称',
     nameHint: '例如：高等数学期末考试',
     locationLabel: '考场地点',
     locationHint: '例如：明德楼 S301',
     noteHint: '选填，如座位号、准考证要求…',
     showCourseCode: true,
+    showCourseQuickPick: (initialTitle ?? '').trim().isEmpty,
     initialDate: initialDate,
+    initialTitle: initialTitle,
+    initialCourseCode: initialCourseCode,
   );
 }
 
@@ -568,7 +583,10 @@ class _StandaloneEventAddScaffold extends StatefulWidget {
     required this.locationHint,
     required this.noteHint,
     required this.showCourseCode,
+    this.showCourseQuickPick = false,
     this.initialDate,
+    this.initialTitle,
+    this.initialCourseCode,
   });
 
   final TimetableController controller;
@@ -580,7 +598,10 @@ class _StandaloneEventAddScaffold extends StatefulWidget {
   final String locationHint;
   final String noteHint;
   final bool showCourseCode;
+  final bool showCourseQuickPick;
   final DateTime? initialDate;
+  final String? initialTitle;
+  final String? initialCourseCode;
 
   @override
   State<_StandaloneEventAddScaffold> createState() =>
@@ -605,6 +626,9 @@ class _StandaloneEventAddScaffoldState
   late final DateTime _initialDate;
   late final TimeOfDayMinutes _initialStart;
   late final TimeOfDayMinutes _initialEnd;
+  late final String _initialTitle;
+  late final String _initialCourseCode;
+  late final List<({String name, String code})> _quickCourses;
   bool _saving = false;
   bool _triedSave = false;
   bool _allowPop = false;
@@ -613,10 +637,10 @@ class _StandaloneEventAddScaffoldState
   bool get _timeValid => _end.compareTo(_start) > 0;
 
   bool get _dirty =>
-      _title.text.isNotEmpty ||
+      _title.text != _initialTitle ||
       _location.text.isNotEmpty ||
       _note.text.isNotEmpty ||
-      _courseCode.text.isNotEmpty ||
+      _courseCode.text != _initialCourseCode ||
       _date != _initialDate ||
       _start != _initialStart ||
       _end != _initialEnd;
@@ -633,10 +657,29 @@ class _StandaloneEventAddScaffoldState
     _initialDate = _date;
     _initialStart = _start;
     _initialEnd = _end;
+    _initialTitle = (widget.initialTitle ?? '').trim();
+    _initialCourseCode = (widget.initialCourseCode ?? '').trim();
+    _title.text = _initialTitle;
+    _courseCode.text = _initialCourseCode;
+    _quickCourses = _buildQuickPickCourses();
     _title.addListener(_onEdited);
     _location.addListener(_onEdited);
     _note.addListener(_onEdited);
     _courseCode.addListener(_onEdited);
+  }
+
+  List<({String name, String code})> _buildQuickPickCourses() {
+    if (!widget.showCourseQuickPick) return const [];
+    final out = <({String name, String code})>[];
+    final seen = <String>{};
+    for (final c in widget.controller.combinedCourses) {
+      final name = c.name.trim();
+      if (name.isEmpty) continue;
+      final key = normalizeCourseName(name);
+      if (!seen.add(key)) continue;
+      out.add((name: name, code: c.code.trim()));
+    }
+    return List.unmodifiable(out);
   }
 
   @override
@@ -795,6 +838,47 @@ class _StandaloneEventAddScaffoldState
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
               children: [
+                if (_quickCourses.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '从课表里选课程',
+                          style: TimetableTheme.captionStyle(
+                            color: colors.labelText,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _title,
+                          builder: (context, titleValue, _) {
+                            final selectedName = titleValue.text.trim();
+                            return Wrap(
+                              key: const Key('exam_quick_pick_courses'),
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final course in _quickCourses)
+                                  _CourseQuickChip(
+                                    label: course.name,
+                                    selected: selectedName == course.name,
+                                    enabled: !_saving,
+                                    onTap: () {
+                                      _title.text = course.name;
+                                      _courseCode.text = course.code;
+                                    },
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TimetableFormSectionCard(
                   children: [
                     TimetableFormTextField(
@@ -886,6 +970,52 @@ class _StandaloneEventAddScaffoldState
                   ],
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CourseQuickChip extends StatelessWidget {
+  const _CourseQuickChip({
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = TimetableTheme.colorsOf(context);
+    return Material(
+      color: selected ? colors.accentSoft : colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: selected ? colors.accent : colors.divider,
+          width: 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              color: selected ? colors.accent : colors.titleText,
             ),
           ),
         ),

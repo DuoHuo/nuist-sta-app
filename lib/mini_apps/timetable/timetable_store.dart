@@ -169,6 +169,7 @@ class TimetableStore {
     'course_edits.json',
     'day_swaps.json',
     'exam_overrides.json',
+    'exam_meta.json',
     'sync_changes.json',
   ];
 
@@ -1031,6 +1032,7 @@ class TimetableStore {
         final fEdits = await _file('course_edits.json');
         final fSwaps = await _file('day_swaps.json');
         final fExams = await _file('exam_overrides.json');
+        final fExamMeta = await _file('exam_meta.json');
         final fChanges = includeChangeLog
             ? await _file('sync_changes.json')
             : null;
@@ -1046,6 +1048,7 @@ class TimetableStore {
           'course_edits.json',
           'day_swaps.json',
           'exam_overrides.json',
+          'exam_meta.json',
           if (includeChangeLog) 'sync_changes.json',
         ];
         debugOnBatchRead?.call(readFiles);
@@ -1062,6 +1065,7 @@ class TimetableStore {
           courseEdits: fEdits == null ? {} : readJsonFile(fEdits),
           daySwaps: fSwaps == null ? {} : readJsonFile(fSwaps),
           examOverrides: fExams == null ? {} : readJsonFile(fExams),
+          examMeta: fExamMeta == null ? {} : readJsonFile(fExamMeta),
           syncChanges: fChanges == null ? {} : readJsonFile(fChanges),
           readFiles: readFiles,
         );
@@ -1622,6 +1626,7 @@ class TimetableScopeBundle {
     required this.courseEdits,
     required this.daySwaps,
     required this.examOverrides,
+    this.examMeta = const {},
     required this.syncChanges,
     required this.readFiles,
   });
@@ -1639,6 +1644,7 @@ class TimetableScopeBundle {
     courseEdits: const {},
     daySwaps: const {},
     examOverrides: const {},
+    examMeta: const {},
     syncChanges: const {},
     readFiles: const [],
   );
@@ -1655,6 +1661,7 @@ class TimetableScopeBundle {
   final Map<String, dynamic> courseEdits;
   final Map<String, dynamic> daySwaps;
   final Map<String, dynamic> examOverrides;
+  final Map<String, dynamic> examMeta;
   final Map<String, dynamic> syncChanges;
   final List<String> readFiles;
 }
@@ -1782,6 +1789,7 @@ _readScopeBundleSync({
     'exam_overrides.json',
     backupOnCorrupt: true,
   );
+  final examMeta = readOne(scopeDir, 'exam_meta.json', backupOnCorrupt: true);
   final syncChanges = includeChangeLog
       ? readOne(scopeDir, 'sync_changes.json', backupOnCorrupt: true)
       : const <String, dynamic>{};
@@ -1800,6 +1808,7 @@ _readScopeBundleSync({
       courseEdits: courseEdits,
       daySwaps: daySwaps,
       examOverrides: examOverrides,
+      examMeta: examMeta,
       syncChanges: syncChanges,
       readFiles: readFiles,
     ),
