@@ -99,8 +99,15 @@ class UpdateChangelog extends StatelessWidget {
             dimension: 28,
             child: ContributorAvatar(
               url: uri.toString(),
-              fallback: Center(
-                child: Text(initial, style: body.copyWith(fontSize: 13)),
+              size: 28,
+              fallback: ColoredBox(
+                color: palette.accent,
+                child: Center(
+                  child: Text(
+                    initial,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                ),
               ),
             ),
           ),

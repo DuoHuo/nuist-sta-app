@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -113,11 +114,15 @@ class ContributorAvatar extends StatefulWidget {
     super.key,
     required this.url,
     required this.fallback,
+    this.size = 44,
     this.loader,
   });
 
   final String url;
   final Widget fallback;
+
+  /// 头像展示的逻辑宽高（正方形边长）。
+  final double size;
   final ContributorAvatarLoader? loader;
 
   @override
@@ -149,19 +154,39 @@ class _ContributorAvatarState extends State<ContributorAvatar> {
         : null;
   }
 
+  Widget _buildFallback() =>
+      SizedBox.square(dimension: widget.size, child: widget.fallback);
+
+  Widget _buildFrame(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    if (wasSynchronouslyLoaded || frame != null) return child;
+    return _buildFallback();
+  }
+
   @override
   Widget build(BuildContext context) {
     final uri = _uri;
     if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
-      return widget.fallback;
+      return _buildFallback();
     }
+    final cacheSize = math.max(
+      1,
+      (widget.size * MediaQuery.devicePixelRatioOf(context)).round(),
+    );
     if (_bytes == null) {
       return Image.network(
         widget.url,
-        width: 44,
-        height: 44,
+        width: widget.size,
+        height: widget.size,
+        cacheWidth: cacheSize,
         fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => widget.fallback,
+        filterQuality: FilterQuality.medium,
+        frameBuilder: _buildFrame,
+        errorBuilder: (_, _, _) => _buildFallback(),
       );
     }
     return FutureBuilder<Uint8List?>(
@@ -170,19 +195,21 @@ class _ContributorAvatarState extends State<ContributorAvatar> {
         final data = snapshot.data;
         // 切换请求时 FutureBuilder 会保留旧数据，等待期间只显示当前占位。
         if (snapshot.connectionState != ConnectionState.done || data == null) {
-          return widget.fallback;
+          return _buildFallback();
         }
         return Image.memory(
           data,
-          width: 44,
-          height: 44,
-          cacheWidth: 176,
+          width: widget.size,
+          height: widget.size,
+          cacheWidth: cacheSize,
           fit: BoxFit.cover,
+          filterQuality: FilterQuality.medium,
+          frameBuilder: _buildFrame,
           errorBuilder: (_, _, _) {
             (widget.loader ?? ContributorAvatarLoader.instance).evict(
               widget.url,
             );
-            return widget.fallback;
+            return _buildFallback();
           },
         );
       },
