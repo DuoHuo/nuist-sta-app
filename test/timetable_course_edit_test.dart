@@ -632,12 +632,12 @@ void main() {
     expect(exam.title, '测试课甲');
     expect(exam.location, '测试楼 B202');
 
-    // 通过日程详情修改转换后的考试地点
+    // 通过统一的考试详情抽屉修改转换后的考试地点
     await _pumpLauncher(
       tester,
       (ctx) => showScheduleEventDetailSheet(ctx, event: exam, controller: _c),
     );
-    await tester.tap(find.byKey(const Key('schedule_detail_edit')));
+    await tester.tap(find.byKey(const Key('exam_detail_edit')));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const Key('schedule_form_location')),

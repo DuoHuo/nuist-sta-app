@@ -11,9 +11,13 @@ import 'timetable_course_detail_sheet.dart';
 import 'timetable_entry_add_pages.dart';
 import 'timetable_entry_edit_page.dart';
 import 'timetable_entry_form_widgets.dart';
+import 'timetable_exam_detail_sheet.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_schedule_event_layout.dart';
 import 'timetable_theme.dart';
+
+export 'timetable_exam_detail_sheet.dart'
+    show ExamDetailSheet, showExamDetailSheet;
 
 /// 「+」原地弹出三选一：课程 / 考试 / 日程，分别进入对应独立添加页。
 Future<void> showAddEntrySheet(
@@ -61,12 +65,15 @@ Future<void> showAddEntrySheet(
   );
 }
 
-/// 考试/日程详情底部弹层：与课程详情弹层统一视觉层次，不接入预测性返回手势。
+/// 日程/考试详情底部弹层：考试直接复用与考试安排一致的 Miuix 抽屉，普通日程走日程详情弹层。
 Future<void> showScheduleEventDetailSheet(
   BuildContext context, {
   required ScheduleEvent event,
   required TimetableController controller,
 }) {
+  if (event.isExam) {
+    return showExamDetailSheet(context, event: event, controller: controller);
+  }
   // 编辑页键盘升降会更新底部路由约束，复用底层详情而非每帧重新构建。
   final detail = ScheduleEventDetailSheet(
     eventId: event.id,
@@ -82,6 +89,7 @@ Future<void> showScheduleEventDetailSheet(
   );
 }
 
+/// 普通日程（「其他」类别）的详情底部弹层（考试已统一走 [ExamDetailSheet]）。
 class ScheduleEventDetailSheet extends StatefulWidget {
   const ScheduleEventDetailSheet({
     super.key,
@@ -98,8 +106,6 @@ class ScheduleEventDetailSheet extends StatefulWidget {
 }
 
 class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
-  bool _busy = false;
-
   /// 已在关闭（删除后）：避免重复 pop。
   bool _closing = false;
 
@@ -141,29 +147,6 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
     );
   }
 
-  Future<void> _restore(String key) async {
-    await withTimetablePersistenceFeedback(
-      context,
-      () => _restoreUnchecked(key),
-    );
-    if (mounted) setState(() => _busy = false);
-  }
-
-  Future<void> _restoreUnchecked(String key) async {
-    setState(() => _busy = true);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final ok = await widget.controller.restoreJwxtExam(key);
-    if (!mounted) return;
-    setState(() => _busy = false);
-    messenger?.showSnackBar(
-      AppSnackBar(
-        tone: ok ? AppSnackBarTone.success : AppSnackBarTone.error,
-        behavior: SnackBarBehavior.floating,
-        content: Text(ok ? '已恢复原考试' : '恢复失败'),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -171,7 +154,7 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
       builder: (context, _) {
         final e = _event;
         if (e == null) {
-          // 已删除（或教务考试被删除覆盖）：关闭弹层。
+          // 已删除：关闭弹层。
           // 只在本弹层位于栈顶时关闭（如在编辑页里删除，回到这里后关）；
           // 本弹层自己的「删除」会自行 pop，不重复。
           if (!_closing) {
@@ -188,10 +171,6 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
         final c = widget.controller;
         final colors = TimetableTheme.colorsOf(context);
         final accent = scheduleAccentOnWhite(c, e);
-        // 原始 examKey（不能用展示事件的 jwxtKey：编辑后日期/时间可能已变）。
-        final examKey = e.isFromJwxt ? c.jwxtExamKeyOf(e.id) : null;
-        final overridden =
-            examKey != null && c.isJwxtOverridden(examKey: examKey);
         final week = c.actualWeek(e.date);
         final dateLine = week != null && week >= 1 && week <= c.maxWeeks
             ? '${scheduleDateText(e.date)} · 第 $week 周'
@@ -244,9 +223,9 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                           children: [
                             IconButton(
                               key: const Key('schedule_detail_edit'),
-                              tooltip: e.isExam ? '编辑考试' : '编辑日程',
+                              tooltip: '编辑日程',
                               padding: const EdgeInsets.all(6),
-                              onPressed: _busy ? null : () => _edit(e),
+                              onPressed: () => _edit(e),
                               constraints: const BoxConstraints.tightFor(
                                 width: 44,
                                 height: 36,
@@ -262,9 +241,9 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                             ),
                             IconButton(
                               key: const Key('schedule_detail_delete'),
-                              tooltip: e.isExam ? '删除考试' : '删除日程',
+                              tooltip: '删除日程',
                               padding: const EdgeInsets.all(6),
-                              onPressed: _busy ? null : () => _delete(e),
+                              onPressed: () => _delete(e),
                               constraints: const BoxConstraints.tightFor(
                                 width: 44,
                                 height: 36,
@@ -289,15 +268,7 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         SchedulePill(text: schedulePillLabel(e), color: accent),
-                        if (!e.isFromJwxt) const _ScheduleTag(label: '手动添加'),
-                        if (e.isExam && (e.courseCode ?? '').isNotEmpty)
-                          _ScheduleTag(label: '课程号 ${e.courseCode}'),
-                        if (overridden)
-                          _ScheduleTag(
-                            key: const Key('schedule_detail_modified'),
-                            label: '已修改',
-                            accent: true,
-                          ),
+                        const _ScheduleTag(label: '手动添加'),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -331,62 +302,13 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                         ],
                       ),
                     ),
-                    if (overridden) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.pageBg,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(14, 6, 8, 6),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.history_rounded,
-                              size: 18,
-                              color: colors.accent,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                '已在本地修改此教务考试',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: colors.labelText,
-                                ),
-                              ),
-                            ),
-                            TextButton(
-                              key: const Key('schedule_detail_restore'),
-                              onPressed: _busy ? null : () => _restore(examKey),
-                              style: TextButton.styleFrom(
-                                foregroundColor: colors.accent,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                minimumSize: const Size(0, 34),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text(
-                                '恢复原考试',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
                     const SizedBox(height: 10),
                     Material(
                       color: colors.pageBg,
                       borderRadius: BorderRadius.circular(16),
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
-                        onTap: _busy ? null : () => _edit(e),
+                        onTap: () => _edit(e),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -439,10 +361,9 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
 }
 
 class _ScheduleTag extends StatelessWidget {
-  const _ScheduleTag({super.key, required this.label, this.accent = false});
+  const _ScheduleTag({required this.label});
 
   final String label;
-  final bool accent;
 
   @override
   Widget build(BuildContext context) {
@@ -450,18 +371,15 @@ class _ScheduleTag extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: accent ? colors.accentSoft : colors.pageBg,
+        color: colors.pageBg,
         borderRadius: BorderRadius.circular(6),
-        border: accent
-            ? Border.all(color: colors.accent.withValues(alpha: 0.35))
-            : null,
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 12,
-          fontWeight: accent ? FontWeight.w500 : FontWeight.w400,
-          color: accent ? colors.accent : colors.labelText,
+          fontWeight: FontWeight.w400,
+          color: colors.labelText,
         ),
       ),
     );

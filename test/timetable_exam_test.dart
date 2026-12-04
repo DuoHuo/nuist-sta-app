@@ -1678,8 +1678,20 @@ void main() {
       expect(find.text('近代史纲要'), findsNothing);
       expect(find.text('操作系统'), findsNothing);
 
-      // 3. 点击已排考试卡片 → 打开紧凑详情抽屉。
+      // 3. 单击已排考试卡片 → 直接进入课表定位这一天（无详情抽屉中间态）。
       await tester.tap(
+        find.byKey(
+          const Key('exams_page_row_jwxt-exam:MATH01|2026-12-02|09:00'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(pushedTargets, ['jwxt-exam:MATH01|2026-12-02|09:00']);
+      expect(find.text('TIMETABLE_TARGET'), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+
+      // 3a. 长按已排考试卡片 → 打开紧凑编辑/详情抽屉（不再带「在课表里查看这一天」按钮）。
+      await tester.longPress(
         find.byKey(
           const Key('exams_page_row_jwxt-exam:MATH01|2026-12-02|09:00'),
         ),
@@ -1687,6 +1699,10 @@ void main() {
       await tester.pumpAndSettle();
       final detailSheet = find.byKey(const Key('exam_detail_sheet'));
       expect(detailSheet, findsOneWidget);
+      expect(
+        find.byKey(const Key('exam_detail_view_in_timetable')),
+        findsNothing,
+      );
       expect(
         find.descendant(
           of: detailSheet,
@@ -1698,7 +1714,7 @@ void main() {
         find.descendant(of: detailSheet, matching: find.text('期末集中考试')),
         findsOneWidget,
       );
-      // 3a. 备注行直接原地可编辑（无额外取消/保存按钮），按完成自动保存并同步更新。
+      // 3b. 备注行直接原地可编辑（无额外取消/保存按钮），按完成自动保存并同步更新。
       expect(find.byKey(const Key('exam_detail_note_cancel')), findsNothing);
       expect(find.byKey(const Key('exam_detail_note_save')), findsNothing);
       await tester.enterText(
@@ -1711,14 +1727,7 @@ void main() {
         _c.scheduleEventById('jwxt-exam:MATH01|2026-12-02|09:00')?.note,
         '带2B铅笔与计算器',
       );
-      // 3b. 点击「在课表中查看」立即跳转（不硬等抽屉回收动画完成）。
-      await tester.tap(find.byKey(const Key('exam_detail_view_in_timetable')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(pushedTargets, ['jwxt-exam:MATH01|2026-12-02|09:00']);
-      await tester.pumpAndSettle();
-      expect(find.text('TIMETABLE_TARGET'), findsOneWidget);
-      router.pop();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
 
       // 4. 展开「暂未安排考务」：弹窗不展示课程号；标记为已结束后移入「已结束」并统一显示「已结束」。
@@ -1802,7 +1811,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(
+      await tester.longPress(
         find.byKey(
           const Key('exams_page_row_jwxt-exam:MATH01|2026-12-02|09:00'),
         ),

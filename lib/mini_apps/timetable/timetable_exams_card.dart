@@ -59,11 +59,15 @@ class ExamCountdownBadge extends StatelessWidget {
     required this.today,
     required this.date,
     required this.examAccent,
+    this.subduedWeight = false,
   });
 
   final DateTime today;
   final DateTime date;
   final Color examAccent;
+
+  /// 为 `true` 时降低倒计时文字字重（只用颜色与胶囊底色区分紧急度，不与课程名抢粗重视觉）。
+  final bool subduedWeight;
 
   @override
   Widget build(BuildContext context) {
@@ -84,9 +88,9 @@ class ExamCountdownBadge extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            height: 1.2,
+            fontSize: subduedWeight ? 11 : 11.5,
+            fontWeight: subduedWeight ? FontWeight.w400 : FontWeight.w600,
+            height: 1.15,
             color: fg,
           ),
         ),
@@ -96,20 +100,20 @@ class ExamCountdownBadge extends StatelessWidget {
     final FontWeight weight;
     if (days >= 2 && days <= 3) {
       color = examAccent;
-      weight = FontWeight.w600;
+      weight = subduedWeight ? FontWeight.w400 : FontWeight.w600;
     } else if (days >= 4 && days <= 7) {
       color = colors.warning;
-      weight = FontWeight.w600;
+      weight = subduedWeight ? FontWeight.w400 : FontWeight.w600;
     } else {
       color = colors.hint;
-      weight = FontWeight.w500;
+      weight = subduedWeight ? FontWeight.w300 : FontWeight.w400;
     }
     return Text(
       label,
       style: TextStyle(
-        fontSize: 12,
+        fontSize: subduedWeight ? 11 : (days > 7 || days < 0 ? 11.5 : 12),
         fontWeight: weight,
-        height: 1.2,
+        height: 1.15,
         color: color,
       ),
     );

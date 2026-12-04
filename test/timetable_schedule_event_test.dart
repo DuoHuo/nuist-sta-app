@@ -308,7 +308,7 @@ void main() {
       expect(manualExam.start, const TimeOfDayMinutes(10, 3));
       expect(manualExam.end, const TimeOfDayMinutes(12, 40));
 
-      // 3. EX23 手动考试详情无「恢复原考试」，支持取消/确认删除
+      // 3. EX23 手动考试详情统一复用考试抽屉，无「恢复教务信息」，支持取消/确认删除
       await _pumpLauncher(
         tester,
         (ctx) => showScheduleEventDetailSheet(
@@ -317,20 +317,21 @@ void main() {
           controller: _c,
         ),
       );
-      expect(find.text('恢复原考试'), findsNothing);
+      expect(find.byKey(const Key('exam_detail_sheet')), findsOneWidget);
+      expect(find.text('恢复教务信息'), findsNothing);
       expect(find.text('已修改'), findsNothing);
-      await tester.tap(find.byKey(const Key('schedule_detail_delete')));
+      await tester.tap(find.byKey(const Key('exam_detail_delete')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('schedule_delete_cancel')));
       await tester.pumpAndSettle();
       expect(_c.scheduleEvents, hasLength(1));
-      await tester.tap(find.byKey(const Key('schedule_detail_delete')));
+      await tester.tap(find.byKey(const Key('exam_detail_delete')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('schedule_delete_confirm')));
       await _settleIo(tester);
       expect(_c.scheduleEvents, isEmpty);
 
-      // 4. EX17 教务考试改日期/地点后详情按原 examKey 显示「已修改」+「恢复原考试」并可恢复
+      // 4. EX17 教务考试改日期/地点后详情按原 examKey 显示「已修改」+「恢复教务信息」并可恢复
       _c.debugReset();
       _load(manual: [_course('m1', '测试课甲')]);
       final jwxtExam = _event(
@@ -358,8 +359,8 @@ void main() {
         ),
       );
       expect(find.text('已修改'), findsOneWidget);
-      expect(find.text('恢复原考试'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('schedule_detail_restore')));
+      expect(find.text('恢复教务信息'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('exam_detail_restore')));
       await _settleIo(tester);
       expect(_c.isJwxtOverridden(examKey: key), isFalse);
       expect(_c.scheduleEvents.single.location, '测试楼 B202');
@@ -650,7 +651,7 @@ void main() {
         expect(find.byKey(const Key('unplaced_events_sheet')), findsOneWidget);
         await tester.tap(find.byKey(const ValueKey('unplaced_item_late')));
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('schedule_detail_sheet')), findsOneWidget);
+        expect(find.byKey(const Key('exam_detail_sheet')), findsOneWidget);
 
         // 3. 日期不在本学期：编辑页展示提示且仍可保存并在首页卡片列出
         final outside = DateTime(2027, 3, 1);
@@ -888,10 +889,6 @@ void main() {
         }
         await tester.tap(find.byKey(Key('exams_page_row_${entry.key}')));
         await tester.pumpAndSettle();
-        await tester.tap(
-          find.byKey(const Key('exam_detail_view_in_timetable')),
-        );
-        await tester.pumpAndSettle();
         expect(_c.viewingWeek, entry.value);
         expect(
           find.byKey(Key('schedule_cell_${entry.key}')).hitTestable(),
@@ -1011,11 +1008,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<ScheduleEventDetailSheet>(
-              find.byType(ScheduleEventDetailSheet),
-            )
-            .eventId,
+        tester.widget<ExamDetailSheet>(find.byType(ExamDetailSheet)).eventId,
         'unplaced',
       );
     });
