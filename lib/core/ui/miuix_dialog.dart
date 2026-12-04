@@ -388,7 +388,24 @@ class _MiuixDialogPageState<T> extends State<_MiuixDialogPage<T>> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              const MiuixPopupHost(),
+              // 只在宿主侧通过 padding 消费实时 viewInsets，不在 MiuixOverlayDialog 内
+              // 叠加 150ms 的 AnimatedPadding：Android 输入法逐帧平滑上报 viewInsets 时，
+              // 二次隐式补间会让每帧重置动画曲线、产生一拍滞后与掉帧；同时外层路由与宿主本身不重排。
+              Builder(
+                builder: (hostContext) {
+                  final system = MediaQuery.paddingOf(hostContext);
+                  final imeBottom = MediaQuery.viewInsetsOf(hostContext).bottom;
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      top: system.top,
+                      bottom:
+                          math.max(system.bottom, imeBottom) +
+                          MiuixDialogDefaults.outsideMargin.height,
+                    ),
+                    child: RepaintBoundary(child: const MiuixPopupHost()),
+                  );
+                },
+              ),
               MiuixOverlayDialog(
                 show: _show,
                 title: widget.title,
@@ -396,6 +413,8 @@ class _MiuixDialogPageState<T> extends State<_MiuixDialogPage<T>> {
                 largeScreen: widget.centered ? true : null,
                 maxWidth: widget.maxWidth,
                 insideMargin: widget.insideMargin,
+                defaultWindowInsetsPadding: false,
+                outsideMargin: Size(MiuixDialogDefaults.outsideMargin.width, 0),
                 onDismissRequest: widget.dismissible
                     ? () => _close(null)
                     : null,

@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_course_cell.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_settings_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_store.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_week_layout.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_week_widget_layout.dart';
@@ -197,14 +199,16 @@ void main() {
       expect(back.showPeriodTimes, isFalse);
     });
 
-    test('homeMaxItems / homeMaxExams（1–4 回落 2）与提前时间（5/10/15/30 回落 15）', () {
+    test('homeMaxItems / homeMaxExams（1–99 回落 2）与提前时间（5/10/15/30 回落 15）', () {
       expect(const TimetableSettings().homeMaxItems, 2);
       expect(const TimetableSettings().homeMaxExams, 2);
       for (final (v, expected) in [
         (null, 2),
         ('x', 2),
         (0, 2),
-        (5, 2),
+        (100, 2),
+        (5, 5),
+        (99, 99),
         (1.2, 1),
         (4, 4),
       ]) {
@@ -212,15 +216,17 @@ void main() {
         expect(TimetableSettings.sanitizeHomeMaxExams(v), expected);
       }
       expect(TimetableSettings.fromJson({'homeMaxItems': 3}).homeMaxItems, 3);
-      expect(TimetableSettings.fromJson({'homeMaxItems': 9}).homeMaxItems, 2);
+      expect(TimetableSettings.fromJson({'homeMaxItems': 15}).homeMaxItems, 15);
+      expect(TimetableSettings.fromJson({'homeMaxItems': 100}).homeMaxItems, 2);
       expect(TimetableSettings.fromJson({'homeMaxExams': 3}).homeMaxExams, 3);
-      expect(TimetableSettings.fromJson({'homeMaxExams': 9}).homeMaxExams, 2);
-      final copied = const TimetableSettings().copyWith(homeMaxExams: 4);
-      expect(copied.toJson()['homeMaxExams'], 4);
-      expect(TimetableSettings.fromJson(copied.toJson()).homeMaxExams, 4);
+      expect(TimetableSettings.fromJson({'homeMaxExams': 50}).homeMaxExams, 50);
+      expect(TimetableSettings.fromJson({'homeMaxExams': 100}).homeMaxExams, 2);
+      final copied = const TimetableSettings().copyWith(homeMaxExams: 12);
+      expect(copied.toJson()['homeMaxExams'], 12);
+      expect(TimetableSettings.fromJson(copied.toJson()).homeMaxExams, 12);
       final withPrefs = const TimetableSettings(termCode: '2026-2027-1')
           .withDisplayPrefsFrom(copied);
-      expect(withPrefs.homeMaxExams, 4);
+      expect(withPrefs.homeMaxExams, 12);
       expect(withPrefs.termCode, '2026-2027-1');
 
       int lead(Object? v) => TimetableSettings.sanitizeLeadMinutes(v);
@@ -825,6 +831,66 @@ void main() {
         expect(c.viewingWeek, 19);
         expect(c.isViewingCurrentWeek, isTrue);
       });
+    });
+
+    testWidgets('首页显示课程数量与考试数量支持自定义自由输入与校验', (tester) async {
+      final c = TimetableController.instance;
+      c.debugReset();
+      addTearDown(c.debugReset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: TimetableSettingsPage(controller: c, showReminderCard: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. 课程数量：选择「自定义…」，校验 0 报错，输入 8 保存成功
+      await tester.tap(find.byKey(const Key('tt_settings_home_max_items')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('tt_settings_home_max_items_custom')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('tt_home_count_input_home_max_items')),
+        '0',
+      );
+      await tester.tap(
+        find.byKey(const Key('tt_home_count_confirm_home_max_items')),
+      );
+      await tester.pump();
+      expect(find.textContaining('请输入 1 到'), findsOneWidget);
+      expect(c.settings.homeMaxItems, 2);
+
+      await tester.enterText(
+        find.byKey(const Key('tt_home_count_input_home_max_items')),
+        '8',
+      );
+      await tester.tap(
+        find.byKey(const Key('tt_home_count_confirm_home_max_items')),
+      );
+      await tester.pumpAndSettle();
+      expect(c.settings.homeMaxItems, 8);
+
+      // 2. 考试数量：选择「自定义…」，输入 12 保存成功
+      await tester.tap(find.byKey(const Key('tt_settings_home_max_exams')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const Key('tt_settings_home_max_exams_custom')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('tt_home_count_input_home_max_exams')),
+        '12',
+      );
+      await tester.tap(
+        find.byKey(const Key('tt_home_count_confirm_home_max_exams')),
+      );
+      await tester.pumpAndSettle();
+      expect(c.settings.homeMaxExams, 12);
     });
   });
 }

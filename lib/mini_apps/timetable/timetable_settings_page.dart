@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -161,6 +162,7 @@ class TimetableSettingsPage extends StatelessWidget {
     );
 
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       backgroundColor: TimetableTheme.colorsOf(context).pageBg,
       appBar: AppBar(title: const Text('设置')),
       body: SafeArea(
@@ -229,22 +231,20 @@ class TimetableSettingsPage extends StatelessWidget {
                       key: const Key('tt_settings_group_home'),
                       title: '首页与桌面',
                       children: [
-                        TimetableSettingsChoiceRow<int>(
+                        _HomeCountSettingRow(
                           key: const Key('tt_settings_home_max_items'),
+                          fieldId: 'home_max_items',
                           title: TtSettingsText.homeMaxItems,
-                          showInlineOptions: false,
-                          options: const {1: '1', 2: '2', 3: '3', 4: '4'},
-                          selected: s.homeMaxItems,
-                          onSelected: (v) =>
+                          value: s.homeMaxItems,
+                          onSave: (v) =>
                               update((x) => x.copyWith(homeMaxItems: v)),
                         ),
-                        TimetableSettingsChoiceRow<int>(
+                        _HomeCountSettingRow(
                           key: const Key('tt_settings_home_max_exams'),
+                          fieldId: 'home_max_exams',
                           title: TtSettingsText.homeMaxExams,
-                          showInlineOptions: false,
-                          options: const {1: '1', 2: '2', 3: '3', 4: '4'},
-                          selected: s.homeMaxExams,
-                          onSelected: (v) =>
+                          value: s.homeMaxExams,
+                          onSave: (v) =>
                               update((x) => x.copyWith(homeMaxExams: v)),
                         ),
                         TimetableSettingsSwitchRow(
@@ -425,6 +425,237 @@ class _RestoreJwxtContentState extends State<_RestoreJwxtContent> {
                 colors: miuixDestructiveButtonColors(context),
                 onPressed: _saving ? null : _restore,
                 child: const Text('恢复'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 首页显示数量设置行：保留 1–4 快捷档，并提供「自定义」入口自由输入 1–99。
+class _HomeCountSettingRow extends StatelessWidget {
+  const _HomeCountSettingRow({
+    super.key,
+    required this.fieldId,
+    required this.title,
+    required this.value,
+    required this.onSave,
+  });
+
+  final String fieldId;
+  final String title;
+  final int value;
+  final Future<bool> Function(int value) onSave;
+
+  static const _presets = <int, String>{1: '1', 2: '2', 3: '3', 4: '4'};
+  static const int _customOptionValue = -1;
+
+  Future<void> _openCustomDialog(BuildContext context) async {
+    final picked = await showMiuixDialog<int>(
+      context,
+      title: title,
+      builder: (_, dialog) => _HomeCountCustomContent(
+        fieldId: fieldId,
+        initialValue: value,
+        onClose: dialog.close,
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    if (picked != value) {
+      await onSave(picked);
+    }
+  }
+
+  Future<void> _pickMenu(BuildContext context) async {
+    final picked = await showMiuixOptionMenu<int>(
+      context,
+      anchorBounds: miuixAnchorRect(context),
+      items: [
+        for (final entry in _presets.entries)
+          MiuixOptionItem(
+            key: Key('tt_settings_${fieldId}_opt_${entry.key}'),
+            value: entry.key,
+            label: entry.value,
+            selected: entry.key == value,
+          ),
+        MiuixOptionItem(
+          key: Key('tt_settings_${fieldId}_custom'),
+          value: _customOptionValue,
+          label: value > 4 ? '自定义（当前 $value）' : '自定义…',
+          selected: value > 4,
+        ),
+      ],
+    );
+    if (!context.mounted || picked == null) return;
+    if (picked == _customOptionValue) {
+      await _openCustomDialog(context);
+    } else if (picked != value) {
+      await onSave(picked);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => TimetableSettingsRow(
+    title: title,
+    value: '$value',
+    showChevron: true,
+    onTap: () => _pickMenu(context),
+  );
+}
+
+class _HomeCountCustomContent extends StatefulWidget {
+  const _HomeCountCustomContent({
+    required this.fieldId,
+    required this.initialValue,
+    required this.onClose,
+  });
+
+  final String fieldId;
+  final int initialValue;
+  final ValueChanged<int?> onClose;
+
+  @override
+  State<_HomeCountCustomContent> createState() =>
+      _HomeCountCustomContentState();
+}
+
+class _HomeCountCustomContentState extends State<_HomeCountCustomContent> {
+  late final TextEditingController _ctrl = () {
+    final text = '${widget.initialValue}';
+    return TextEditingController.fromValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection(baseOffset: 0, extentOffset: text.length),
+      ),
+    );
+  }();
+  final FocusNode _focusNode = FocusNode();
+  Timer? _focusTimer;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // 错开弹窗入场首帧弹簧动画后再唤起输入法，避免弹窗入场与键盘上顶抢占同一帧导致掉帧。
+    _focusTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusTimer?.cancel();
+    _focusNode.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    final parsed = int.tryParse(_ctrl.text.trim());
+    if (parsed == null || parsed < 1 || parsed > kMaxHomeMaxItems) {
+      setState(() {
+        _error = '请输入 1 到 $kMaxHomeMaxItems 之间的整数';
+      });
+      return;
+    }
+    widget.onClose(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final miuix = MiuixTheme.of(context);
+    final primary = MiuixButtonDefaults.buttonColorsPrimary(context);
+    return Column(
+      key: Key('tt_home_count_dialog_${widget.fieldId}'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListenableBuilder(
+          listenable: _focusNode,
+          builder: (context, _) {
+            final focused = _focusNode.hasFocus;
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (!_focusNode.hasFocus) _focusNode.requestFocus();
+              },
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: miuix.colors.secondaryContainer,
+                  shape: MiuixSquircleBorder(
+                    cornerRadius: 14,
+                    side: focused
+                        ? BorderSide(color: miuix.colors.primary, width: 1.6)
+                        : BorderSide.none,
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: TextField(
+                    key: Key('tt_home_count_input_${widget.fieldId}'),
+                    controller: _ctrl,
+                    focusNode: _focusNode,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w400,
+                      color: miuix.colors.onBackground,
+                    ),
+                    cursorColor: miuix.colors.primary,
+                    onChanged: (_) {
+                      if (_error != null) setState(() => _error = null);
+                    },
+                    onSubmitted: (_) => _confirm(),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      hintText: '输入 1–$kMaxHomeMaxItems 的整数',
+                      hintStyle: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w400,
+                        color: miuix.colors.onSecondaryContainer.withValues(
+                          alpha: 0.65,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          TimetablePersistenceErrorText(_error!),
+        ],
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: MiuixButton(
+                key: Key('tt_home_count_cancel_${widget.fieldId}'),
+                onPressed: () => widget.onClose(null),
+                child: const Text('取消'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: MiuixButton(
+                key: Key('tt_home_count_confirm_${widget.fieldId}'),
+                colors: primary,
+                onPressed: _confirm,
+                child: const Text('确定'),
               ),
             ),
           ],
