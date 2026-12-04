@@ -19,12 +19,30 @@ final _transparentPng = Uint8List.fromList([
   0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, //
   0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, //
   0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, //
-  0x89, 0x00, 0x00, 0x00, 0x0B, 0x49, 0x44, 0x41, //
-  0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, //
-  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, //
-  0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, //
-  0x42, 0x60, 0x82,
+  0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, //
+  0x54, 0x78, 0x9C, 0x63, 0x60, 0x60, 0x60, 0x60, //
+  0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0xA5, 0xF6, //
+  0x45, 0x40, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, //
+  0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
 ]);
+
+/// 原生图片解码与缩放包含多次引擎异步回调，在 FakeAsync 下需多轮 runAsync + pump 推进。
+Future<void> _pumpImageCodec(
+  WidgetTester tester, {
+  Finder? untilFound,
+  int maxRounds = 30,
+}) async {
+  for (var i = 0; i < maxRounds; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    if (untilFound != null && untilFound.evaluate().isNotEmpty) {
+      await tester.pump();
+      return;
+    }
+  }
+}
 
 class _Adapter implements HttpClientAdapter {
   _Adapter(this.respond);
@@ -252,6 +270,7 @@ void main() {
         });
       final loader = ContributorAvatarLoader(dio: dio);
       addTearDown(loader.close);
+      addTearDown(PaintingBinding.instance.imageCache.clear);
 
       final items = const [
         Contributor(name: '张三', avatar: okUrl),
@@ -274,10 +293,7 @@ void main() {
       await tester.pump();
 
       // 坏图很快解码失败回退到首字母「李」；首张头像请求尚未完成，显示首字母「张」。
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
+      await _pumpImageCodec(tester, maxRounds: 10);
 
       final ovals = find.byType(ClipOval);
       expect(ovals, findsNWidgets(2));
@@ -297,10 +313,13 @@ void main() {
       // 完成透明 PNG 返回并等待原生图片解码完成。
       gate.complete();
       await tester.pump();
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      await _pumpImageCodec(
+        tester,
+        untilFound: find.descendant(
+          of: ovals.at(0),
+          matching: find.byType(RawImage),
+        ),
       );
-      await tester.pump();
 
       expect(find.text('张'), findsNothing);
       expect(
