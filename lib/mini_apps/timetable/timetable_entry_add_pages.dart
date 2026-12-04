@@ -836,11 +836,11 @@ class _StandaloneEventAddScaffoldState
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
               children: [
                 if (_quickCourses.isNotEmpty) ...[
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -850,15 +850,15 @@ class _StandaloneEventAddScaffoldState
                             color: colors.labelText,
                           ),
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         ValueListenableBuilder<TextEditingValue>(
                           valueListenable: _title,
                           builder: (context, titleValue, _) {
                             final selectedName = titleValue.text.trim();
                             return Wrap(
                               key: const Key('exam_quick_pick_courses'),
-                              spacing: 8,
-                              runSpacing: 8,
+                              spacing: 6,
+                              runSpacing: 6,
                               children: [
                                 for (final course in _quickCourses)
                                   _CourseQuickChip(
@@ -877,7 +877,7 @@ class _StandaloneEventAddScaffoldState
                       ],
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                 ],
                 TimetableFormSectionCard(
                   children: [
@@ -1007,13 +1007,13 @@ class _CourseQuickChip extends StatelessWidget {
       child: InkWell(
         onTap: enabled ? onTap : null,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           child: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 13,
+              fontSize: 12.5,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               color: selected ? colors.accent : colors.titleText,
             ),

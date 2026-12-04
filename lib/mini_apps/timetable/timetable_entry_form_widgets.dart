@@ -66,11 +66,11 @@ class TimetableFormSectionCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: colors.divider.withValues(alpha: 0.65)),
       ),
       clipBehavior: Clip.antiAlias,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -102,13 +102,13 @@ class TimetableFormRow extends StatelessWidget {
         label,
         style: TextStyle(
           color: colors.labelText,
-          fontSize: 15,
+          fontSize: 14,
           fontWeight: FontWeight.w500,
         ),
       ),
     );
     return Container(
-      constraints: const BoxConstraints(minHeight: 54),
+      constraints: const BoxConstraints(minHeight: 48),
       decoration: divider
           ? BoxDecoration(
               border: Border(
@@ -123,7 +123,7 @@ class TimetableFormRow extends StatelessWidget {
           if (MediaQuery.textScalerOf(context).scale(16) > 23 ||
               constraints.maxWidth < 250) {
             return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: const EdgeInsets.symmetric(vertical: 6),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [text, field],
@@ -132,8 +132,8 @@ class TimetableFormRow extends StatelessWidget {
           }
           return Row(
             children: [
-              SizedBox(width: 72, child: text),
-              const SizedBox(width: 8),
+              SizedBox(width: 68, child: text),
+              const SizedBox(width: 6),
               Expanded(child: field),
             ],
           );
@@ -201,11 +201,11 @@ class TimetableFormTextField extends StatelessWidget {
             : (_) => nextFocus!.requestFocus(),
         style: TextStyle(
           color: readOnly || !enabled ? colors.labelText : colors.titleText,
-          fontSize: 16,
+          fontSize: 15,
         ),
         decoration: InputDecoration(
           hintText: hint,
-          hintStyle: TextStyle(color: colors.hint, fontSize: 15),
+          hintStyle: TextStyle(color: colors.hint, fontSize: 14),
           helperText: helperText,
           helperStyle: TextStyle(color: colors.hint, fontSize: 12),
           isDense: true,
@@ -214,7 +214,7 @@ class TimetableFormTextField extends StatelessWidget {
           focusedBorder: UnderlineInputBorder(
             borderSide: BorderSide(color: colors.accent),
           ),
-          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          contentPadding: const EdgeInsets.symmetric(vertical: 10),
         ),
         validator: validator,
       ),
@@ -251,21 +251,21 @@ class TimetableFormTapRow extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
             children: [
-              if (leading != null) ...[leading!, const SizedBox(width: 10)],
+              if (leading != null) ...[leading!, const SizedBox(width: 8)],
               Expanded(
                 child: Text(
                   value,
                   style: TextStyle(
                     color: valueColor ?? colors.titleText,
-                    fontSize: 16,
+                    fontSize: 15,
                   ),
                 ),
               ),
               if (onTap != null)
-                Icon(Icons.chevron_right, size: 20, color: colors.chevron),
+                Icon(Icons.chevron_right, size: 18, color: colors.chevron),
             ],
           ),
         ),
@@ -296,13 +296,13 @@ class TimetableFormReadonlyRow extends StatelessWidget {
       label: label,
       divider: divider,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               value,
-              style: TextStyle(color: colors.labelText, fontSize: 16),
+              style: TextStyle(color: colors.labelText, fontSize: 15),
             ),
             if (hint != null && hint!.isNotEmpty) ...[
               const SizedBox(height: 2),
@@ -331,10 +331,10 @@ class TimetableKindSwitch extends StatelessWidget {
     final colors = TimetableTheme.colorsOf(context);
     return Container(
       key: const Key('schedule_form_kind'),
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: colors.divider.withValues(alpha: 0.65)),
       ),
       child: Row(
@@ -372,16 +372,16 @@ class TimetableKindSwitch extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
             color: selected ? colors.accentSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(9),
           ),
           alignment: Alignment.center,
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 14,
+              fontSize: 13.5,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               color: selected ? colors.accent : colors.labelText,
             ),
@@ -825,83 +825,154 @@ Future<TimeOfDayMinutes?> showScheduleTimePickerSheet(
   required String title,
   required TimeOfDayMinutes initial,
 }) {
-  var hour = initial.hour;
-  var minute = initial.minute;
   return showAppModalBottomSheet<TimeOfDayMinutes>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     enablePredictiveBackScale: false,
     backgroundColor: Colors.transparent,
-    constraints: const BoxConstraints(maxWidth: 520),
-    builder: (sheetContext) {
-      final colors = TimetableTheme.colorsOf(sheetContext);
-      return Material(
-        color: colors.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        clipBehavior: Clip.antiAlias,
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            key: const Key('schedule_time_picker_sheet'),
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Center(child: SheetDragHandle()),
-                const SizedBox(height: 10),
-                _PickerSheetHeader(
-                  title: title,
-                  onCancel: () => Navigator.pop(sheetContext),
-                  confirmKey: const Key('schedule_time_picker_confirm'),
-                  confirmLabel: '确定',
-                  onConfirm: () => Navigator.pop(
-                    sheetContext,
-                    TimeOfDayMinutes(hour, minute),
+    constraints: const BoxConstraints(maxWidth: 440),
+    builder: (_) => _ScheduleTimePickerSheet(title: title, initial: initial),
+  );
+}
+
+class _ScheduleTimePickerSheet extends StatefulWidget {
+  const _ScheduleTimePickerSheet({required this.title, required this.initial});
+
+  final String title;
+  final TimeOfDayMinutes initial;
+
+  @override
+  State<_ScheduleTimePickerSheet> createState() =>
+      _ScheduleTimePickerSheetState();
+}
+
+class _ScheduleTimePickerSheetState extends State<_ScheduleTimePickerSheet> {
+  late int _hour = widget.initial.hour;
+  late int _minute = widget.initial.minute;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = TimetableTheme.colorsOf(context);
+    const wheelTextStyle = TextStyle(
+      fontSize: 17,
+      fontWeight: FontWeight.w600,
+      fontFeatures: [FontFeature.tabularFigures()],
+    );
+    final unitStyle = TextStyle(
+      fontSize: 12,
+      fontWeight: FontWeight.w500,
+      color: colors.hint,
+    );
+    return Material(
+      color: colors.surface,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          key: const Key('schedule_time_picker_sheet'),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Center(child: SheetDragHandle()),
+              const SizedBox(height: 4),
+              _PickerSheetHeader(
+                title: widget.title,
+                onCancel: () => Navigator.pop(context),
+                confirmKey: const Key('schedule_time_picker_confirm'),
+                confirmLabel: '确定',
+                onConfirm: () =>
+                    Navigator.pop(context, TimeOfDayMinutes(_hour, _minute)),
+              ),
+              const SizedBox(height: 4),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 220),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '时',
+                              textAlign: TextAlign.center,
+                              style: unitStyle,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Text(
+                              '分',
+                              textAlign: TextAlign.center,
+                              style: unitStyle,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      MiuixTheme(
+                        data: MiuixThemeData.of(Theme.of(context).brightness),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: MiuixNumberPicker(
+                                key: const Key('schedule_time_picker_hour'),
+                                value: _hour,
+                                min: 0,
+                                max: 23,
+                                wrapAround: true,
+                                visibleItemCount: 3,
+                                itemHeight: 34,
+                                textStyle: wheelTextStyle,
+                                label: (v) => v.toString().padLeft(2, '0'),
+                                onValueChanged: (v) =>
+                                    setState(() => _hour = v),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 16,
+                              child: Text(
+                                ':',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.labelText,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: MiuixNumberPicker(
+                                key: const Key('schedule_time_picker_minute'),
+                                value: _minute,
+                                min: 0,
+                                max: 59,
+                                wrapAround: true,
+                                visibleItemCount: 3,
+                                itemHeight: 34,
+                                textStyle: wheelTextStyle,
+                                label: (v) => v.toString().padLeft(2, '0'),
+                                onValueChanged: (v) =>
+                                    setState(() => _minute = v),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                MiuixTheme(
-                  data: MiuixThemeData.of(Theme.of(sheetContext).brightness),
-                  child: SizedBox(
-                    height: 150,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: MiuixNumberPicker(
-                            value: hour,
-                            min: 0,
-                            max: 23,
-                            wrapAround: true,
-                            visibleItemCount: 3,
-                            label: (v) => '$v 时',
-                            onValueChanged: (v) => hour = v,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: MiuixNumberPicker(
-                            value: minute,
-                            min: 0,
-                            max: 59,
-                            wrapAround: true,
-                            visibleItemCount: 3,
-                            label: (v) => '$v 分',
-                            onValueChanged: (v) => minute = v,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 /// 二级底部抽屉返回结果：更新后的草稿，或触发「转为考试」。
@@ -1333,11 +1404,11 @@ class _PickerSheetHeader extends StatelessWidget {
           onPressed: onCancel,
           style: TextButton.styleFrom(
             foregroundColor: colors.labelText,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            minimumSize: const Size(48, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            minimumSize: const Size(44, 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-          child: const Text('取消', style: TextStyle(fontSize: 15)),
+          child: const Text('取消', style: TextStyle(fontSize: 14)),
         ),
         Expanded(
           child: Text(
@@ -1345,7 +1416,7 @@ class _PickerSheetHeader extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(
               color: colors.titleText,
-              fontSize: 16,
+              fontSize: 15,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -1355,13 +1426,13 @@ class _PickerSheetHeader extends StatelessWidget {
           onPressed: onConfirm,
           style: TextButton.styleFrom(
             foregroundColor: colors.accent,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            minimumSize: const Size(48, 36),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            minimumSize: const Size(44, 32),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: Text(
             confirmLabel,
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
           ),
         ),
       ],
