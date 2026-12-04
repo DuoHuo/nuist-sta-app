@@ -269,12 +269,19 @@ class _WeekGridState extends State<WeekGrid> {
         event.start,
         event.end,
       );
-      if (range != null) {
+      final units = scheduleTimeUnitRange(
+        controller.periods,
+        event.start,
+        event.end,
+      );
+      if (range != null && units != null) {
         items.add(
           ScheduleGridItem(
             event: event,
             startNode: range.startNode,
             endNode: range.endNode,
+            startUnit: units.startUnit,
+            endUnit: units.endUnit,
           ),
         );
       }
@@ -569,12 +576,15 @@ class _WeekGridState extends State<WeekGrid> {
     ],
     events: [
       for (final e in _scheduleItemsForDay(day))
-        ScheduleGridItem(
-          event: e.event,
-          startNode: e.startNode.clamp(1, nodes),
-          endNode: e.endNode.clamp(1, nodes),
-          activeThisWeek: e.activeThisWeek,
-        ),
+        if (e.startUnit < nodes)
+          ScheduleGridItem(
+            event: e.event,
+            startNode: e.startNode.clamp(1, nodes),
+            endNode: e.endNode.clamp(1, nodes),
+            startUnit: e.startUnit.clamp(0.0, nodes.toDouble()),
+            endUnit: e.endUnit.clamp(0.0, nodes.toDouble()),
+            activeThisWeek: e.activeThisWeek,
+          ),
     ],
   );
 
@@ -723,17 +733,20 @@ class _WeekGridState extends State<WeekGrid> {
   }) {
     final widgets = <Widget>[];
     final focusedId = _focusedEvent?.id;
+    final maxUnit = nodes.toDouble();
     for (final block in blocks) {
-      if (block.startNode > nodes) continue;
-      final end = block.endNode.clamp(1, nodes);
-      final start = block.startNode.clamp(1, nodes);
-      if (end < start) continue;
-      final visibleSpan = end - start + 1;
+      if (block.startUnit >= maxUnit || block.startNode > nodes) continue;
+      final startU = block.startUnit.clamp(0.0, maxUnit);
+      final endU = block.endUnit.clamp(0.0, maxUnit);
+      if (endU <= startU) continue;
+      final visibleSpan = math.max(1, (endU - startU).round().clamp(1, nodes));
+      final rawHeight =
+          (endU - startU) * periodH - TimetableTheme.cellMargin * 2;
       final box = TimetableTheme.snapDeviceRect(
         left: dayIndex * dayW + TimetableTheme.cellMargin,
-        top: (start - 1) * periodH + TimetableTheme.cellMargin,
+        top: startU * periodH + TimetableTheme.cellMargin,
         width: dayW - TimetableTheme.cellMargin * 2,
-        height: visibleSpan * periodH - TimetableTheme.cellMargin * 2,
+        height: math.max(12.0, rawHeight),
         dpr: dpr,
       );
       final left = box.left;
@@ -1366,13 +1379,18 @@ class DayColumnBlock {
   const DayColumnBlock({
     required this.startNode,
     required this.endNode,
+    double? startUnit,
+    double? endUnit,
     required this.courses,
     required this.events,
     required this.isActive,
-  });
+  }) : startUnit = startUnit ?? (startNode - 1) * 1.0,
+       endUnit = endUnit ?? endNode * 1.0;
 
   final int startNode;
   final int endNode;
+  final double startUnit;
+  final double endUnit;
   final List<GridCell> courses;
   final List<ScheduleGridItem> events;
   final bool isActive;
@@ -1407,16 +1425,18 @@ class DayColumnBlock {
       courses.isEmpty ? null : SlotCellGroup(courses).primary;
 }
 
-bool _nodesOverlap(int aStart, int aEnd, int bStart, int bEnd) =>
-    aStart <= bEnd && bStart <= aEnd;
+const double _unitOverlapEps = 1e-6;
+
+bool _unitsOverlap(double aStart, double aEnd, double bStart, double bEnd) =>
+    aStart < bEnd - _unitOverlapEps && bStart < aEnd - _unitOverlapEps;
 
 int _compareActiveEvents(ScheduleGridItem a, ScheduleGridItem b) {
   final byKind = (a.event.isExam ? 0 : 1).compareTo(b.event.isExam ? 0 : 1);
   if (byKind != 0) return byKind;
-  final byNode = a.startNode.compareTo(b.startNode);
-  if (byNode != 0) return byNode;
   final byTime = a.event.start.compareTo(b.event.start);
   if (byTime != 0) return byTime;
+  final byNode = a.startNode.compareTo(b.startNode);
+  if (byNode != 0) return byNode;
   final byTitle = a.event.title.compareTo(b.event.title);
   if (byTitle != 0) return byTitle;
   return a.event.id.compareTo(b.event.id);
@@ -1424,10 +1444,11 @@ int _compareActiveEvents(ScheduleGridItem a, ScheduleGridItem b) {
 
 /// 规划单列中所有课程与日程块的布局（纯函数，测量与绘制共用）。
 ///
-/// 1. 活跃层（`activeThisWeek == true`）：课程与日程/考试一起按节次重叠求连通分量，
-///    彻底避免日程跨越多组课程时出现遮挡或重复计数；仅统计本周真实冲突。
-/// 2. 非本周层（`activeThisWeek == false`）：凡与活跃层重叠的一律让位隐藏（包含非本周课
-///    与未来周幽灵考试）；其余按距离当前查看周最近（`nextWeek` 升序，同周考试优先于课程）
+/// 1. 活跃层（`activeThisWeek == true`）：课程（含实验课、体育课，按整节区间
+///    `[startNode - 1, endNode]`）与日程/考试（按实际时间比例区间 `[startUnit, endUnit]`）
+///    统一按实际绘制区间重叠求连通分量，避免误吸附整节或互相遮挡；仅统计本周真实冲突。
+/// 2. 非本周层（`activeThisWeek == false`）：凡与活跃层绘制区间重叠的一律让位隐藏（包含
+///    非本周课与未来周幽灵考试）；其余按距离当前查看周最近（`nextWeek` 升序，同周考试优先于课程）
 ///    贪心择一放置，不合并、不标「N 门」。
 List<DayColumnBlock> planDayColumnBlocks({
   required List<GridCell> courses,
@@ -1435,29 +1456,50 @@ List<DayColumnBlock> planDayColumnBlocks({
   required int week,
   required int Function(DateTime date) weekOfDate,
 }) {
-  // ---- 1. 活跃层：本周课程 + 本周日程统一求节次连通分量 ----
+  // ---- 1. 活跃层：本周课程 + 本周日程统一按绘制区间求连通分量 ----
   final activeEntries =
-      <({int start, int end, GridCell? course, ScheduleGridItem? event})>[
-        for (final c in courses)
-          if (c.activeThisWeek)
-            (
-              start: c.slot.startNode,
-              end: c.slot.endNode,
-              course: c,
-              event: null,
-            ),
-        for (final e in events)
-          if (e.activeThisWeek)
-            (start: e.startNode, end: e.endNode, course: null, event: e),
-      ]..sort((a, b) {
-        final byStart = a.start.compareTo(b.start);
-        if (byStart != 0) return byStart;
-        return a.end.compareTo(b.end);
-      });
+      <
+          ({
+            int startNode,
+            int endNode,
+            double startUnit,
+            double endUnit,
+            GridCell? course,
+            ScheduleGridItem? event,
+          })
+        >[
+          for (final c in courses)
+            if (c.activeThisWeek)
+              (
+                startNode: c.slot.startNode,
+                endNode: c.slot.endNode,
+                startUnit: (c.slot.startNode - 1).toDouble(),
+                endUnit: c.slot.endNode.toDouble(),
+                course: c,
+                event: null,
+              ),
+          for (final e in events)
+            if (e.activeThisWeek)
+              (
+                startNode: e.startNode,
+                endNode: e.endNode,
+                startUnit: e.startUnit,
+                endUnit: e.endUnit,
+                course: null,
+                event: e,
+              ),
+        ]
+        ..sort((a, b) {
+          final byStart = a.startUnit.compareTo(b.startUnit);
+          if (byStart != 0) return byStart;
+          return a.endUnit.compareTo(b.endUnit);
+        });
 
   final activeBlocks = <DayColumnBlock>[];
-  var curStart = -1;
-  var curEnd = -1;
+  var curStartNode = -1;
+  var curEndNode = -1;
+  var curStartUnit = 0.0;
+  var curEndUnit = 0.0;
   var curCourses = <GridCell>[];
   var curEvents = <ScheduleGridItem>[];
 
@@ -1467,8 +1509,10 @@ List<DayColumnBlock> planDayColumnBlocks({
     curEvents.sort(_compareActiveEvents);
     activeBlocks.add(
       DayColumnBlock(
-        startNode: curStart,
-        endNode: curEnd,
+        startNode: curStartNode,
+        endNode: curEndNode,
+        startUnit: curStartUnit,
+        endUnit: curEndUnit,
         courses: List.unmodifiable(curCourses),
         events: List.unmodifiable(curEvents),
         isActive: true,
@@ -1478,14 +1522,18 @@ List<DayColumnBlock> planDayColumnBlocks({
 
   for (final entry in activeEntries) {
     if ((curCourses.isNotEmpty || curEvents.isNotEmpty) &&
-        entry.start <= curEnd) {
-      if (entry.end > curEnd) curEnd = entry.end;
+        entry.startUnit < curEndUnit - _unitOverlapEps) {
+      if (entry.startNode < curStartNode) curStartNode = entry.startNode;
+      if (entry.endNode > curEndNode) curEndNode = entry.endNode;
+      if (entry.endUnit > curEndUnit) curEndUnit = entry.endUnit;
       if (entry.course != null) curCourses.add(entry.course!);
       if (entry.event != null) curEvents.add(entry.event!);
     } else {
       flushActive();
-      curStart = entry.start;
-      curEnd = entry.end;
+      curStartNode = entry.startNode;
+      curEndNode = entry.endNode;
+      curStartUnit = entry.startUnit;
+      curEndUnit = entry.endUnit;
       curCourses = [if (entry.course != null) entry.course!];
       curEvents = [if (entry.event != null) entry.event!];
     }
@@ -1493,8 +1541,8 @@ List<DayColumnBlock> planDayColumnBlocks({
   flushActive();
 
   // ---- 2. 非本周层：让位活跃层后，按距离当前周最近贪心放置 ----
-  bool overlapsActive(int start, int end) => activeBlocks.any(
-    (b) => _nodesOverlap(b.startNode, b.endNode, start, end),
+  bool overlapsActive(double startUnit, double endUnit) => activeBlocks.any(
+    (b) => _unitsOverlap(b.startUnit, b.endUnit, startUnit, endUnit),
   );
 
   final ghostCandidates =
@@ -1502,8 +1550,10 @@ List<DayColumnBlock> planDayColumnBlocks({
           ({
             int nextWeek,
             bool isExam,
-            int start,
-            int end,
+            int startNode,
+            int endNode,
+            double startUnit,
+            double endUnit,
             int startMinutes,
             String name,
             String id,
@@ -1513,12 +1563,17 @@ List<DayColumnBlock> planDayColumnBlocks({
         >[
           for (final c in courses)
             if (!c.activeThisWeek &&
-                !overlapsActive(c.slot.startNode, c.slot.endNode))
+                !overlapsActive(
+                  (c.slot.startNode - 1).toDouble(),
+                  c.slot.endNode.toDouble(),
+                ))
               (
                 nextWeek: c.slot.nextActiveWeek(week) ?? (1 << 30),
                 isExam: false,
-                start: c.slot.startNode,
-                end: c.slot.endNode,
+                startNode: c.slot.startNode,
+                endNode: c.slot.endNode,
+                startUnit: (c.slot.startNode - 1).toDouble(),
+                endUnit: c.slot.endNode.toDouble(),
                 startMinutes: c.slot.startNode * 60,
                 name: normalizeCourseName(
                   courseDisplayName(course: c.course, slot: c.slot),
@@ -1528,12 +1583,14 @@ List<DayColumnBlock> planDayColumnBlocks({
                 event: null,
               ),
           for (final e in events)
-            if (!e.activeThisWeek && !overlapsActive(e.startNode, e.endNode))
+            if (!e.activeThisWeek && !overlapsActive(e.startUnit, e.endUnit))
               (
                 nextWeek: weekOfDate(e.event.date),
                 isExam: e.event.isExam,
-                start: e.startNode,
-                end: e.endNode,
+                startNode: e.startNode,
+                endNode: e.endNode,
+                startUnit: e.startUnit,
+                endUnit: e.endUnit,
                 startMinutes: e.event.start.totalMinutes,
                 name: e.event.title,
                 id: e.event.id,
@@ -1546,7 +1603,7 @@ List<DayColumnBlock> planDayColumnBlocks({
           if (byWeek != 0) return byWeek;
           final byKind = (a.isExam ? 0 : 1).compareTo(b.isExam ? 0 : 1);
           if (byKind != 0) return byKind;
-          final byStart = a.start.compareTo(b.start);
+          final byStart = a.startUnit.compareTo(b.startUnit);
           if (byStart != 0) return byStart;
           final byMin = a.startMinutes.compareTo(b.startMinutes);
           if (byMin != 0) return byMin;
@@ -1558,22 +1615,28 @@ List<DayColumnBlock> planDayColumnBlocks({
   final ghostBlocks = <DayColumnBlock>[];
   for (final g in ghostCandidates) {
     if (ghostBlocks.any(
-      (placed) =>
-          _nodesOverlap(placed.startNode, placed.endNode, g.start, g.end),
+      (placed) => _unitsOverlap(
+        placed.startUnit,
+        placed.endUnit,
+        g.startUnit,
+        g.endUnit,
+      ),
     )) {
       continue;
     }
     ghostBlocks.add(
       DayColumnBlock(
-        startNode: g.start,
-        endNode: g.end,
+        startNode: g.startNode,
+        endNode: g.endNode,
+        startUnit: g.startUnit,
+        endUnit: g.endUnit,
         courses: g.course == null ? const [] : [g.course!],
         events: g.event == null ? const [] : [g.event!],
         isActive: false,
       ),
     );
   }
-  ghostBlocks.sort((a, b) => a.startNode.compareTo(b.startNode));
+  ghostBlocks.sort((a, b) => a.startUnit.compareTo(b.startUnit));
 
   return [...activeBlocks, ...ghostBlocks];
 }

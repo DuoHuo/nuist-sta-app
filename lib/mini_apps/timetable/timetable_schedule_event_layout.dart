@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'timetable_schedule_event.dart';
@@ -48,19 +50,86 @@ String schedulePillLabel(ScheduleEvent e) =>
   return (startNode: lo, endNode: hi);
 }
 
-/// 网格上的一格日程（已映射到节次）。
+/// 日程在周视图纵轴上的最小节次比例高度（约合 45 分钟一节下的 15 分钟），
+/// 防止零时长或极短日程在扣除上下外边距后不可见或不可点。
+const double kMinScheduleUnitSpan = 1 / 3;
+
+/// 日程在周视图纵轴上的精确比例位置（以单节高度为单位，第 `n` 节对应 `[n - 1, n]`）。
+///
+/// - 课程（含实验课、体育课）由网格按整节 `[startNode - 1, endNode]` 渲染；
+/// - 考试与日程按起止时刻在作息表中的实际位置线性映射：
+///   - 落在某节 `[ps, pe]` 内时按 `(node - 1) + (t - ps) / (pe - ps)` 计算；
+///   - 落在相邻两节课间 `[pe_i, ps_{i+1}]` 内时对齐到两节分界线 `node_i`；
+///   - 早于首节起点对齐到首节上沿，晚于末节终点对齐到末节下沿；
+/// - 与任何节次都不重叠（见 [scheduleNodeRange]）时返回 `null`，保持表头圆点展示。
+({double startUnit, double endUnit})? scheduleTimeUnitRange(
+  List<PeriodTime> periods,
+  TimeOfDayMinutes start,
+  TimeOfDayMinutes end,
+) {
+  if (scheduleNodeRange(periods, start, end) == null) return null;
+  final parsed = <({int node, int start, int end})>[
+    for (final p in periods)
+      if (p.node >= 1)
+        if (TimeOfDayMinutes.tryParse(p.start)?.totalMinutes case final ps?)
+          if (TimeOfDayMinutes.tryParse(p.end)?.totalMinutes case final pe?
+              when pe > ps)
+            (node: p.node, start: ps, end: pe),
+  ]..sort((a, b) => a.node.compareTo(b.node));
+  if (parsed.isEmpty) return null;
+
+  double minuteToUnit(int m) {
+    if (m <= parsed.first.start) return (parsed.first.node - 1).toDouble();
+    if (m >= parsed.last.end) return parsed.last.node.toDouble();
+    for (var i = 0; i < parsed.length; i++) {
+      final p = parsed[i];
+      if (m <= p.end) {
+        return (p.node - 1) + (m - p.start) / (p.end - p.start);
+      }
+      if (i + 1 < parsed.length) {
+        final next = parsed[i + 1];
+        if (m < next.start) {
+          final gapUnits = (next.node - 1 - p.node).toDouble();
+          if (gapUnits <= 0 || next.start <= p.end) return p.node.toDouble();
+          return p.node + gapUnits * (m - p.end) / (next.start - p.end);
+        }
+      }
+    }
+    return parsed.last.node.toDouble();
+  }
+
+  final st = start.totalMinutes;
+  final en = end.totalMinutes < st ? st : end.totalMinutes;
+  final rawStart = minuteToUnit(st);
+  final rawEnd = minuteToUnit(en);
+  if (rawEnd - rawStart >= kMinScheduleUnitSpan) {
+    return (startUnit: rawStart, endUnit: rawEnd);
+  }
+  final minBound = (parsed.first.node - 1).toDouble();
+  final maxBound = parsed.last.node.toDouble();
+  final endU = math.min(maxBound, rawStart + kMinScheduleUnitSpan);
+  final startU = math.max(minBound, endU - kMinScheduleUnitSpan);
+  return (startUnit: startU, endUnit: endU);
+}
+
+/// 网格上的一格日程（含所跨节次范围与精确时间比例区间）。
 @immutable
 class ScheduleGridItem {
   const ScheduleGridItem({
     required this.event,
     required this.startNode,
     required this.endNode,
+    double? startUnit,
+    double? endUnit,
     this.activeThisWeek = true,
-  });
+  }) : startUnit = startUnit ?? (startNode - 1) * 1.0,
+       endUnit = endUnit ?? endNode * 1.0;
 
   final ScheduleEvent event;
   final int startNode;
   final int endNode;
+  final double startUnit;
+  final double endUnit;
 
   /// 考试：所在周为 true；更早周幽灵为 false（灰显 + 双胶囊）。
   /// 「其他」日程始终 true（不走考试非本周规则）。
@@ -83,16 +152,24 @@ List<ScheduleGridItem> scheduleItemsForColumn(
   int day,
 ) {
   final date = controller.dateOfColumn(week, day);
+  ScheduleGridItem? toItem(ScheduleEvent e, {required bool activeThisWeek}) {
+    final r = scheduleNodeRange(controller.periods, e.start, e.end);
+    final u = scheduleTimeUnitRange(controller.periods, e.start, e.end);
+    if (r == null || u == null) return null;
+    return ScheduleGridItem(
+      event: e,
+      startNode: r.startNode,
+      endNode: r.endNode,
+      startUnit: u.startUnit,
+      endUnit: u.endUnit,
+      activeThisWeek: activeThisWeek,
+    );
+  }
+
   final items = <ScheduleGridItem>[
     for (final e in controller.scheduleEventsOn(date))
-      if (scheduleNodeRange(controller.periods, e.start, e.end) case final r?)
-        ScheduleGridItem(
-          event: e,
-          startNode: r.startNode,
-          endNode: r.endNode,
-          // 落在本列日期的考试 = 考试所在周 → 始终正常色。
-          activeThisWeek: true,
-        ),
+      // 落在本列日期的考试 = 考试所在周 → 始终正常色。
+      ?toItem(e, activeThisWeek: true),
   ];
   // 幽灵：仅考试、仅更早周、仅 showNonCurrentWeek + showExams；
   // 往年已结束学期不提前把期末考试投射成幽灵格，以免遮挡正常周课表，
@@ -109,15 +186,8 @@ List<ScheduleGridItem> scheduleItemsForColumn(
       final examWeek = controller.weekOfDate(e.date);
       if (examWeek < 1 || examWeek > maxWeek) continue;
       if (!examHasRemainingWeeks(examWeek, week)) continue;
-      if (scheduleNodeRange(controller.periods, e.start, e.end) case final r?) {
-        items.add(
-          ScheduleGridItem(
-            event: e,
-            startNode: r.startNode,
-            endNode: r.endNode,
-            activeThisWeek: false,
-          ),
-        );
+      if (toItem(e, activeThisWeek: false) case final item?) {
+        items.add(item);
       }
     }
   }

@@ -260,12 +260,53 @@ void main() {
         find.byKey(const Key('schedule_form_location')),
         '测试楼 B202',
       );
+      // 选择开始时间：表头展示「时」「分」而非逐项携带单位，且滚动松手后不会跳回初始值
+      await tester.tap(find.byKey(const Key('schedule_form_start')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('schedule_time_picker_sheet')),
+        findsOneWidget,
+      );
+      expect(find.text('时'), findsOneWidget);
+      expect(find.text('分'), findsOneWidget);
+      expect(find.text('8 时'), findsNothing);
+      await tester.drag(
+        find.byKey(const Key('schedule_time_picker_hour')),
+        const Offset(0, -86),
+      );
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('schedule_time_picker_minute')),
+        const Offset(0, -120),
+      );
+      await tester.pumpAndSettle();
+      // 松手动画结束后，选中值保持在新位置（不再跳回初始 08 / 00）
+      expect(find.text('10'), findsOneWidget);
+      expect(find.text('03'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('schedule_time_picker_confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('10:03'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('schedule_form_end')));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('schedule_time_picker_hour')),
+        const Offset(0, -120),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('12'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('schedule_time_picker_confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('12:40'), findsOneWidget);
+
       await tester.pump();
       await tester.tap(find.byKey(const Key('schedule_form_save')));
       await _settleIo(tester);
       final manualExam = _c.scheduleEvents.single;
       expect(manualExam.kind, ScheduleKind.exam);
       expect(manualExam.source, ScheduleSource.manual);
+      expect(manualExam.start, const TimeOfDayMinutes(10, 3));
+      expect(manualExam.end, const TimeOfDayMinutes(12, 40));
 
       // 3. EX23 手动考试详情无「恢复原考试」，支持取消/确认删除
       await _pumpLauncher(
@@ -369,25 +410,62 @@ void main() {
       expect(scheduleNodeRange(const [], t(8, 0), t(9, 0)), isNull);
     });
 
-    test('EV22 EV23 碰到的每一节整节覆盖：格子数 = 碰到的节数', () async {
+    test('EV22 EV23 非整节日程按实际时间比例映射，实验课/体育课保持整节渲染', () async {
       final p = TimetableController.defaultPeriods();
       TimeOfDayMinutes t(int h, int m) => TimeOfDayMinutes(h, m);
-      // EV22：14:00–16:10 碰到第 5（13:45–14:30）、6、7（15:55–16:40）节。
+      // EV22：14:00–16:10 碰到第 5（13:45–14:30）、6、7（15:55–16:40）节；
+      // 比例坐标为 4 + 15/45 .. 6 + 15/45（跨度恰好 2.0 节高，而非吸附占满 3 整节）。
       expect(scheduleNodeRange(p, t(14, 0), t(16, 10)), (
         startNode: 5,
         endNode: 7,
       ));
-      // EV23：结束落在课间只算第 1 节；碰到第 2 节开头则画第 1–2 节。
+      final u22 = scheduleTimeUnitRange(p, t(14, 0), t(16, 10))!;
+      expect(u22.startUnit, closeTo(4 + 15 / 45, 1e-6));
+      expect(u22.endUnit, closeTo(6 + 15 / 45, 1e-6));
+
+      // EV23：结束落在课间对齐分界线；08:00–09:00 延伸进第 2 节 5/45，不占满第 2 整节。
       expect(scheduleNodeRange(p, t(8, 0), t(8, 50)), (
         startNode: 1,
         endNode: 1,
       ));
+      final uBreak = scheduleTimeUnitRange(p, t(8, 0), t(8, 50))!;
+      expect(uBreak.startUnit, closeTo(0.0, 1e-6));
+      expect(uBreak.endUnit, closeTo(1.0, 1e-6));
+
       expect(scheduleNodeRange(p, t(8, 0), t(9, 0)), (
         startNode: 1,
         endNode: 2,
       ));
+      final u900 = scheduleTimeUnitRange(p, t(8, 0), t(9, 0))!;
+      expect(u900.startUnit, closeTo(0.0, 1e-6));
+      expect(u900.endUnit, closeTo(1 + 5 / 45, 1e-6));
 
-      _load(manual: [_course('m1', '测试课甲')]);
+      // 同节内前后不重叠的两个短日程（08:00–08:20 与 08:25–08:45）独立成块，不误判冲突。
+      _load(
+        manual: [
+          Course(
+            id: 'lab1',
+            name: '大学物理实验',
+            slots: [
+              CourseSlot(
+                day: 3,
+                startNode: 1,
+                endNode: 2,
+                weeks: '1' * 20,
+                isLab: true,
+              ),
+            ],
+          ),
+          Course(
+            id: 'pe1',
+            name: '体育',
+            buildingDisplay: '体育板块场地',
+            slots: [
+              CourseSlot(day: 4, startNode: 3, endNode: 4, weeks: '1' * 20),
+            ],
+          ),
+        ],
+      );
       await _c.addScheduleEvent(
         _event(
           'ev22',
@@ -397,9 +475,54 @@ void main() {
           end: t(16, 10),
         ),
       );
-      final item = scheduleItemsForColumn(_c, _week, 2).single;
+      await _c.addScheduleEvent(
+        _event(
+          'ev_a',
+          kind: ScheduleKind.other,
+          title: '早间短会A',
+          start: t(8, 0),
+          end: t(8, 20),
+        ),
+      );
+      await _c.addScheduleEvent(
+        _event(
+          'ev_b',
+          kind: ScheduleKind.other,
+          title: '早间短会B',
+          start: t(8, 25),
+          end: t(8, 45),
+        ),
+      );
+      final items = scheduleItemsForColumn(_c, _week, 2);
+      final item = items.firstWhere((i) => i.event.id == 'ev22');
       expect((item.startNode, item.endNode), (5, 7));
-      expect(item.endNode - item.startNode + 1, 3);
+      expect(item.startUnit, closeTo(4 + 15 / 45, 1e-6));
+      expect(item.endUnit, closeTo(6 + 15 / 45, 1e-6));
+
+      final tueBlocks = planDayColumnBlocks(
+        courses: _c.cellsForDay(_week, 2),
+        events: items,
+        week: _week,
+        weekOfDate: _c.weekOfDate,
+      );
+      expect(tueBlocks.length, 3);
+      expect(tueBlocks.every((b) => b.stackCount == 1), isTrue);
+
+      // 实验课（1–2 节实际 08:00–09:30，差 10 分钟）与体育课（3–4 节实际 10:10–11:40）仍按整两节渲染。
+      final wedLabBlock = planDayColumnBlocks(
+        courses: _c.cellsForDay(_week, 3),
+        events: const [],
+        week: _week,
+        weekOfDate: _c.weekOfDate,
+      ).single;
+      expect((wedLabBlock.startUnit, wedLabBlock.endUnit), (0.0, 2.0));
+      final thuPeBlock = planDayColumnBlocks(
+        courses: _c.cellsForDay(_week, 4),
+        events: const [],
+        week: _week,
+        weekOfDate: _c.weekOfDate,
+      ).single;
+      expect((thuPeBlock.startUnit, thuPeBlock.endUnit), (2.0, 4.0));
     });
 
     test('EV21 学期外日期的「其他」与考试：第 1–20 周都不显示，当天日程列表照常有', () async {

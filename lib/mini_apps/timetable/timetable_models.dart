@@ -525,6 +525,9 @@ class PeriodTime {
 /// 考试默认颜色（§14.3）。
 const int kDefaultExamColor = 0xFFC62828;
 
+/// 首页最多显示数量上限（支持 1–99 自定义输入）。
+const int kMaxHomeMaxItems = 99;
+
 /// 首页今日课表最多显示条数默认值（spec-next-1020 item 4）。
 const int kDefaultHomeMaxItems = 2;
 
@@ -657,10 +660,10 @@ class TimetableSettings {
   /// item 14「文字颜色」：自动（色板字色 + 深色规则）/ 白字 / 黑字。缺省自动。
   final CellTextColorMode cellTextColor;
 
-  /// spec-next-1020 item 4：首页今日课表最多显示条数（1–4，默认 2）。
+  /// spec-next-1020 item 4：首页今日课表最多显示条数（1–99，默认 2）。
   final int homeMaxItems;
 
-  /// 首页考试安排卡片最多显示条数（1–4，默认 2）。
+  /// 首页考试安排卡片最多显示条数（1–99，默认 2）。
   final int homeMaxExams;
 
   /// spec-next-1020b：周视图表头文字大小（sp，10–14，默认 11）。
@@ -943,15 +946,15 @@ class TimetableSettings {
   static int parseExamColor(Object? raw) =>
       raw is int ? (raw | 0xFF000000) : kDefaultExamColor;
 
-  /// 首页最多显示：1–4 整数；缺失 / 非整数 / 越界 → 默认 2（spec-next-1020 item 4）。
+  /// 首页最多显示：1–99 整数；缺失 / 非整数 / 越界 → 默认 2（spec-next-1020 item 4）。
   static int sanitizeHomeMaxItems(Object? raw) {
     if (raw is! num || !raw.isFinite) return kDefaultHomeMaxItems;
     final v = raw.round();
-    if (v < 1 || v > 4) return kDefaultHomeMaxItems;
+    if (v < 1 || v > kMaxHomeMaxItems) return kDefaultHomeMaxItems;
     return v;
   }
 
-  /// 首页考试最多显示：1–4 整数；缺失 / 非整数 / 越界 → 默认 2。
+  /// 首页考试最多显示：1–99 整数；缺失 / 非整数 / 越界 → 默认 2。
   static int sanitizeHomeMaxExams(Object? raw) => sanitizeHomeMaxItems(raw);
 
   /// 表头文字大小：数字钳到 10–14；非数字/非有限值 → 11。

@@ -281,6 +281,7 @@ class ScheduleEventCell extends StatelessWidget {
           );
     final stacked = stackCount > 1;
     final badgeReserve = _badgeReserveFor(context);
+    final showBottomBadge = !height.isFinite || height >= badgeReserve + 22;
     return Semantics(
       button: true,
       label: [
@@ -306,6 +307,7 @@ class ScheduleEventCell extends StatelessWidget {
               borderRadius: BorderRadius.circular(radius),
             ),
             child: Stack(
+              clipBehavior: Clip.hardEdge,
               children: [
                 // 边框只覆盖绘制，不内缩正文；与课程格使用相同的参考文字宽度。
                 if (offWeek)
@@ -324,7 +326,9 @@ class ScheduleEventCell extends StatelessWidget {
                     ),
                   ),
                 Padding(
-                  padding: EdgeInsets.fromLTRB(4, 4, 4, 4 + badgeReserve),
+                  padding: showBottomBadge
+                      ? EdgeInsets.fromLTRB(4, 4, 4, 4 + badgeReserve)
+                      : const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                   child: ClipRect(
                     child: LayoutBuilder(
                       builder: (context, box) => _content(context, box, fg),
@@ -345,45 +349,46 @@ class ScheduleEventCell extends StatelessWidget {
                       ),
                     ),
                   ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 3,
-                  child: Center(
-                    child: stacked
-                        ? SchedulePill(
-                            key: const Key('schedule_cell_stack_badge'),
-                            text: '$stackCount 项',
-                            color: fg,
-                          )
-                        : Wrap(
-                            spacing: 2,
-                            alignment: WrapAlignment.center,
-                            children: [
-                              SchedulePill(
-                                key: Key(
-                                  event.isExam
-                                      ? 'schedule_cell_exam_pill'
-                                      : 'schedule_cell_other_pill',
-                                ),
-                                text: schedulePillLabel(event),
-                                color: fg,
-                              ),
-                              if (offWeek)
-                                // 「非本周」已在语义标签念过，胶囊不再重复。
-                                ExcludeSemantics(
-                                  child: SchedulePill(
-                                    key: const Key(
-                                      'schedule_cell_off_week_pill',
-                                    ),
-                                    text: offWeekLabel,
-                                    color: fg,
+                if (showBottomBadge)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 3,
+                    child: Center(
+                      child: stacked
+                          ? SchedulePill(
+                              key: const Key('schedule_cell_stack_badge'),
+                              text: '$stackCount 项',
+                              color: fg,
+                            )
+                          : Wrap(
+                              spacing: 2,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                SchedulePill(
+                                  key: Key(
+                                    event.isExam
+                                        ? 'schedule_cell_exam_pill'
+                                        : 'schedule_cell_other_pill',
                                   ),
+                                  text: schedulePillLabel(event),
+                                  color: fg,
                                 ),
-                            ],
-                          ),
+                                if (offWeek)
+                                  // 「非本周」已在语义标签念过，胶囊不再重复。
+                                  ExcludeSemantics(
+                                    child: SchedulePill(
+                                      key: const Key(
+                                        'schedule_cell_off_week_pill',
+                                      ),
+                                      text: offWeekLabel,
+                                      color: fg,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                    ),
                   ),
-                ),
               ],
             ),
           ),
