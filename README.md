@@ -14,6 +14,8 @@
 [![Release](https://img.shields.io/github/v/release/DuoHuo/nuist-sta-app)](https://github.com/DuoHuo/nuist-sta-app/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/DuoHuo/nuist-sta-app/total)](https://github.com/DuoHuo/nuist-sta-app/releases)
 
+<img width="2160" height="1820" alt="IMG_20261205_154730" src="https://github.com/user-attachments/assets/fc4dc40b-d075-4c44-9438-9d6abfa44085" />
+
 ## 功能
 
 ### 学习与教务
@@ -82,6 +84,16 @@
 <p align="center">
   <a href="https://github.com/DuoHuo/nuist-sta-app/graphs/contributors"><img src="https://contrib.rocks/image?repo=DuoHuo/nuist-sta-app" alt="Contributors" /></a>
 </p>
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=DuoHuo%2Fnuist-sta-app&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=DuoHuo/nuist-sta-app&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=DuoHuo/nuist-sta-app&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=DuoHuo/nuist-sta-app&type=date&legend=top-left" />
+ </picture>
+</a>
 
 ## License
 
