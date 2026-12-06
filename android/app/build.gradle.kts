@@ -149,27 +149,46 @@ configurations.all {
 // 该文件里是 hex 编码；Android 资源 XML 不能执行 Dart，所以这里把 hex 解出来
 // 生成 network_security_config.xml（生成物在 build/ 里，不入库）。
 val campusConfigFile = rootProject.file("../lib/core/config/campus_config.dart")
-val campusMapBaseUrl: String = run {
-    if (!campusConfigFile.isFile) return@run ""
-    val hex = Regex("_mapBaseUrlHex\\s*=\\s*'([0-9a-fA-F]+)'")
-        .find(campusConfigFile.readText())
+if (!campusConfigFile.isFile) {
+    throw GradleException("Missing campus config file: ${campusConfigFile.absolutePath}")
+}
+val campusConfigText = campusConfigFile.readText()
+
+fun parseCampusConfigHex(key: String): String {
+    val match = Regex("${Regex.escape(key)}\\s*=\\s*'([^']*)'").find(campusConfigText)
+        ?: throw GradleException("Missing constant $key in ${campusConfigFile.name}")
+    val hex = match.groupValues[1]
+    if (hex.length % 2 != 0 || !hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+        throw GradleException("Invalid hex string for $key in ${campusConfigFile.name}")
+    }
+    return hex.chunked(2).map { it.toInt(16).toChar() }.joinToString("")
+}
+
+val campusMapBaseUrl: String = parseCampusConfigHex("_mapBaseUrlHex")
+val campusMapHost: String = if (campusMapBaseUrl.isEmpty()) {
+    ""
+} else {
+    Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+)")
+        .find(campusMapBaseUrl)
         ?.groupValues
         ?.get(1)
-        .orEmpty()
-    hex.chunked(2).map { it.toInt(16).toChar() }.joinToString("")
+        ?.takeIf { it.isNotEmpty() }
+        ?: throw GradleException("Failed to extract host from _mapBaseUrlHex in ${campusConfigFile.name}")
 }
-val campusMapHost: String = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+)")
-    .find(campusMapBaseUrl)
-    ?.groupValues
-    ?.get(1)
-    .orEmpty()
 
 val campusShuttleHosts: List<String> = listOf("_shuttlePageUrlHex", "_shuttleApiHostHex").map { key ->
-    val hex = Regex("${key}\\s*=\\s*'([0-9a-fA-F]+)'")
-        .find(campusConfigFile.readText())?.groupValues?.get(1).orEmpty()
-    val value = hex.chunked(2).map { it.toInt(16).toChar() }.joinToString("")
-    if (value.contains("://")) URI(value).host else value
-}.filter { it.isNotEmpty() }
+    val value = parseCampusConfigHex(key)
+    if (value.isEmpty()) {
+        throw GradleException("Empty value for required constant $key in ${campusConfigFile.name}")
+    }
+    val host = if (value.contains("://")) {
+        runCatching { URI(value).host }.getOrNull()
+    } else {
+        value
+    }
+    host?.takeIf { it.isNotBlank() }
+        ?: throw GradleException("Failed to extract host from $key in ${campusConfigFile.name}")
+}
 
 abstract class GenerateNetworkSecurityConfig : DefaultTask() {
     @get:Input
