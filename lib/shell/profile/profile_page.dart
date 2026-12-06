@@ -6,6 +6,8 @@ import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/auth/student_id_mask.dart';
 import '../../core/colors.dart';
+import '../announcement/announcement_overlay.dart';
+import '../update/update_controller.dart';
 import 'profile_list_tile.dart';
 import 'user_card.dart';
 
@@ -54,8 +56,16 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final wide = AppNavigationScope.maybeOf(context)?.wide ?? false;
     return Scaffold(
-      appBar: AppBar(title: const Text('我的')),
+      appBar: AppBar(
+        title: const Text('我的'),
+        actions: [
+          // 宽屏「我的」独占整栏时首页被隐藏；没有这个入口，公告既看不到
+          // 铃铛也没有未读提示。窄屏仍由首页顶栏承担，避免重复入口。
+          if (wide) AnnouncementBell(updates: UpdateController.instance),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         children: [
