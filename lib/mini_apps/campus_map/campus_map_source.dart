@@ -53,8 +53,8 @@ class CampusMapSnapshot {
     );
   }
 
-  /// 通用地物（道路/绿地/广场等）的轮廓，由 App 自建图层渲染。
-  /// 底图瓦片是派生产物，新提交的地物不会立刻进瓦片，因此业务地物必须自绘。
+  /// 通用地物（道路/绿地/广场等）的几何数据。
+  /// 视觉由底图矢量瓦片负责，App 仅挂载近透明（0.01 不透明度）命中层用于点击查询。
   final Map<String, dynamic>? featuresGeoJson;
 
   final Map<String, dynamic>? streetCoverageGeoJson;

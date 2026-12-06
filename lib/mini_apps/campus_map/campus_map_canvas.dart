@@ -64,7 +64,7 @@ class CampusMapCanvas extends StatelessWidget {
   final List<CampusRoom> rooms;
   final Map<String, dynamic>? buildingGeoJson;
 
-  /// 通用地物（道路/绿地/广场等）几何；由 App 自绘，不依赖底图瓦片。
+  /// 通用地物（道路/绿地/广场等）几何；视觉由底图瓦片渲染，App 仅挂近透明命中层供点击查询。
   final Map<String, dynamic>? featuresGeoJson;
 
   final Map<String, dynamic>? floorGeoJson;

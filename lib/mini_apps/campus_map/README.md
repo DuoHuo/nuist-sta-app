@@ -38,7 +38,7 @@ flutter run --dart-define=CAMPUS_API_BASE_URL=http://127.0.0.1:8080
 
 ## 渲染与交互说明
 
-- 道路、水系、建筑和绿地来自 Martin 矢量瓦片（最高 14 级，更高缩放由 MapLibre 过采样）；管理台新提交的通用地物由 App 自绘（`campus-features-*`），提交后无需等重新切片就能看到。
+- 道路、水系、建筑和绿地来自 Martin 矢量瓦片（最高 14 级，更高缩放由 MapLibre 过采样）；通用地物（道路、绿地、广场等）视觉也由底图瓦片渲染，App 仅挂载三层近透明（0.01 不透明度）的命中层（`campus-features-fill` / `campus-features-line` / `campus-features-point`）供点击查询。
 - 点击命中按「房间 → 建筑 → 通用地物 → 街景」顺序查询。楼宇轮廓以近透明图层（`fillOpacity: 0.01`）充当点击热区，`featureTapsTriggersMapClick` 必须为 `true`。
 - 建筑（`building_id`）、地点（`poi_id`）和通用地物（`feature_id`）共用 `/place/:placeId` 详情路由，可直接深链或从课表跳转，不依赖地图页是否打开。只有 OSM 底图、未进业务库的地物无法点开详情。
 - 底图中文标注按 `name:nonlatin → name → name:latin` 回退，业务命名建筑以蓝色标注层展示并去重；Sprite 或字形不可达时降级丢弃，不影响底图主体。
