@@ -92,77 +92,92 @@ void main() {
       var now = DateTime(2026, 9, 7, 8, 0);
       final coord = TimetableSyncCoordinator(clock: () => now);
 
-      expect(coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval), isTrue);
+      expect(
+        coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval),
+        isTrue,
+      );
       expect(coord.automaticAttemptDue(), isTrue);
 
       coord.lastSyncSuccessAt = now;
       coord.lastAutomaticAttemptAt = now;
-      expect(coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval), isFalse);
+      expect(
+        coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval),
+        isFalse,
+      );
       expect(coord.automaticAttemptDue(), isFalse);
 
       now = now.add(const Duration(minutes: 89));
-      expect(coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval), isFalse);
+      expect(
+        coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval),
+        isFalse,
+      );
       expect(coord.automaticAttemptDue(), isFalse);
 
       now = now.add(const Duration(minutes: 1));
-      expect(coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval), isTrue);
+      expect(
+        coord.elapsedSinceSuccess(TimetableSyncCoordinator.autoSyncInterval),
+        isTrue,
+      );
       expect(coord.automaticAttemptDue(), isTrue);
     });
 
-    test('trigger throttles automatic retries and arms offline retry once', () async {
-      var now = DateTime(2026, 9, 7, 8, 0);
-      final coord = TimetableSyncCoordinator(clock: () => now);
-      var syncCalls = 0;
-      var status = TimetableSyncStatus.idle;
+    test(
+      'trigger throttles automatic retries and arms offline retry once',
+      () async {
+        var now = DateTime(2026, 9, 7, 8, 0);
+        final coord = TimetableSyncCoordinator(clock: () => now);
+        var syncCalls = 0;
+        var status = TimetableSyncStatus.idle;
 
-      Future<bool> runAuto({
-        bool backoff = true,
-        bool armOfflineRetry = true,
-      }) => coord.trigger(
-        ensureStarted: () async {},
-        isLoading: () => false,
-        refreshPortalBound: () async => true,
-        isPortalBound: () => true,
-        recordAttempt: () => coord.recordAutomaticAttempt((_) async {}),
-        syncFromJwxt: () async {
-          syncCalls++;
-          status = TimetableSyncStatus.failure;
-          coord.lastFailureOffline = true;
-        },
-        getSyncStatus: () => status,
-        armOfflineRetry: armOfflineRetry,
-        automatic: true,
-        automaticBackoff: backoff,
-      );
+        Future<bool> runAuto({
+          bool backoff = true,
+          bool armOfflineRetry = true,
+        }) => coord.trigger(
+          ensureStarted: () async {},
+          isLoading: () => false,
+          refreshPortalBound: () async => true,
+          isPortalBound: () => true,
+          recordAttempt: () => coord.recordAutomaticAttempt((_) async {}),
+          syncFromJwxt: () async {
+            syncCalls++;
+            status = TimetableSyncStatus.failure;
+            coord.lastFailureOffline = true;
+          },
+          getSyncStatus: () => status,
+          armOfflineRetry: armOfflineRetry,
+          automatic: true,
+          automaticBackoff: backoff,
+        );
 
-      expect(await runAuto(), isTrue);
-      expect(syncCalls, 1);
-      expect(coord.offlineRetryPending, isTrue);
+        expect(await runAuto(), isTrue);
+        expect(syncCalls, 1);
+        expect(coord.offlineRetryPending, isTrue);
 
-      // Within 90m, normal automatic trigger is throttled.
-      now = now.add(const Duration(minutes: 10));
-      expect(await runAuto(), isFalse);
-      expect(syncCalls, 1);
+        // Within 90m, normal automatic trigger is throttled.
+        now = now.add(const Duration(minutes: 10));
+        expect(await runAuto(), isFalse);
+        expect(syncCalls, 1);
 
-      // Network restored bypasses 90m backoff once and clears pending flag.
-      expect(
-        await coord.onNetworkRestored(
-          () => runAuto(backoff: false, armOfflineRetry: false),
-        ),
-        isTrue,
-      );
-      expect(syncCalls, 2);
-      expect(coord.offlineRetryPending, isFalse);
+        // Network restored bypasses 90m backoff once and clears pending flag.
+        expect(
+          await coord.onNetworkRestored(
+            () => runAuto(backoff: false, armOfflineRetry: false),
+          ),
+          isTrue,
+        );
+        expect(syncCalls, 2);
+        expect(coord.offlineRetryPending, isFalse);
 
-      // Second network restore does nothing.
-      expect(
-        await coord.onNetworkRestored(
-          () => runAuto(backoff: false, armOfflineRetry: false),
-        ),
-        isFalse,
-      );
-      expect(syncCalls, 2);
-    });
+        // Second network restore does nothing.
+        expect(
+          await coord.onNetworkRestored(
+            () => runAuto(backoff: false, armOfflineRetry: false),
+          ),
+          isFalse,
+        );
+        expect(syncCalls, 2);
+      },
+    );
 
     test('enqueueBindingChange supersedes stale binding transitions', () async {
       final coord = TimetableSyncCoordinator();

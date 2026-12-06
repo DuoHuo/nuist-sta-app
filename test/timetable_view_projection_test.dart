@@ -75,86 +75,92 @@ void main() {
       );
     });
 
-    test('cellsForDay caches up to 21 columns and invalidates on input change', () {
-      final projection = TimetableViewProjection();
-      final settings = TimetableSettings(termStartDate: termStart);
-      final courses = [
-        makeCourse(
-          id: 'c1',
-          name: '高数',
-          slots: const [
-            CourseSlot(day: 1, startNode: 1, endNode: 2, weeks: '111'),
-          ],
-        ),
-      ];
-
-      final first = projection.cellsForDay(
-        1,
-        1,
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        today: termStart,
-      );
-      final second = projection.cellsForDay(
-        1,
-        1,
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        today: termStart,
-      );
-      expect(identical(first, second), isTrue);
-
-      // Different list reference invalidates cache.
-      final third = projection.cellsForDay(
-        1,
-        1,
-        courses: [...courses],
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        today: termStart,
-      );
-      expect(identical(first, third), isFalse);
-      expect(third.length, 1);
-
-      // clearCache drops cached identity.
-      projection.clearCache();
-      final fourth = projection.cellsForDay(
-        1,
-        1,
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        today: termStart,
-      );
-      expect(identical(first, fourth), isFalse);
-    });
-
-    test('manualSplitAwayRefs hides split-away gray ghost only in moved week', () {
-      const orig = SlotRef(day: 1, startNode: 1, endNode: 2);
-      final course = makeCourse(
-        id: 'm1',
-        name: '手动课',
-        isManual: true,
-        slots: const [
-          CourseSlot(day: 1, startNode: 1, endNode: 2, weeks: '001'),
-          CourseSlot(
-            day: 3,
-            startNode: 3,
-            endNode: 4,
-            weeks: '100',
-            splitFrom: orig,
+    test(
+      'cellsForDay caches up to 21 columns and invalidates on input change',
+      () {
+        final projection = TimetableViewProjection();
+        final settings = TimetableSettings(termStartDate: termStart);
+        final courses = [
+          makeCourse(
+            id: 'c1',
+            name: '高数',
+            slots: const [
+              CourseSlot(day: 1, startNode: 1, endNode: 2, weeks: '111'),
+            ],
           ),
-        ],
-      );
-      expect(TimetableViewProjection.manualSplitAwayRefs(course, 1), {orig});
-      expect(TimetableViewProjection.manualSplitAwayRefs(course, 2), isEmpty);
-    });
+        ];
+
+        final first = projection.cellsForDay(
+          1,
+          1,
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          today: termStart,
+        );
+        final second = projection.cellsForDay(
+          1,
+          1,
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          today: termStart,
+        );
+        expect(identical(first, second), isTrue);
+
+        // Different list reference invalidates cache.
+        final third = projection.cellsForDay(
+          1,
+          1,
+          courses: [...courses],
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          today: termStart,
+        );
+        expect(identical(first, third), isFalse);
+        expect(third.length, 1);
+
+        // clearCache drops cached identity.
+        projection.clearCache();
+        final fourth = projection.cellsForDay(
+          1,
+          1,
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          today: termStart,
+        );
+        expect(identical(first, fourth), isFalse);
+      },
+    );
+
+    test(
+      'manualSplitAwayRefs hides split-away gray ghost only in moved week',
+      () {
+        const orig = SlotRef(day: 1, startNode: 1, endNode: 2);
+        final course = makeCourse(
+          id: 'm1',
+          name: '手动课',
+          isManual: true,
+          slots: const [
+            CourseSlot(day: 1, startNode: 1, endNode: 2, weeks: '001'),
+            CourseSlot(
+              day: 3,
+              startNode: 3,
+              endNode: 4,
+              weeks: '100',
+              splitFrom: orig,
+            ),
+          ],
+        );
+        expect(TimetableViewProjection.manualSplitAwayRefs(course, 1), {orig});
+        expect(TimetableViewProjection.manualSplitAwayRefs(course, 2), isEmpty);
+      },
+    );
 
     test('cellsForDay applies daySwaps and dateEdits with conflict counts', () {
       final projection = TimetableViewProjection();
@@ -224,45 +230,48 @@ void main() {
       expect(editedCells.single.slot.location, '明德楼');
     });
 
-    test('visibleDays auto-shows weekend when class or schedule event exists', () {
-      final projection = TimetableViewProjection();
-      final settings = TimetableSettings(
-        termStartDate: termStart,
-        showSaturday: false,
-        showSunday: false,
-      );
-      final courses = [
-        makeCourse(
-          id: 'c1',
-          name: '周六课',
-          slots: const [
-            CourseSlot(day: 6, startNode: 1, endNode: 2, weeks: '1'),
-          ],
-        ),
-      ];
-      final days = projection.visibleDays(
-        1,
-        settings: settings,
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        today: termStart,
-        scheduleEventsOn: (date) => date == DateTime(2026, 9, 13)
-            ? [
-                ScheduleEvent(
-                  id: 'ev1',
-                  kind: ScheduleKind.other,
-                  source: ScheduleSource.manual,
-                  title: '会议',
-                  date: DateTime(2026, 9, 13),
-                  start: const TimeOfDayMinutes(10, 0),
-                  end: const TimeOfDayMinutes(11, 0),
-                ),
-              ]
-            : const [],
-      );
-      expect(days, [1, 2, 3, 4, 5, 6, 7]);
-    });
+    test(
+      'visibleDays auto-shows weekend when class or schedule event exists',
+      () {
+        final projection = TimetableViewProjection();
+        final settings = TimetableSettings(
+          termStartDate: termStart,
+          showSaturday: false,
+          showSunday: false,
+        );
+        final courses = [
+          makeCourse(
+            id: 'c1',
+            name: '周六课',
+            slots: const [
+              CourseSlot(day: 6, startNode: 1, endNode: 2, weeks: '1'),
+            ],
+          ),
+        ];
+        final days = projection.visibleDays(
+          1,
+          settings: settings,
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          today: termStart,
+          scheduleEventsOn: (date) => date == DateTime(2026, 9, 13)
+              ? [
+                  ScheduleEvent(
+                    id: 'ev1',
+                    kind: ScheduleKind.other,
+                    source: ScheduleSource.manual,
+                    title: '会议',
+                    date: DateTime(2026, 9, 13),
+                    start: const TimeOfDayMinutes(10, 0),
+                    end: const TimeOfDayMinutes(11, 0),
+                  ),
+                ]
+              : const [],
+        );
+        expect(days, [1, 2, 3, 4, 5, 6, 7]);
+      },
+    );
 
     test('todayCourses computes upcoming, ongoing, and done statuses', () {
       final projection = TimetableViewProjection();
@@ -297,56 +306,59 @@ void main() {
       expect(items[2].minutesUntilStart, 165);
     });
 
-    test('homeTomorrow handles beforeTerm, termEnded, noClass, and courses', () {
-      final projection = TimetableViewProjection();
-      final settings = TimetableSettings(
-        termStartDate: termStart,
-        showTomorrowOnHome: true,
-      );
-      final courses = [
-        makeCourse(
-          id: 'c1',
-          name: '周二课',
-          slots: const [
-            CourseSlot(day: 2, startNode: 1, endNode: 2, weeks: '1'),
-          ],
-        ),
-      ];
+    test(
+      'homeTomorrow handles beforeTerm, termEnded, noClass, and courses',
+      () {
+        final projection = TimetableViewProjection();
+        final settings = TimetableSettings(
+          termStartDate: termStart,
+          showTomorrowOnHome: true,
+        );
+        final courses = [
+          makeCourse(
+            id: 'c1',
+            name: '周二课',
+            slots: const [
+              CourseSlot(day: 2, startNode: 1, endNode: 2, weeks: '1'),
+            ],
+          ),
+        ];
 
-      final before = projection.homeTomorrow(
-        now: DateTime(2026, 9, 5, 10, 0),
-        clockToday: DateTime(2026, 9, 5),
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        periods: periods,
-      );
-      expect(before.kind, HomeTomorrowKind.beforeTerm);
-      expect(before.daysUntilTerm, 2);
+        final before = projection.homeTomorrow(
+          now: DateTime(2026, 9, 5, 10, 0),
+          clockToday: DateTime(2026, 9, 5),
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          periods: periods,
+        );
+        expect(before.kind, HomeTomorrowKind.beforeTerm);
+        expect(before.daysUntilTerm, 2);
 
-      final withClass = projection.homeTomorrow(
-        now: DateTime(2026, 9, 7, 20, 0),
-        clockToday: termStart,
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        periods: periods,
-      );
-      expect(withClass.kind, HomeTomorrowKind.courses);
-      expect(withClass.courses.single.course.name, '周二课');
+        final withClass = projection.homeTomorrow(
+          now: DateTime(2026, 9, 7, 20, 0),
+          clockToday: termStart,
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          periods: periods,
+        );
+        expect(withClass.kind, HomeTomorrowKind.courses);
+        expect(withClass.courses.single.course.name, '周二课');
 
-      final ended = projection.homeTomorrow(
-        now: DateTime(2027, 3, 1, 10, 0),
-        clockToday: DateTime(2027, 3, 1),
-        courses: courses,
-        daySwaps: const [],
-        dateEdits: const [],
-        settings: settings,
-        periods: periods,
-      );
-      expect(ended.kind, HomeTomorrowKind.termEnded);
-    });
+        final ended = projection.homeTomorrow(
+          now: DateTime(2027, 3, 1, 10, 0),
+          clockToday: DateTime(2027, 3, 1),
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: settings,
+          periods: periods,
+        );
+        expect(ended.kind, HomeTomorrowKind.termEnded);
+      },
+    );
   });
 }

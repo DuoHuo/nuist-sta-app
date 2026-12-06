@@ -247,9 +247,8 @@ class TimetableController extends ChangeNotifier {
   PendingCourseOpen? _pendingOpen;
   TimetableSyncStatus _syncStatus = TimetableSyncStatus.idle;
   TimetableSyncFailure _syncFailure = TimetableSyncFailure.none;
-  late final TimetableSyncCoordinator _syncCoordinator = TimetableSyncCoordinator(
-    clock: () => syncClock(),
-  );
+  late final TimetableSyncCoordinator _syncCoordinator =
+      TimetableSyncCoordinator(clock: () => syncClock());
   Future<void>? get _syncInFlight => _syncCoordinator.syncInFlight;
   set _syncInFlight(Future<void>? value) =>
       _syncCoordinator.syncInFlight = value;
@@ -6253,16 +6252,17 @@ class TimetableController extends ChangeNotifier {
   );
 
   /// 首页「明天」区域数据（spec §13.4，用 actualWeek，不钳制；已套用调课）。
-  HomeTomorrowInfo homeTomorrow({DateTime? now}) => _viewProjection.homeTomorrow(
-    now: now,
-    clockToday: clock(),
-    courses: courses,
-    daySwaps: _daySwaps,
-    dateEdits: _dateEdits,
-    settings: settings,
-    periods: periods,
-    totalWeeks: totalWeeks,
-  );
+  HomeTomorrowInfo homeTomorrow({DateTime? now}) =>
+      _viewProjection.homeTomorrow(
+        now: now,
+        clockToday: clock(),
+        courses: courses,
+        daySwaps: _daySwaps,
+        dateEdits: _dateEdits,
+        settings: settings,
+        periods: periods,
+        totalWeeks: totalWeeks,
+      );
 
   /// 指定周、指定星期几的课程格（跨节已是完整 slot）。
   ///

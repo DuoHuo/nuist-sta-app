@@ -66,32 +66,29 @@ class TimetableViewProjection {
     int day, {
     required DateTime? termStartDate,
     required DateTime today,
-  }) =>
-      weekColumnDate(
-        weekStartDate(week, termStartDate: termStartDate, today: today),
-        day,
-      );
+  }) => weekColumnDate(
+    weekStartDate(week, termStartDate: termStartDate, today: today),
+    day,
+  );
 
   /// 月份列：第 [week] 周周一所在月份。
   int monthLabelOf(
     int week, {
     required DateTime? termStartDate,
     required DateTime today,
-  }) =>
-      weekMonthLabel(
-        weekStartDate(week, termStartDate: termStartDate, today: today),
-      );
+  }) => weekMonthLabel(
+    weekStartDate(week, termStartDate: termStartDate, today: today),
+  );
 
   /// [date] 所在教学周（不钳制）；周次待同步时以 [today] 所在周为第 1 周。
   int weekOfDate(
     DateTime date, {
     required DateTime? termStartDate,
     required DateTime today,
-  }) =>
-      teachingWeekOf(
-        termStartDate ?? mondayOfWeek(today),
-        DateTime(date.year, date.month, date.day),
-      );
+  }) => teachingWeekOf(
+    termStartDate ?? mondayOfWeek(today),
+    DateTime(date.year, date.month, date.day),
+  );
 
   /// [date] 所在的真实教学周（不钳制，可为 0/负数或 > totalWeeks）；
   /// 无开学日时返回 null。
@@ -512,7 +509,9 @@ class TimetableViewProjection {
       periods: periods,
       today: today,
     );
-    final finished = todayItems.every((i) => i.status == TodayCourseStatus.done);
+    final finished = todayItems.every(
+      (i) => i.status == TodayCourseStatus.done,
+    );
     if (todayWeek > totalWeeks) {
       return HomeTomorrowInfo(
         kind: HomeTomorrowKind.termEnded,
@@ -598,13 +597,12 @@ class TimetableViewProjection {
     int startNode,
     int endNode, {
     CourseTimingKind kind = CourseTimingKind.standard,
-  }) =>
-      effectiveSlotBounds(
-        periods: periods,
-        startNode: startNode,
-        endNode: endNode,
-        kind: kind,
-      );
+  }) => effectiveSlotBounds(
+    periods: periods,
+    startNode: startNode,
+    endNode: endNode,
+    kind: kind,
+  );
 
   /// 课程各显示面共用的实际时刻入口；逐条记录先按当日连堂合并再取本记录的边界。
   ({String? start, String? end}) timeForSlot(
@@ -620,9 +618,17 @@ class TimetableViewProjection {
   }) {
     final kind = timingKindOf(course: course, slot: slot);
     if (kind == CourseTimingKind.standard) {
-      return effectiveSlotTime(periods, slot.startNode, slot.endNode, kind: kind);
+      return effectiveSlotTime(
+        periods,
+        slot.startNode,
+        slot.endNode,
+        kind: kind,
+      );
     }
-    final week = currentWeek(termStartDate: settings.termStartDate, today: today);
+    final week = currentWeek(
+      termStartDate: settings.termStartDate,
+      today: today,
+    );
     final day =
         date ??
         dateOfColumn(
@@ -631,25 +637,31 @@ class TimetableViewProjection {
           termStartDate: settings.termStartDate,
           today: today,
         );
-    final peers = cellsForDay(
-          actualWeek(day, termStartDate: settings.termStartDate) ?? week,
-          day.weekday,
-          courses: courses,
-          daySwaps: daySwaps,
-          dateEdits: dateEdits,
-          settings: settings,
-          today: today,
-        )
-        .where((c) => c.activeThisWeek && c.course.id == course.id)
-        .map((c) => c.slot)
-        .toList();
+    final peers =
+        cellsForDay(
+              actualWeek(day, termStartDate: settings.termStartDate) ?? week,
+              day.weekday,
+              courses: courses,
+              daySwaps: daySwaps,
+              dateEdits: dateEdits,
+              settings: settings,
+              today: today,
+            )
+            .where((c) => c.activeThisWeek && c.course.id == course.id)
+            .map((c) => c.slot)
+            .toList();
     final run = mergeTimingSlots(course, peers)
         .where(
           (s) => s.startNode <= slot.startNode && s.endNode >= slot.endNode,
         )
         .firstOrNull;
     if (run == null) {
-      return effectiveSlotTime(periods, slot.startNode, slot.endNode, kind: kind);
+      return effectiveSlotTime(
+        periods,
+        slot.startNode,
+        slot.endNode,
+        kind: kind,
+      );
     }
     final segments = resolveTimingSegments(
       periods: periods,
@@ -789,7 +801,9 @@ class TimetableViewProjection {
         if (!active && !settings.showNonCurrentWeek) continue;
         if (!active && !slotHasRemainingWeeks(slot, week)) continue;
         if (!active && splitAway.contains(slot.ref)) continue;
-        candidates.add(ProjectedCourseCandidate(course.forSlot(slot), slot, active));
+        candidates.add(
+          ProjectedCourseCandidate(course.forSlot(slot), slot, active),
+        );
       }
     }
     return candidates;
