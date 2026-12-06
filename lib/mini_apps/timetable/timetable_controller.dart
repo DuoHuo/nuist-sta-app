@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:io' show Platform;
 import 'dart:isolate';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/auth/passkey_store.dart';
-import '../../core/auth/portal_exceptions.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/refresh/silent_refresh.dart';
 import 'timetable_api.dart';
@@ -26,117 +24,20 @@ import 'timetable_overrides.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_schedule_store.dart';
 import 'timetable_store.dart';
+import 'timetable_sync_coordinator.dart';
 import 'timetable_sync_diff.dart';
 import 'timetable_theme.dart';
 import 'timetable_timing.dart';
-import 'timetable_week_layout.dart';
+import 'timetable_view_projection.dart';
 import 'timetable_week_format.dart';
+import 'timetable_week_layout.dart';
 
-/// 教务同步状态。
-enum TimetableSyncStatus { idle, syncing, success, failure }
-
-/// 最近一次同步失败原因。
-enum TimetableSyncFailure { none, network, server, sessionExpired, unknown }
-
-/// 将同步异常归类为 [TimetableSyncFailure]。
-@visibleForTesting
-TimetableSyncFailure classifySyncError(Object e) {
-  if (e is JwxtSessionExpiredError) return TimetableSyncFailure.sessionExpired;
-  if (e is PortalNetworkError) return TimetableSyncFailure.network;
-  if (e is PortalCredentialError) return TimetableSyncFailure.sessionExpired;
-  if (e is PortalLoginError) {
-    final status = e.context['status_code'];
-    if (status is int && status >= 500) return TimetableSyncFailure.server;
-    if (status == 401 ||
-        status == 403 ||
-        const {
-          'returned_to_login',
-          'service_returned_to_login',
-          'reauthentication_exhausted',
-          'session_generation_changed',
-          'service_cookie_revision_changed',
-        }.contains(e.code)) {
-      return TimetableSyncFailure.sessionExpired;
-    }
-  }
-  if (e is TimeoutException || e is SocketException || e is HttpException) {
-    return TimetableSyncFailure.network;
-  }
-  if (e is JwxtHttpError) {
-    if (e.status == 401 || e.status == 403) {
-      return TimetableSyncFailure.sessionExpired;
-    }
-    return e.status >= 500
-        ? TimetableSyncFailure.server
-        : TimetableSyncFailure.unknown;
-  }
-  if (e is DioException) {
-    switch (e.type) {
-      case DioExceptionType.connectionTimeout:
-      case DioExceptionType.sendTimeout:
-      case DioExceptionType.receiveTimeout:
-      case DioExceptionType.connectionError:
-        return TimetableSyncFailure.network;
-      case DioExceptionType.badResponse:
-        final code = e.response?.statusCode ?? 0;
-        if (code >= 500) return TimetableSyncFailure.server;
-        if (code == 401 || code == 403) {
-          return TimetableSyncFailure.sessionExpired;
-        }
-        return TimetableSyncFailure.unknown;
-      default:
-        final inner = e.error;
-        if (inner is SocketException ||
-            inner is TimeoutException ||
-            inner is HttpException ||
-            inner is PortalNetworkError) {
-          return TimetableSyncFailure.network;
-        }
-        return TimetableSyncFailure.unknown;
-    }
-  }
-  return TimetableSyncFailure.unknown;
-}
-
-/// 一次同步（任意来源）结束后的结果，见 [TimetableController.syncOutcomes] /
-/// [TimetableController.lastSyncOutcome]。失败原因沿用 [TimetableSyncFailure]
-/// （与 [TimetableController.syncFailure] 相同的 [classifySyncError] 分类）。
-@immutable
-class TimetableSyncOutcome {
-  const TimetableSyncOutcome._({
-    required this.success,
-    required this.automatic,
-    this.failure = TimetableSyncFailure.none,
-    this.offline = false,
-  });
-
-  const TimetableSyncOutcome.success({required bool automatic})
-    : this._(success: true, automatic: automatic);
-
-  const TimetableSyncOutcome.failure({
-    required bool automatic,
-    required TimetableSyncFailure failure,
-    required bool offline,
-  }) : this._(
-         success: false,
-         automatic: automatic,
-         failure: failure,
-         offline: offline,
-       );
-
-  final bool success;
-
-  /// 是否自动触发（冷启动 / 网络恢复 / 打开课表页 / 回前台超 6 小时的静默补同步）。
-  /// 手动同步图标、登录成功后的同步为 false；回前台的本地刷新本身不产生同步结果。
-  final bool automatic;
-
-  /// 失败原因；成功为 [TimetableSyncFailure.none]。
-  final TimetableSyncFailure failure;
-
-  /// 失败且属于「网络不可用」（断网 / DNS / 连不上；与网络恢复补同步同一判定）。
-  /// [failure] 为 [TimetableSyncFailure.network] 而 [offline] 为 false 即超时类。
-  final bool offline;
-}
+export 'timetable_sync_coordinator.dart'
+    show
+        TimetableSyncFailure,
+        TimetableSyncOutcome,
+        TimetableSyncStatus,
+        classifySyncError;
 
 /// [TimetableController.scheduleChanged] 的触发原因（提醒等后续功能订阅）。
 enum ScheduleChangeReason {
@@ -346,9 +247,13 @@ class TimetableController extends ChangeNotifier {
   PendingCourseOpen? _pendingOpen;
   TimetableSyncStatus _syncStatus = TimetableSyncStatus.idle;
   TimetableSyncFailure _syncFailure = TimetableSyncFailure.none;
-  Future<void>? _syncInFlight;
-  int _portalBindingRevision = 0;
-  Future<void> _portalBindingChange = Future.value();
+  late final TimetableSyncCoordinator _syncCoordinator = TimetableSyncCoordinator(
+    clock: () => syncClock(),
+  );
+  Future<void>? get _syncInFlight => _syncCoordinator.syncInFlight;
+  set _syncInFlight(Future<void>? value) =>
+      _syncCoordinator.syncInFlight = value;
+  int get _portalBindingRevision => _syncCoordinator.portalBindingRevision;
 
   /// 最近一次成功同步写入的变动结果（含待弹窗列表）；失败或无 diff 为 null。
   TimetableSyncDiffResult? lastSyncDiff;
@@ -746,7 +651,8 @@ class TimetableController extends ChangeNotifier {
   }
 
   /// 下一次 [syncFromJwxt] 是否算自动同步（由触发入口设置，开始同步时取走）。
-  bool _nextSyncAuto = false;
+  bool get _nextSyncAuto => _syncCoordinator.nextSyncAuto;
+  set _nextSyncAuto(bool value) => _syncCoordinator.nextSyncAuto = value;
 
   /// 套用调课记录后的教务课程（缓存；教务数据或记录变化时重算）。
   /// 再套编辑/删除覆盖层（[applyCourseEdits]）。
@@ -1304,30 +1210,27 @@ class TimetableController extends ChangeNotifier {
   bool get weekPending => settings.termStartDate == null;
 
   /// 按开学日推算的「本周」；无法推算时退回 1。
-  int get currentWeek {
-    final start = settings.termStartDate;
-    if (start == null) return 1;
-    final week = teachingWeekOf(start, _today);
-    if (week < 1) return 1;
-    // 不按 totalWeeks 截断：返回真实教学周（可能 > totalWeeks）。
-    return week;
-  }
+  int get currentWeek => _viewProjection.currentWeek(
+    termStartDate: settings.termStartDate,
+    today: _today,
+  );
 
   /// [date] 所在的真实教学周（不钳制，可为 0/负数或 > totalWeeks）；
   /// 无开学日时返回 null。今日/明日课程按各自日期用它判定。
-  int? actualWeek(DateTime date) {
-    final start = settings.termStartDate;
-    if (start == null) return null;
-    return teachingWeekOf(start, DateTime(date.year, date.month, date.day));
-  }
+  int? actualWeek(DateTime date) =>
+      _viewProjection.actualWeek(date, termStartDate: settings.termStartDate);
 
   /// 某天有课的格子：真实周 < 1 或超出位串（hasClassInWeek 为 false）即无课。
   /// 无开学日时按第 1 周（与 [weekPending] 展示一致）。
-  Iterable<GridCell> _activeCellsOn(DateTime date) {
-    final week = actualWeek(date) ?? 1;
-    if (week < 1) return const [];
-    return cellsForDay(week, date.weekday).where((c) => c.activeThisWeek);
-  }
+  Iterable<GridCell> _activeCellsOn(DateTime date) =>
+      _viewProjection.activeCellsOn(
+        date,
+        courses: courses,
+        daySwaps: _daySwaps,
+        dateEdits: _dateEdits,
+        settings: settings,
+        today: _today,
+      );
 
   /// 打开课表时默认浏览的周：本周，钳到 1..totalWeeks。
   int get _defaultViewingWeek => currentWeek.clamp(1, totalWeeks);
@@ -1852,7 +1755,7 @@ class TimetableController extends ChangeNotifier {
     }
     if (_loading || !needsSync) return;
     if (!_elapsedSinceSuccess(autoSyncInterval)) return;
-    if (!_automaticAttemptDue()) return;
+    if (!_syncCoordinator.automaticAttemptDue()) return;
     if (!await refreshPortalBound()) return;
     if (_loading || _syncInFlight != null) return;
     final bindingRevision = _portalBindingRevision;
@@ -2101,7 +2004,7 @@ class TimetableController extends ChangeNotifier {
       outcome = TimetableSyncOutcome.failure(
         automatic: false,
         failure: _syncFailure,
-        offline: _isOffline(e),
+        offline: TimetableSyncCoordinator.isOffline(e),
       );
       _statusMessage = '同步失败：$e';
       _syncStatus = TimetableSyncStatus.failure;
@@ -2478,14 +2381,14 @@ class TimetableController extends ChangeNotifier {
         resultFields: (_) => {'course_count': _snapshot.courses.length},
         errorFields: (error) => {
           'failure_kind': classifySyncError(error).name,
-          'offline': _isOffline(error),
+          'offline': TimetableSyncCoordinator.isOffline(error),
         },
       );
     } catch (e) {
       final host = _manager ?? this;
       if (bindingRevision != host._portalBindingRevision) return;
       SilentRefresh.failCurrent();
-      _lastFailureOffline = _isOffline(e);
+      _lastFailureOffline = TimetableSyncCoordinator.isOffline(e);
       _syncFailure = classifySyncError(e);
       if (automatic) _lastAutoSyncFailed = true;
       outcome = TimetableSyncOutcome.failure(
@@ -2552,8 +2455,7 @@ class TimetableController extends ChangeNotifier {
     _effJwxt = null;
     _combinedCourseSources = null;
     _combinedCourses = const [];
-    _dayCellSources = null;
-    _dayCells.clear();
+    _viewProjection.clearCache();
     _effectiveEventSources = null;
     _effectiveEventCache = const [];
     _eventsByDate.clear();
@@ -2565,15 +2467,9 @@ class TimetableController extends ChangeNotifier {
     _daySwaps = const [];
     _examOverrides = const {};
     _examMeta = const ExamMetaData();
-    _lastSyncSuccessAt = null;
-    _lastAutomaticAttemptAt = null;
     debugBeforeRefreshLocal = null;
-    _lastFailureOffline = false;
-    _offlineRetryPending = false;
-    _triggerBusy = false;
     _lastAutoSyncFailed = false;
     _lastSyncOutcome = null;
-    _nextSyncAuto = false;
     _portalSessionExpired = false;
     _colorMap = null;
     _colorMapJwxt = null;
@@ -2586,9 +2482,7 @@ class TimetableController extends ChangeNotifier {
     _statusMessage = null;
     _syncStatus = TimetableSyncStatus.idle;
     _syncFailure = TimetableSyncFailure.none;
-    _syncInFlight = null;
-    _portalBindingRevision = 0;
-    _portalBindingChange = Future.value();
+    _syncCoordinator.reset();
     _portalBound = false;
     _pendingOpen = null;
     _schedulesIndex = const SchedulesIndex();
@@ -3232,7 +3126,8 @@ class TimetableController extends ChangeNotifier {
       } catch (e) {
         final failure = classifySyncError(e);
         if (failure == TimetableSyncFailure.sessionExpired ||
-            (failure == TimetableSyncFailure.network && _isOffline(e))) {
+            (failure == TimetableSyncFailure.network &&
+                TimetableSyncCoordinator.isOffline(e))) {
           rethrow;
         }
         if (!emptyTerms.contains(term)) emptyTerms.add(term);
@@ -5715,14 +5610,13 @@ class TimetableController extends ChangeNotifier {
       var beforeCourse = base.course;
       // 恢复单日记录后，匹配的按周记录仍会生效；从真实候选中排除当前记录
       // 预览恢复值，避免将继承字段误当成本次修改，也不临时改动控制器状态。
-      for (final candidate in _applyDateEdits(
+      for (final candidate in _viewProjection.previewDateEditCandidates(
         beforeDate,
-        beforeDate.weekday,
-        _swapCandidates(
-          _weekOfDate(beforeDate),
-          beforeDate.weekday,
-          beforeDate,
-        ),
+        courses: courses,
+        daySwaps: _daySwaps,
+        dateEdits: _dateEdits,
+        settings: settings,
+        today: _today,
         excludedEditId: dateEdit.id,
       )) {
         if (!candidate.active || candidate.course.id != dateEdit.courseId) {
@@ -5887,7 +5781,13 @@ class TimetableController extends ChangeNotifier {
       }
       // 整门恢复也清除单日记录，因此其他日期的修改同样需要可见。
       for (final edit in dateEditsOf(original.id)) {
-        final candidate = _activeCandidateFor(edit);
+        final candidate = _viewProjection.activeCandidateFor(
+          edit,
+          courses: courses,
+          daySwaps: _daySwaps,
+          settings: settings,
+          today: _today,
+        );
         if (candidate == null) continue;
         final context = _detailDateScope(edit);
         if (edit.isDelete) {
@@ -5903,7 +5803,11 @@ class TimetableController extends ChangeNotifier {
             ),
           );
         } else {
-          final after = _withDateEdit(candidate, edit, edit.targetDate.weekday);
+          final after = _viewProjection.applyDateEdit(
+            candidate,
+            edit,
+            edit.targetDate.weekday,
+          );
           changes.addAll(
             _detailSlotChanges(
               candidate.course,
@@ -6107,11 +6011,12 @@ class TimetableController extends ChangeNotifier {
 
   /// 自动同步最短间隔（成功或失败尝试后均限流）。冷启动 / 打开课表共用；
   /// 手动同步、重新绑定和一次离线恢复重试绕过限制。
-  static const autoSyncInterval = Duration(minutes: 90);
+  static const autoSyncInterval = TimetableSyncCoordinator.autoSyncInterval;
 
   /// 回前台静默补拉教务的阈值：距上次**成功**远程同步超过此时长才补一次。
   /// 首页切回 / 下拉仍只走 [refreshLocal]，不受此常量影响。
-  static const resumeRemoteSyncInterval = Duration(hours: 6);
+  static const resumeRemoteSyncInterval =
+      TimetableSyncCoordinator.resumeRemoteSyncInterval;
 
   /// 节流用的「现在」（带时分秒），测试可替换。
   @visibleForTesting
@@ -6121,52 +6026,36 @@ class TimetableController extends ChangeNotifier {
   @visibleForTesting
   static Future<void> Function()? debugBeforeRefreshLocal;
 
-  DateTime? _lastSyncSuccessAt;
-  // 自动失败仍有持久化尝试间隔；手动/重新绑定和一次离线恢复不受此限制。
-  DateTime? _lastAutomaticAttemptAt;
-  bool _lastFailureOffline = false;
-  bool _offlineRetryPending = false;
-  bool _triggerBusy = false;
+  DateTime? get _lastSyncSuccessAt => _syncCoordinator.lastSyncSuccessAt;
+  set _lastSyncSuccessAt(DateTime? value) =>
+      _syncCoordinator.lastSyncSuccessAt = value;
+
+  set _lastAutomaticAttemptAt(DateTime? value) =>
+      _syncCoordinator.lastAutomaticAttemptAt = value;
+
+  bool get _lastFailureOffline => _syncCoordinator.lastFailureOffline;
+  set _lastFailureOffline(bool value) =>
+      _syncCoordinator.lastFailureOffline = value;
 
   /// 最近一次同步成功时间（持久化在 `sync_state.json`，重启后仍在）。
   DateTime? get lastSyncSuccessAt => _lastSyncSuccessAt;
 
-  bool _elapsedSinceSuccess(Duration d) {
-    final last = _lastSyncSuccessAt;
-    if (last == null) return true;
-    return syncClock().difference(last) >= d;
-  }
+  bool _elapsedSinceSuccess(Duration d) =>
+      _syncCoordinator.elapsedSinceSuccess(d);
 
-  bool _automaticAttemptDue() {
-    final last = _lastAutomaticAttemptAt;
-    return last == null || syncClock().difference(last) >= autoSyncInterval;
-  }
-
-  Future<void> _recordAutomaticAttempt() async {
-    final at = syncClock();
-    _lastAutomaticAttemptAt = at;
-    try {
-      await ScheduleStore.saveLastAutomaticAttempt(at);
-    } on TimetablePersistenceException catch (error, stackTrace) {
-      // 本机记录失败仍允许拉取，本进程中的间隔继续有效。
-      _log.warning(
-        'sync.attempt_timestamp_save_failed',
-        error: error,
-        stackTrace: stackTrace,
-      );
-    }
-  }
-
-  /// 是否「网络不可用」（断网/DNS/连不上）；超时、5xx 不算。
-  static bool _isOffline(Object e) {
-    if (e is SocketException) return true;
-    if (e is PortalNetworkError) return true;
-    if (e is DioException) {
-      return e.type == DioExceptionType.connectionError ||
-          e.error is SocketException;
-    }
-    return false;
-  }
+  Future<void> _recordAutomaticAttempt() =>
+      _syncCoordinator.recordAutomaticAttempt((at) async {
+        try {
+          await ScheduleStore.saveLastAutomaticAttempt(at);
+        } on TimetablePersistenceException catch (error, stackTrace) {
+          // 本机记录失败仍允许拉取，本进程中的间隔继续有效。
+          _log.warning(
+            'sync.attempt_timestamp_save_failed',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }
+      });
 
   /// 统一入口。同步进行中（或另一触发尚在判断中）时忽略并返回 false。
   /// [due] 不满足、未绑定门户时也返回 false。返回 true 表示发起了同步（成败看 syncStatus）。
@@ -6175,37 +6064,19 @@ class TimetableController extends ChangeNotifier {
     bool armOfflineRetry = true,
     bool automatic = false,
     bool automaticBackoff = true,
-  }) async {
-    if (_triggerBusy || _syncInFlight != null || _loading) return false;
-    _triggerBusy = true;
-    try {
-      await ensureStarted();
-      if (_syncInFlight != null || _loading) return false;
-      if (due != null && !due()) return false;
-      if (automatic && automaticBackoff && !_automaticAttemptDue()) {
-        return false;
-      }
-      if (!await refreshPortalBound()) return false;
-      if (_syncInFlight != null || _loading) return false;
-      final bindingRevision = _portalBindingRevision;
-      if (automatic) await _recordAutomaticAttempt();
-      if (_syncInFlight != null ||
-          _loading ||
-          !_portalBound ||
-          bindingRevision != _portalBindingRevision) {
-        return false;
-      }
-      _nextSyncAuto = automatic;
-      await syncFromJwxt();
-      if (armOfflineRetry) {
-        _offlineRetryPending =
-            _syncStatus == TimetableSyncStatus.failure && _lastFailureOffline;
-      }
-      return true;
-    } finally {
-      _triggerBusy = false;
-    }
-  }
+  }) => _syncCoordinator.trigger(
+    ensureStarted: ensureStarted,
+    isLoading: () => _loading,
+    refreshPortalBound: refreshPortalBound,
+    isPortalBound: () => _portalBound,
+    recordAttempt: _recordAutomaticAttempt,
+    syncFromJwxt: syncFromJwxt,
+    getSyncStatus: () => _syncStatus,
+    due: due,
+    armOfflineRetry: armOfflineRetry,
+    automatic: automatic,
+    automaticBackoff: automaticBackoff,
+  );
 
   /// App 冷启动：距上次成功 ≥90 分钟（或从未成功，即首次安装）才同步。
   Future<bool> onAppStart() => _trigger(
@@ -6217,7 +6088,7 @@ class TimetableController extends ChangeNotifier {
   /// 同时清除 [portalSessionExpired]（登录已成功，会话已更新；若随后的同步仍报
   /// 会话失效会重新置位）。
   Future<bool> onLoginSucceeded() async {
-    _offlineRetryPending = false;
+    _syncCoordinator.offlineRetryPending = false;
     await ensureStarted();
     await _setPortalSessionExpired(false);
     return _trigger(armOfflineRetry: false);
@@ -6225,35 +6096,24 @@ class TimetableController extends ChangeNotifier {
 
   /// 注册表分发的绑定变更：等待旧同步收尾，再立即同步或清理教务数据。
   /// 连续变更只处理最新状态；考试卡片共享本次处理结果。
-  Future<void> onPortalBindingChanged(bool bound) {
-    final revision = ++_portalBindingRevision;
-    _portalBound = bound;
-    notifyListeners();
-    final change = _portalBindingChange.then((_) async {
-      await ensureStarted();
-      if (revision != _portalBindingRevision) return;
-      await _syncInFlight;
-      if (revision != _portalBindingRevision) return;
-      _portalBound = bound;
-      if (bound) {
-        _offlineRetryPending = false;
-        await _setPortalSessionExpired(false);
-        if (revision != _portalBindingRevision) return;
-        final stillBound = await bindingCheck();
-        if (revision != _portalBindingRevision) return;
-        _portalBound = stillBound;
-        notifyListeners();
-        unawaited(updateNextDayReminder());
-        // 旧自动触发可能还在退栈；直接进入同步合流，不受 _triggerBusy 或节流影响。
-        if (stillBound) await syncFromJwxt();
-      } else {
-        await handleLogout(clearJwxt: true);
-      }
-    });
-    // 一次清理失败由注册表反馈，不阻断后续绑定变更。
-    _portalBindingChange = change.then<void>((_) {}, onError: (Object _) {});
-    return change;
-  }
+  Future<void> onPortalBindingChanged(bool bound) =>
+      _syncCoordinator.enqueueBindingChange(
+        bound,
+        setPortalBoundImmediate: (value) {
+          _portalBound = value;
+          notifyListeners();
+        },
+        ensureStarted: ensureStarted,
+        clearSessionExpired: () => _setPortalSessionExpired(false),
+        bindingCheck: bindingCheck,
+        applyVerifiedBound: (stillBound) {
+          _portalBound = stillBound;
+          notifyListeners();
+          unawaited(updateNextDayReminder());
+        },
+        syncFromJwxt: syncFromJwxt,
+        handleLogout: () => handleLogout(clearJwxt: true),
+      );
 
   /// App 回到前台：仅检查初始化、跨天/跨周（[followCurrentWeekIfChanged]）
   /// 与 6 小时远端同步冷却，不再无条件全量重读本地磁盘。
@@ -6289,17 +6149,13 @@ class TimetableController extends ChangeNotifier {
 
   /// 网络恢复（由 App 层的连接监听调用）：只有上一次自动同步因断网失败时，
   /// 立即重试一次（不等 90 分钟）；重试失败不再自动重试。其他情况忽略。
-  Future<bool> onNetworkRestored() {
-    if (!_offlineRetryPending || _triggerBusy || _syncInFlight != null) {
-      return Future.value(false);
-    }
-    _offlineRetryPending = false;
-    return _trigger(
+  Future<bool> onNetworkRestored() => _syncCoordinator.onNetworkRestored(
+    () => _trigger(
       armOfflineRetry: false,
       automatic: true,
       automaticBackoff: false,
-    );
-  }
+    ),
+  );
 
   /// 远程手动同步（周课表顶栏用，不受节流限制）。未绑定返回 false（页面跳转登录）。
   Future<bool> manualSync() => _trigger(armOfflineRetry: false);
@@ -6367,91 +6223,46 @@ class TimetableController extends ChangeNotifier {
 
   // ---- 周视图列（设置 9）与首页明天（设置 13）----
 
+  final TimetableViewProjection _viewProjection = TimetableViewProjection();
+
   /// 第 [week] 周要显示的星期（显示顺序）。周日开头时周日（本教学周周日）放第一列；
   /// 周末列关闭但当周该天有课或可见日程时自动显示。
-  List<int> visibleDays(int week) => weekColumnDays(
-    weekStartsSunday: settings.weekStartsSunday,
-    showSaturday: settings.showSaturday,
-    showSunday: settings.showSunday,
-    saturdayHasClass:
-        cellsForDay(week, 6).any((c) => c.activeThisWeek) ||
-        scheduleEventsOn(dateOfColumn(week, 6)).isNotEmpty,
-    sundayHasClass:
-        cellsForDay(week, 7).any((c) => c.activeThisWeek) ||
-        scheduleEventsOn(dateOfColumn(week, 7)).isNotEmpty,
+  List<int> visibleDays(int week) => _viewProjection.visibleDays(
+    week,
+    settings: settings,
+    courses: courses,
+    daySwaps: _daySwaps,
+    dateEdits: _dateEdits,
+    today: _today,
+    scheduleEventsOn: scheduleEventsOn,
   );
 
   /// 第 [week] 周第 [day] 列的日期（周日 = 本教学周周一 + 6）。
-  DateTime dateOfColumn(int week, int day) =>
-      weekColumnDate(weekStartDate(week), day);
+  DateTime dateOfColumn(int week, int day) => _viewProjection.dateOfColumn(
+    week,
+    day,
+    termStartDate: settings.termStartDate,
+    today: _today,
+  );
 
   /// 月份列：第 [week] 周周一所在月份。
-  int monthLabelOf(int week) => weekMonthLabel(weekStartDate(week));
+  int monthLabelOf(int week) => _viewProjection.monthLabelOf(
+    week,
+    termStartDate: settings.termStartDate,
+    today: _today,
+  );
 
   /// 首页「明天」区域数据（spec §13.4，用 actualWeek，不钳制；已套用调课）。
-  HomeTomorrowInfo homeTomorrow({DateTime? now}) {
-    final n = now ?? clock();
-    final today = DateTime(n.year, n.month, n.day);
-    final tomorrow = DateTime(today.year, today.month, today.day + 1);
-    final start = settings.termStartDate;
-    if (start == null) {
-      return const HomeTomorrowInfo(kind: HomeTomorrowKind.unknown);
-    }
-    final todayWeek = actualWeek(today)!;
-    final tomorrowWeek = actualWeek(tomorrow)!;
-    final todayItems = todayCourses(now: n);
-    final finished = todayItems.every(
-      (i) => i.status == TodayCourseStatus.done,
-    );
-    if (todayWeek > totalWeeks) {
-      return HomeTomorrowInfo(
-        kind: HomeTomorrowKind.termEnded,
-        message: '本学期已结束',
-        tomorrowWeek: tomorrowWeek,
-        todayFinished: finished,
-      );
-    }
-    if (tomorrowWeek < 1) {
-      final termDay = DateTime(start.year, start.month, start.day);
-      final days = DateTime.utc(
-        termDay.year,
-        termDay.month,
-        termDay.day,
-      ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
-      return HomeTomorrowInfo(
-        kind: HomeTomorrowKind.beforeTerm,
-        message: '距开学 $days 天',
-        daysUntilTerm: days,
-        tomorrowWeek: tomorrowWeek,
-        todayFinished: finished,
-      );
-    }
-    if (!settings.showTomorrowOnHome) {
-      return HomeTomorrowInfo(
-        kind: HomeTomorrowKind.disabled,
-        tomorrowWeek: tomorrowWeek,
-        todayFinished: finished,
-      );
-    }
-    final items = coursesOnDate(tomorrow);
-    final title = homeTomorrowTitle(tomorrow, tomorrowWeek, todayWeek);
-    if (items.isEmpty) {
-      return HomeTomorrowInfo(
-        kind: HomeTomorrowKind.noClass,
-        title: title,
-        message: '明天没课',
-        tomorrowWeek: tomorrowWeek,
-        todayFinished: finished,
-      );
-    }
-    return HomeTomorrowInfo(
-      kind: HomeTomorrowKind.courses,
-      title: title,
-      courses: items,
-      tomorrowWeek: tomorrowWeek,
-      todayFinished: finished,
-    );
-  }
+  HomeTomorrowInfo homeTomorrow({DateTime? now}) => _viewProjection.homeTomorrow(
+    now: now,
+    clockToday: clock(),
+    courses: courses,
+    daySwaps: _daySwaps,
+    dateEdits: _dateEdits,
+    settings: settings,
+    periods: periods,
+    totalWeeks: totalWeeks,
+  );
 
   /// 指定周、指定星期几的课程格（跨节已是完整 slot）。
   ///
@@ -6461,290 +6272,21 @@ class TimetableController extends ChangeNotifier {
   /// - 单日修改：按「课程 + 本列日期 + 显示节次」匹配（已套用整天调课后的显示）；
   ///   对不上的记录忽略（不删）。挪到别的日期的记录在目标日期显示。
   /// 每格带 [GridCell.date]（本列日期）。
-  List<GridCell> cellsForDay(int week, int day) {
-    // 只保留最近三周规模的列，翻周/拖动重建和首页读取可复用；导出整学期
-    // 或生成长期提醒时不会无限积累。课程、覆盖、调课集合均以新引用替换。
-    final sources = (
-      combinedCourses,
-      _daySwaps,
-      _dateEdits,
-      settings.showNonCurrentWeek,
-      weekStartDate(1),
-    );
-    if (_dayCellSources != sources) {
-      _dayCellSources = sources;
-      _dayCells.clear();
-    }
-    final key = (week, day);
-    final cached = _dayCells.remove(key);
-    if (cached != null) {
-      _dayCells[key] = cached;
-      return cached;
-    }
-    final cells = List<GridCell>.unmodifiable(_buildCellsForDay(week, day));
-    if (_dayCells.length >= 21) _dayCells.remove(_dayCells.keys.first);
-    _dayCells[key] = cells;
-    return cells;
-  }
-
-  Object? _dayCellSources;
-  final _dayCells = <(int, int), List<GridCell>>{};
-
-  List<GridCell> _buildCellsForDay(int week, int day) {
-    final date = dateOfColumn(week, day);
-    final candidates = (_daySwaps.isEmpty && _dateEdits.isEmpty)
-        ? _baseCandidates(week, day)
-        : _applyDateEdits(date, day, _swapCandidates(week, day, date));
-
-    final result = <GridCell>[];
-    // 冲突：同日起止重叠
-    for (var i = 0; i < candidates.length; i++) {
-      final item = candidates[i];
-      var conflicts = 0;
-      for (var j = 0; j < candidates.length; j++) {
-        if (i == j) continue;
-        final other = candidates[j];
-        if (!_overlap(item.slot, other.slot)) continue;
-        if (item.active || other.active) conflicts++;
-      }
-      result.add(
-        GridCell(
-          course: item.course,
-          slot: item.slot,
-          conflictCount: conflicts,
-          activeThisWeek: item.active,
-          date: date,
-          dateEdit: item.dateEdit,
-          swappedFrom: item.swappedFrom,
-        ),
-      );
-    }
-
-    result.sort((a, b) {
-      final byStart = a.slot.startNode.compareTo(b.slot.startNode);
-      if (byStart != 0) return byStart;
-      return a.course.name.compareTo(b.course.name);
-    });
-    return result;
-  }
-
-  /// 拖动调课 + 教务编辑后（[courses]）第 [week] 周第 [day] 列的候选格。
-  List<_Cand> _baseCandidates(int week, int day) {
-    final candidates = <_Cand>[];
-    for (final course in courses) {
-      if (course.hidden) continue;
-      final splitAway = settings.showNonCurrentWeek && course.isManual
-          ? manualSplitAwayRefs(course, week)
-          : const <SlotRef>{};
-      for (final slot in course.slots) {
-        if (!slot.hasFixedTime || slot.day != day) continue;
-        final active = slot.hasClassInWeek(week);
-        if (!active && !settings.showNonCurrentWeek) continue;
-        // 第 15 条：非本周灰格只在之后还有安排时显示，否则隐藏。
-        if (!active && !slotHasRemainingWeeks(slot, week)) continue;
-        // 本周这次已被拖走（拆出的时段本周有课）→ 原位置不画「[非本周]」虚影。
-        if (!active && splitAway.contains(slot.ref)) continue;
-        candidates.add(_Cand(course.forSlot(slot), slot, active));
-      }
-    }
-    return candidates;
-  }
-
-  /// 套用整天调课（第 8 条）后的候选格。
-  List<_Cand> _swapCandidates(int week, int day, DateTime date) {
-    final base = _baseCandidates(week, day);
-    final partner = swapPartnerIn(_daySwaps, date);
-    if (partner == null) return base;
-    final pw = _weekOfDate(partner);
-    return [
-      for (final c in base)
-        if (!c.active) c,
-      if (pw >= 1)
-        for (final c in _baseCandidates(pw, partner.weekday))
-          if (c.active)
-            _Cand(
-              c.course,
-              _redaySlot(c.course.id, c.slot, day),
-              true,
-              swappedFrom: partner,
-            ),
-    ];
-  }
-
-  /// 套用单日 / 多周修改后的候选格。
-  List<_Cand> _applyDateEdits(
-    DateTime date,
-    int day,
-    List<_Cand> cands, {
-    String? excludedEditId,
-  }) {
-    final week = _weekOfDate(date);
-    final edits = excludedEditId == null
-        ? _dateEdits
-        : _dateEdits.where((edit) => edit.id != excludedEditId);
-    final here = [
-      for (final e in edits)
-        if (e.scope == DateEditScope.oneDay && isSameDate(e.date, date)) e,
-    ];
-    final weekScoped = [
-      for (final e in edits)
-        if (e.isWeeksScoped) e,
-    ];
-    final weekdayDels = [
-      for (final e in edits)
-        if (e.isWeekdayMatch && e.isDelete) e,
-    ];
-    final incoming = [
-      for (final e in edits)
-        if (!e.isDelete &&
-            e.scope == DateEditScope.oneDay &&
-            e.movesToOtherDate &&
-            isSameDate(e.toDate!, date))
-          e,
-    ];
-    if (here.isEmpty &&
-        weekScoped.isEmpty &&
-        weekdayDels.isEmpty &&
-        incoming.isEmpty) {
-      return cands;
-    }
-    final out = <_Cand>[];
-    for (final c in cands) {
-      if (!c.active) {
-        out.add(c);
-        continue;
-      }
-      // weekdayMatch 删除优先按匹配隐藏。
-      var killed = false;
-      for (final e in weekdayDels) {
-        if (e.matchesWeekdaySlot(
-          courseId: c.course.id,
-          courseName: c.course.name,
-          weekday: day,
-          teacher: c.slot.teacher,
-          location: c.slot.location,
-        )) {
-          killed = true;
-          break;
-        }
-      }
-      if (killed) continue;
-
-      CourseDateEdit? rec;
-      for (final e in here) {
-        if (e.matches(c.course.id, date, c.slot.startNode, c.slot.endNode)) {
-          rec = e;
-        }
-      }
-      if (rec == null) {
-        for (final e in weekScoped) {
-          if (e.matchesWeek(
-            c.course.id,
-            week,
-            day,
-            c.slot.startNode,
-            c.slot.endNode,
-          )) {
-            rec = e;
-          }
-        }
-      }
-      if (rec == null) {
-        out.add(c);
-      } else if (!rec.isDelete && !rec.movesToOtherDate) {
-        out.add(_withDateEdit(c, rec, day));
-      }
-      // delete / 挪走：不加入 out
-    }
-    for (final rec in incoming) {
-      final src = _activeCandidateFor(rec);
-      if (src != null) out.add(_withDateEdit(src, rec, day));
-    }
-    return out;
-  }
-
-  /// 单日修改记录指向的那次课（记录日期那天、整天调课后、单日修改前）；没有 → null。
-  _Cand? _activeCandidateFor(CourseDateEdit rec) {
-    final w = _weekOfDate(rec.date);
-    if (w < 1) return null;
-    for (final c in _swapCandidates(w, rec.date.weekday, rec.date)) {
-      if (c.active &&
-          rec.matches(
-            c.course.id,
-            rec.date,
-            c.slot.startNode,
-            c.slot.endNode,
-          )) {
-        return c;
-      }
-    }
-    return null;
-  }
-
-  _Cand _withDateEdit(_Cand c, CourseDateEdit rec, int day) {
-    final s = c.slot;
-    final slot = CourseSlot(
-      day: day,
-      startNode: rec.toStart ?? s.startNode,
-      endNode: rec.toEnd ?? s.endNode,
-      weeks: s.weeks,
-      weeksLabel: s.weeksLabel,
-      teacher: rec.teacher ?? s.teacher,
-      location: rec.location ?? s.location,
-      note: rec.note ?? s.note,
-      isLab: s.isLab,
-      kind: rec.courseKind ?? s.kind,
-      nameOverride: rec.name ?? s.nameOverride,
-      color: rec.useDefaultColor ? null : rec.color ?? s.color,
-      useDefaultColor:
-          rec.useDefaultColor || (rec.color == null && s.useDefaultColor),
-      splitFrom: s.splitFrom,
-    );
-    tagSlotOrigin(
-      slot,
-      slotOriginOf(s) ??
-          SlotOrigin(courseId: c.course.id, original: s, moved: false),
-    );
-    return _Cand(
-      c.course.forSlot(slot),
-      slot,
-      true,
-      swappedFrom: c.swappedFrom,
-      dateEdit: rec,
-    );
-  }
-
-  /// 换到第 [day] 列显示的时段（保留来源标，单双周仍按原时段判断）。
-  static CourseSlot _redaySlot(String courseId, CourseSlot s, int day) {
-    if (s.day == day) return s;
-    final n = CourseSlot(
-      day: day,
-      startNode: s.startNode,
-      endNode: s.endNode,
-      weeks: s.weeks,
-      weeksLabel: s.weeksLabel,
-      teacher: s.teacher,
-      location: s.location,
-      note: s.note,
-      isLab: s.isLab,
-      kind: s.kind,
-      nameOverride: s.nameOverride,
-      color: s.color,
-      useDefaultColor: s.useDefaultColor,
-      splitFrom: s.splitFrom,
-    );
-    tagSlotOrigin(
-      n,
-      slotOriginOf(s) ??
-          SlotOrigin(courseId: courseId, original: s, moved: false),
-    );
-    return n;
-  }
+  List<GridCell> cellsForDay(int week, int day) => _viewProjection.cellsForDay(
+    week,
+    day,
+    courses: combinedCourses,
+    daySwaps: _daySwaps,
+    dateEdits: _dateEdits,
+    settings: settings,
+    today: _today,
+  );
 
   /// [date] 所在的教学周（周次待同步时以本周为第 1 周，与 [weekStartDate] 一致）。
-  int _weekOfDate(DateTime date) => teachingWeekOf(
-    settings.termStartDate ?? _mondayOf(_today),
-    DateTime(date.year, date.month, date.day),
+  int _weekOfDate(DateTime date) => _viewProjection.weekOfDate(
+    date,
+    termStartDate: settings.termStartDate,
+    today: _today,
   );
 
   /// [date] 所在教学周（不钳制）；周次待同步时以本周为第 1 周。
@@ -7306,29 +6848,6 @@ class TimetableController extends ChangeNotifier {
     );
   }
 
-  /// 手动课第 [week] 周被拖走的原时段位置：本周有课、带 [CourseSlot.splitFrom] 的
-  /// 时段沿 splitFrom 往上（经过课内仍存在的时段，防环）收集到的位置。
-  /// [cellsForDay] 在这些位置不画本周的非本周灰格；其他周不受影响。
-  @visibleForTesting
-  static Set<SlotRef> manualSplitAwayRefs(Course course, int week) {
-    final out = <SlotRef>{};
-    for (final s in course.slots) {
-      if (!s.hasClassInWeek(week)) continue;
-      var ref = s.splitFrom;
-      while (ref != null && out.add(ref)) {
-        SlotRef? next;
-        for (final p in course.slots) {
-          if (ref.matches(p)) {
-            next = p.splitFrom;
-            break;
-          }
-        }
-        ref = next;
-      }
-    }
-    return out;
-  }
-
   /// 无固定时间的「其他课程」。
   List<Course> otherCourses() => [
     for (final c in courses)
@@ -7380,165 +6899,51 @@ class TimetableController extends ChangeNotifier {
   List<TodayCourseItem> coursesOnDate(
     DateTime date, {
     bool allowPendingWeek = false,
-  }) {
-    if (weekPending && !allowPendingWeek) return const [];
-    final cells = _timedCellsOn(date);
-    return [
-      for (final cell in cells)
-        TodayCourseItem(
-          course: cell.course,
-          slot: cell.slot,
-          status: TodayCourseStatus.upcoming,
-        ),
-    ];
-  }
-
-  // 今日/明日及原生导出使用合并后的连堂；周视图保留逐条记录供编辑寻址。
-  List<GridCell> _timedCellsOn(DateTime date) {
-    final cells = _activeCellsOn(date).toList();
-    final out = <GridCell>[];
-    for (final course in courses) {
-      final group = cells.where((c) => c.course.id == course.id).toList();
-      final runs = mergeTimingSlots(course, [for (final c in group) c.slot]);
-      for (final slot in runs) {
-        final displayCourse = course.forSlot(slot);
-        final first = group.firstWhere(
-          (c) => c.slot.startNode == slot.startNode,
-        );
-        final segments = resolveTimingSegments(
-          periods: periods,
-          startNode: slot.startNode,
-          endNode: slot.endNode,
-          kind: timingKindOf(course: displayCourse, slot: slot),
-        );
-        final displaySlots = [
-          if (segments.isEmpty) slot, // 缺作息时保留课程，不能让首课查询丢数据。
-          for (final segment in segments)
-            segment.startNode == slot.startNode &&
-                    segment.endNode == slot.endNode
-                ? slot
-                : CourseSlot(
-                    day: slot.day,
-                    startNode: segment.startNode,
-                    endNode: segment.endNode,
-                    weeks: slot.weeks,
-                    weeksLabel: slot.weeksLabel,
-                    teacher: slot.teacher,
-                    location: slot.location,
-                    note: slot.note,
-                    istk: slot.istk,
-                    isLab: slot.isLab,
-                    kind: slot.kind,
-                    nameOverride: slot.nameOverride,
-                    color: slot.color,
-                    useDefaultColor: slot.useDefaultColor,
-                  ),
-        ];
-        for (final displaySlot in displaySlots) {
-          out.add(
-            GridCell(
-              course: displayCourse,
-              slot: displaySlot,
-              conflictCount: first.conflictCount,
-              activeThisWeek: true,
-              date: first.date,
-              swappedFrom: first.swappedFrom,
-              dateEdit: first.dateEdit,
-            ),
-          );
-        }
-      }
-    }
-    out.sort((a, b) => a.slot.startNode.compareTo(b.slot.startNode));
-    return out;
-  }
+  }) => _viewProjection.coursesOnDate(
+    date,
+    courses: courses,
+    daySwaps: _daySwaps,
+    dateEdits: _dateEdits,
+    settings: settings,
+    periods: periods,
+    today: _today,
+    allowPendingWeek: allowPendingWeek,
+  );
 
   /// 明天第一节课，供小组件「之后」行等调用；先调用 [ensureStarted] 载入本机课表。
   ///
   /// 按本机自然日计算，使用套用改课、调课后的实际课程与节次，不受首页明天开关影响。
   /// 无课、无开学日或不在学期内返回 null。显示名统一读取返回值的 `course.displayName`，
   /// 实际起止时刻可交给 [effectiveSlotTime] 换算（含实验/体育课时刻规则）。
-  TodayCourseItem? firstCourseTomorrow({DateTime? now}) {
-    final today = now ?? DateTime.now();
-    final tomorrow = DateTime(today.year, today.month, today.day + 1);
-    final week = actualWeek(tomorrow);
-    if (week == null || week < 1 || week > totalWeeks) return null;
-    return coursesOnDate(tomorrow).firstOrNull;
-  }
+  TodayCourseItem? firstCourseTomorrow({DateTime? now}) =>
+      _viewProjection.firstCourseTomorrow(
+        now: now,
+        courses: courses,
+        daySwaps: _daySwaps,
+        dateEdits: _dateEdits,
+        settings: settings,
+        periods: periods,
+        today: _today,
+        totalWeeks: totalWeeks,
+      );
 
   /// 今日课程（按节次排序，最多取完）。
-  List<TodayCourseItem> todayCourses({DateTime? now}) {
-    final n = now ?? DateTime.now();
-    // 用「今天」的真实周（不钳制），开学前/学期后无课、无提醒。
-    final cells = _timedCellsOn(n);
-    final items = <TodayCourseItem>[];
-    for (final cell in cells) {
-      final time = timeForSlot(cell.course, cell.slot, date: n);
-      final start = _timeOf(n, time.start);
-      final end = _timeOf(n, time.end);
-      if (start == null || end == null) {
-        items.add(
-          TodayCourseItem(
-            course: cell.course,
-            slot: cell.slot,
-            status: TodayCourseStatus.upcoming,
-          ),
-        );
-        continue;
-      }
-      if (n.isBefore(start)) {
-        items.add(
-          TodayCourseItem(
-            course: cell.course,
-            slot: cell.slot,
-            status: TodayCourseStatus.upcoming,
-            minutesUntilStart: start.difference(n).inMinutes,
-          ),
-        );
-      } else if (n.isBefore(end) || n.isAtSameMomentAs(end)) {
-        final total = end.difference(start).inMinutes;
-        final done = n.difference(start).inMinutes;
-        items.add(
-          TodayCourseItem(
-            course: cell.course,
-            slot: cell.slot,
-            status: TodayCourseStatus.ongoing,
-            progress: total <= 0 ? 1 : (done / total).clamp(0.0, 1.0),
-          ),
-        );
-      } else {
-        items.add(
-          TodayCourseItem(
-            course: cell.course,
-            slot: cell.slot,
-            status: TodayCourseStatus.done,
-          ),
-        );
-      }
-    }
-    return items;
-  }
+  List<TodayCourseItem> todayCourses({DateTime? now}) =>
+      _viewProjection.todayCourses(
+        now: now,
+        courses: courses,
+        daySwaps: _daySwaps,
+        dateEdits: _dateEdits,
+        settings: settings,
+        periods: periods,
+        today: _today,
+      );
 
-  String? periodStart(int node) {
-    for (final p in periods) {
-      if (p.node == node) return p.start;
-    }
-    return null;
-  }
+  String? periodStart(int node) => _viewProjection.periodStart(periods, node);
 
-  String? periodEnd(int node) {
-    for (final p in periods) {
-      if (p.node == node) return p.end;
-    }
-    return null;
-  }
+  String? periodEnd(int node) => _viewProjection.periodEnd(periods, node);
 
-  PeriodTime? periodAt(int node) {
-    for (final p in periods) {
-      if (p.node == node) return p;
-    }
-    return null;
-  }
+  PeriodTime? periodAt(int node) => _viewProjection.periodAt(periods, node);
 
   /// 时段在给定课程类型下的实际起止（实验/体育会取消小课间）。
   ///
@@ -7547,10 +6952,10 @@ class TimetableController extends ChangeNotifier {
     int startNode,
     int endNode, {
     CourseTimingKind kind = CourseTimingKind.standard,
-  }) => effectiveSlotBounds(
-    periods: periods,
-    startNode: startNode,
-    endNode: endNode,
+  }) => _viewProjection.effectiveSlotTime(
+    periods,
+    startNode,
+    endNode,
     kind: kind,
   );
 
@@ -7559,62 +6964,24 @@ class TimetableController extends ChangeNotifier {
     Course course,
     CourseSlot slot, {
     DateTime? date,
-  }) {
-    final kind = timingKindOf(course: course, slot: slot);
-    if (kind == CourseTimingKind.standard) {
-      return effectiveSlotTime(slot.startNode, slot.endNode, kind: kind);
-    }
-    final day = date ?? dateOfColumn(currentWeek, slot.day);
-    final peers = cellsForDay(actualWeek(day) ?? currentWeek, day.weekday)
-        .where((c) => c.activeThisWeek && c.course.id == course.id)
-        .map((c) => c.slot)
-        .toList();
-    final run = mergeTimingSlots(course, peers)
-        .where(
-          (s) => s.startNode <= slot.startNode && s.endNode >= slot.endNode,
-        )
-        .firstOrNull;
-    if (run == null) {
-      return effectiveSlotTime(slot.startNode, slot.endNode, kind: kind);
-    }
-    final segments = resolveTimingSegments(
-      periods: periods,
-      startNode: run.startNode,
-      endNode: run.endNode,
-      kind: kind,
-    );
-    String? shifted(int node, bool start) {
-      final segment = segments
-          .where((s) => s.startNode <= node && s.endNode >= node)
-          .firstOrNull;
-      final raw = start ? periodStart(node) : periodEnd(node);
-      final value = TimeOfDayMinutes.tryParse(raw);
-      if (segment == null || value == null) return raw;
-      // 仍由 effectiveSlotTime 决定累计压缩量，各显示面不另写时刻规则。
-      final adjustedEnd = TimeOfDayMinutes.tryParse(
-        effectiveSlotTime(segment.startNode, node, kind: kind).end,
-      );
-      final standardEnd = TimeOfDayMinutes.tryParse(periodEnd(node));
-      if (adjustedEnd == null || standardEnd == null) return raw;
-      final minutes =
-          value.totalMinutes +
-          adjustedEnd.totalMinutes -
-          standardEnd.totalMinutes;
-      return '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
-    }
-
-    return (
-      start: shifted(slot.startNode, true),
-      end: shifted(slot.endNode, false),
-    );
-  }
+  }) => _viewProjection.timeForSlot(
+    course,
+    slot,
+    periods: periods,
+    courses: courses,
+    daySwaps: _daySwaps,
+    dateEdits: _dateEdits,
+    settings: settings,
+    today: _today,
+    date: date,
+  );
 
   /// 查看周的周一日期。周次待同步时以本周周一作为第 1 周。
-  DateTime weekStartDate(int week) {
-    final start = settings.termStartDate ?? _today;
-    final monday = _mondayOf(start);
-    return DateTime(monday.year, monday.month, monday.day + (week - 1) * 7);
-  }
+  DateTime weekStartDate(int week) => _viewProjection.weekStartDate(
+    week,
+    termStartDate: settings.termStartDate,
+    today: _today,
+  );
 
   /// 按优先级决议开学日：本次 dqzc > 可信缓存 > 内置配置 > 待同步(null)。
   static TimetableSettings _withResolvedTermStart(
@@ -7634,10 +7001,11 @@ class TimetableController extends ChangeNotifier {
     );
   }
 
-  List<DateTime> datesOfWeek(int week) {
-    final start = weekStartDate(week);
-    return [for (var i = 0; i < 7; i++) start.add(Duration(days: i))];
-  }
+  List<DateTime> datesOfWeek(int week) => _viewProjection.datesOfWeek(
+    week,
+    termStartDate: settings.termStartDate,
+    today: _today,
+  );
 
   static List<PeriodTime> defaultPeriods() => const [
     PeriodTime(node: 1, start: '08:00', end: '08:45'),
@@ -7652,21 +7020,6 @@ class TimetableController extends ChangeNotifier {
     PeriodTime(node: 10, start: '19:40', end: '20:25'),
     PeriodTime(node: 11, start: '20:35', end: '21:20'),
   ];
-
-  static bool _overlap(CourseSlot a, CourseSlot b) =>
-      a.startNode <= b.endNode && b.startNode <= a.endNode;
-
-  static DateTime _mondayOf(DateTime d) => mondayOfWeek(d);
-
-  static DateTime? _timeOf(DateTime day, String? hhmm) {
-    if (hhmm == null) return null;
-    final parts = hhmm.split(':');
-    if (parts.length < 2) return null;
-    final h = int.tryParse(parts[0]);
-    final m = int.tryParse(parts[1]);
-    if (h == null || m == null) return null;
-    return DateTime(day.year, day.month, day.day, h, m);
-  }
 
   @override
   void dispose() {
@@ -7694,16 +7047,6 @@ class _ViewingWeekNotifier extends ValueNotifier<int> {
   void setSilent(int newValue) {
     _current = newValue;
   }
-}
-
-/// [TimetableController.cellsForDay] 的候选格。
-class _Cand {
-  _Cand(this.course, this.slot, this.active, {this.swappedFrom, this.dateEdit});
-  final Course course;
-  final CourseSlot slot;
-  final bool active;
-  final DateTime? swappedFrom;
-  final CourseDateEdit? dateEdit;
 }
 
 class PendingCourseOpen {
