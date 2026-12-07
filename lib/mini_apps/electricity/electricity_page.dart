@@ -63,7 +63,12 @@ class _ElectricityPageState extends State<ElectricityPage> {
         builder: (context, _) {
           final c = _controller;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              12,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               _StatusHeader(controller: c),
               const SizedBox(height: 12),

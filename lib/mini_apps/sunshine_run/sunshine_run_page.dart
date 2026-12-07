@@ -286,7 +286,12 @@ class _SunshineRunPageState extends State<SunshineRunPage> {
                         ignoring: !canEdit,
                         child: ListView(
                           key: const PageStorageKey('sunshine-run-scroll'),
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                          padding: EdgeInsets.fromLTRB(
+                            12,
+                            8,
+                            12,
+                            12 + MediaQuery.paddingOf(context).bottom,
+                          ),
                           children: [
                             if (_controller.restoringState) ...[
                               Text(

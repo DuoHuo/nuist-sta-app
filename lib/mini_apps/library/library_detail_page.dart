@@ -97,6 +97,8 @@ class _LibraryDetailPageState extends State<LibraryDetailPage> {
       backgroundColor: palette.pageBg,
       body: SafeArea(
         top: false,
+        // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+        bottom: false,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -136,7 +138,12 @@ class _LibraryDetailPageState extends State<LibraryDetailPage> {
   }
 
   Widget _buildDetails(TextStyle? heading, AppPalette palette) => ListView(
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+    padding: EdgeInsets.fromLTRB(
+      16,
+      12,
+      16,
+      24 + MediaQuery.paddingOf(context).bottom,
+    ),
     children: [
       FutureBuilder(
         future: _info,

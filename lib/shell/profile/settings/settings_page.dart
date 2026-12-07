@@ -44,7 +44,12 @@ class SettingsPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          16 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
@@ -704,6 +709,8 @@ class _LogPreviewPageState extends State<_LogPreviewPage> {
       ),
       body: SafeArea(
         top: false,
+        // 日志列表画到导航栏下方，末尾补上导航栏高度。
+        bottom: false,
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
@@ -878,6 +885,9 @@ class _LogPreviewPageState extends State<_LogPreviewPage> {
                   );
                 },
               ),
+            SliverToBoxAdapter(
+              child: SizedBox(height: MediaQuery.paddingOf(context).bottom),
+            ),
           ],
         ),
       ),

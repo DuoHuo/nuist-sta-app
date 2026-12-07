@@ -388,21 +388,27 @@ class _MiuixDialogPageState<T> extends State<_MiuixDialogPage<T>> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // 只在宿主侧通过 padding 消费实时 viewInsets，不在 MiuixOverlayDialog 内
-              // 叠加 150ms 的 AnimatedPadding：Android 输入法逐帧平滑上报 viewInsets 时，
-              // 二次隐式补间会让每帧重置动画曲线、产生一拍滞后与掉帧；同时外层路由与宿主本身不重排。
+              // 遮罩铺满整个窗口（含状态栏和导航栏），系统栏避让交给 Miuix 自带的
+              // defaultWindowInsetsPadding。传给它的系统内边距取不随键盘变化的
+              // viewPadding，并去掉键盘 viewInsets，使其 150ms 的 AnimatedPadding
+              // 始终不变；键盘只在宿主侧即时让位超出导航栏的部分。Android 输入法
+              // 逐帧平滑上报 viewInsets 时，二次隐式补间会每帧重置曲线、产生一拍滞后与掉帧。
               Builder(
                 builder: (hostContext) {
-                  final system = MediaQuery.paddingOf(hostContext);
-                  final imeBottom = MediaQuery.viewInsetsOf(hostContext).bottom;
+                  final media = MediaQuery.of(hostContext);
+                  final system = media.viewPadding;
+                  final imeBottom = media.viewInsets.bottom;
                   return Padding(
                     padding: EdgeInsets.only(
-                      top: system.top,
-                      bottom:
-                          math.max(system.bottom, imeBottom) +
-                          MiuixDialogDefaults.outsideMargin.height,
+                      bottom: math.max(0.0, imeBottom - system.bottom),
                     ),
-                    child: RepaintBoundary(child: const MiuixPopupHost()),
+                    child: MediaQuery(
+                      data: media.copyWith(
+                        padding: system,
+                        viewInsets: media.viewInsets.copyWith(bottom: 0),
+                      ),
+                      child: RepaintBoundary(child: const MiuixPopupHost()),
+                    ),
                   );
                 },
               ),
@@ -413,8 +419,7 @@ class _MiuixDialogPageState<T> extends State<_MiuixDialogPage<T>> {
                 largeScreen: widget.centered ? true : null,
                 maxWidth: widget.maxWidth,
                 insideMargin: widget.insideMargin,
-                defaultWindowInsetsPadding: false,
-                outsideMargin: Size(MiuixDialogDefaults.outsideMargin.width, 0),
+
                 onDismissRequest: widget.dismissible
                     ? () => _close(null)
                     : null,

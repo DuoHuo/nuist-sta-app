@@ -168,6 +168,8 @@ class TimetableSettingsPage extends StatelessWidget {
       appBar: AppBar(title: const Text('设置')),
       body: SafeArea(
         top: false,
+        // 列表画到导航栏下方，末尾留白里补上导航栏高度。
+        bottom: false,
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
@@ -209,7 +211,9 @@ class TimetableSettingsPage extends StatelessWidget {
                   ),
                 ];
                 return ListView(
-                  padding: const EdgeInsets.only(bottom: 24),
+                  padding: EdgeInsets.only(
+                    bottom: 24 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   children: [
                     TimetableSettingsGroup(
                       key: const Key('tt_settings_appearance_card'),
@@ -2100,6 +2104,8 @@ class _SettingsSubpage extends StatelessWidget {
     appBar: AppBar(title: Text(title)),
     body: SafeArea(
       top: false,
+      // 列表画到导航栏下方，末尾留白里补上导航栏高度。
+      bottom: false,
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -2107,7 +2113,9 @@ class _SettingsSubpage extends StatelessWidget {
           child: ListenableBuilder(
             listenable: controller,
             builder: (context, _) => ListView(
-              padding: const EdgeInsets.only(bottom: 24),
+              padding: EdgeInsets.only(
+                bottom: 24 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: children(),
             ),
           ),

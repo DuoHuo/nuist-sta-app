@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/colors.dart';
+import '../../core/ui/system_bars.dart';
 import 'timetable_colors.dart';
 import 'timetable_models.dart';
 
@@ -1058,11 +1059,16 @@ class TimetableBackgroundSpec {
         )
       : BoxDecoration(color: topColor);
 
-  SystemUiOverlayStyle get statusBarStyle => SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: topIsDark ? Brightness.light : Brightness.dark,
-    statusBarBrightness: topIsDark ? Brightness.dark : Brightness.light,
-  );
+  /// 状态栏和导航栏都压在课表背景上，图标深浅分别按背景顶部和底部颜色判断。
+  SystemUiOverlayStyle get systemBarStyle {
+    final bottom = bottomColor ?? topColor;
+    final bottomIsDark = bottom.computeLuminance() < 0.35;
+    return AppSystemBars.overlayStyle(
+      topBrightness: topIsDark ? Brightness.dark : Brightness.light,
+      bottomBrightness: bottomIsDark ? Brightness.dark : Brightness.light,
+      bottomColor: bottom,
+    );
+  }
 
   /// 解析当前课程/日程格的背景底色：真半透明叠加或传统不透明混合。
   Color resolveCellBg(Color baseBg, {double alphaScale = 1.0}) {

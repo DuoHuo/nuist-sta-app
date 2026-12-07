@@ -413,7 +413,11 @@ class _TimetableExamsPageState extends State<TimetableExamsPage> {
                             ),
                           ),
                       ],
-                      const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
+                      SliverPadding(
+                        padding: EdgeInsets.only(
+                          bottom: 24 + MediaQuery.paddingOf(context).bottom,
+                        ),
+                      ),
                     ],
                   );
                 },

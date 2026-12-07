@@ -392,11 +392,17 @@ class _TimetableAddCoursePageState extends State<TimetableAddCoursePage> {
         ),
         body: SafeArea(
           top: false,
-          maintainBottomViewPadding: true,
+          // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+          bottom: false,
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 TimetableFormSectionCard(
                   children: [
@@ -834,10 +840,17 @@ class _StandaloneEventAddScaffoldState
         ),
         body: SafeArea(
           top: false,
+          // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+          bottom: false,
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                6,
+                16,
+                24 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 if (_quickCourses.isNotEmpty) ...[
                   Padding(

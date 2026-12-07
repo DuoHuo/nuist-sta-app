@@ -1,4 +1,4 @@
-// 深色模式色板、WCAG 对比度与主题解析。
+// 深色模式色板、WCAG 对比度、主题解析与系统栏样式。
 
 import 'dart:math' as math;
 
@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_snack_bar.dart';
 import 'package:nuist_sta_app/core/colors.dart';
 import 'package:nuist_sta_app/core/theme.dart';
+import 'package:nuist_sta_app/core/ui/system_bars.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_colors.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_theme.dart';
 
@@ -151,6 +152,38 @@ void main() {
       expect(dark.extension<AppPalette>(), AppPalette.dark);
       expect(light.colorScheme.primary, AppColors.accent);
       expect(dark.colorScheme.primary, AppColorsDark.accent);
+    });
+  });
+
+  group('系统栏样式', () {
+    test('全面屏时两栏透明、保留三键导航对比度保护，图标与背景明暗相反', () {
+      final style = AppSystemBars.overlayStyle(
+        topBrightness: Brightness.dark,
+        bottomBrightness: Brightness.light,
+        bottomColor: AppColors.pageBg,
+        edgeToEdge: true,
+      );
+
+      expect(style.statusBarColor, Colors.transparent);
+      expect(style.systemStatusBarContrastEnforced, isFalse);
+      expect(style.statusBarIconBrightness, Brightness.light);
+      expect(style.statusBarBrightness, Brightness.dark);
+      expect(style.systemNavigationBarColor, Colors.transparent);
+      expect(style.systemNavigationBarContrastEnforced, isTrue);
+      expect(style.systemNavigationBarIconBrightness, Brightness.dark);
+    });
+
+    test('不支持全面屏时导航栏改用不透明的底部背景色', () {
+      final style = AppSystemBars.overlayStyle(
+        topBrightness: Brightness.dark,
+        bottomBrightness: Brightness.dark,
+        bottomColor: AppColorsDark.pageBg.withValues(alpha: 0.5),
+        edgeToEdge: false,
+      );
+
+      expect(style.statusBarColor, Colors.transparent);
+      expect(style.systemNavigationBarColor?.a, 1);
+      expect(style.systemNavigationBarIconBrightness, Brightness.light);
     });
   });
 

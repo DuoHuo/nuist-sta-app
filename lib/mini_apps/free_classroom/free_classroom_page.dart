@@ -206,7 +206,9 @@ class _FreeClassroomPageState extends State<FreeClassroomPage> {
               ),
             const SliverToBoxAdapter(child: _Footer()),
           ],
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          SliverToBoxAdapter(
+            child: SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
+          ),
         ],
       ),
     );
@@ -1352,7 +1354,12 @@ class _PortalGuide extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         ClassroomCard(
           child: InkWell(

@@ -214,7 +214,12 @@ class _TimetableExportPageState extends State<TimetableExportPage> {
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('导出到 WakeUp')),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          20,
+          20,
+          20 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           if (snapshot != null) ...[
             Text(

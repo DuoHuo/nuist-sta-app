@@ -165,6 +165,11 @@ class MainActivity : FlutterActivity() {
         if (!flutterEngine.plugins.has(AppIconPlugin::class.java)) {
             flutterEngine.plugins.add(AppIconPlugin())
         }
+        // Flutter 全面屏模式只在 API 29+ 生效，Dart 侧据此决定导航栏透明还是实心。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nuist/system_bars")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "androidSdk") result.success(Build.VERSION.SDK_INT) else result.notImplemented()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nuist/native_licenses")
             .setMethodCallHandler { call, result ->
                 if (call.method != "read") {

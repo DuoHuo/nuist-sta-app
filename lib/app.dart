@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/app_info.dart';
@@ -19,6 +20,7 @@ import 'core/refresh/silent_refresh.dart';
 import 'core/schedule/weekly_classes.dart';
 import 'core/theme.dart';
 import 'core/theme_mode.dart';
+import 'core/ui/system_bars.dart';
 import 'mini_apps/student_info/student_info_academic_source.dart';
 import 'mini_apps/timetable/timetable_change_alert.dart';
 import 'mini_apps/timetable/timetable_controller.dart';
@@ -465,8 +467,13 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
         themeMode: themeMode,
         routerConfig: _router,
         // 课表同步时机：冷启动（远程）/ 回前台（本地）/ 网络恢复（远程）。
-        builder: (context, child) =>
-            TimetableLifecycleScope(child: child ?? const SizedBox.shrink()),
+        // 系统栏默认样式随当前主题明暗；AppBar 和个别页面在其上覆盖自身区域。
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppSystemBars.of(context),
+          child: TimetableLifecycleScope(
+            child: child ?? const SizedBox.shrink(),
+          ),
+        ),
       ),
     );
   }

@@ -539,11 +539,17 @@ class _TimetableCourseEditPageState extends State<TimetableCourseEditPage> {
         ),
         body: SafeArea(
           top: false,
-          maintainBottomViewPadding: true,
+          // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+          bottom: false,
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 TimetableFormSectionCard(
                   children: [
@@ -920,10 +926,17 @@ class _TimetableScheduleEditPageState extends State<TimetableScheduleEditPage> {
         ),
         body: SafeArea(
           top: false,
+          // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+          bottom: false,
           child: Form(
             key: _formKey,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 if (!_isJwxt) ...[
                   TimetableKindSwitch(

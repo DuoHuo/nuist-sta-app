@@ -415,7 +415,12 @@ class _BulletinPageState extends State<BulletinPage> {
                     ),
                   ),
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    24 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   sliver: SliverToBoxAdapter(
                     child: _buildFooter(palette, items),
                   ),

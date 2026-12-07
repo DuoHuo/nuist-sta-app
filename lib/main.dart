@@ -8,13 +8,16 @@ import 'core/config/campus_config.dart';
 import 'core/logging/app_log.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/theme_mode.dart';
+import 'core/ui/system_bars.dart';
 import 'shell/profile/about/native_licenses.dart';
 
-/// 首帧前并行预加载手动明暗设置与隐私政策选择，各自独立限时放行、互不拖累。
+/// 首帧前并行预加载手动明暗设置、隐私政策选择与系统栏全面屏配置，
+/// 各自独立限时放行、互不拖累。
 @visibleForTesting
 Future<void> preloadBeforeFirstFrame({
   Future<void> Function()? loadThemeMode,
   Future<void> Function()? loadPrivacyConsent,
+  Future<void> Function()? initializeSystemBars,
   Duration timeout = const Duration(milliseconds: 300),
 }) => Future.wait<void>([
   (loadThemeMode ?? AppThemeMode.instance.load)().timeout(
@@ -22,6 +25,10 @@ Future<void> preloadBeforeFirstFrame({
     onTimeout: () {},
   ),
   (loadPrivacyConsent ?? PrivacyConsent.instance.load)().timeout(
+    timeout,
+    onTimeout: () {},
+  ),
+  (initializeSystemBars ?? AppSystemBars.initialize)().timeout(
     timeout,
     onTimeout: () {},
   ),
@@ -37,6 +44,7 @@ Future<void> main() async {
   assert(kCampusRootDomain.isNotEmpty, '校园根域配置为空');
   // 首帧前并行读入手动选择的明暗与隐私政策选择：
   // 明暗避免先按系统主题绘制一帧再切换造成闪屏，隐私在首个自有服务请求前生效；
+  // 系统栏在首帧前开启全面屏，并按系统版本决定导航栏是否透明；
   // 任一项读取异常缓慢时各自独立 300ms 超时放行、互不拖累，
   // 主题读到后仍会切换，隐私读取缓慢时按未选择处理（只发匿名元数据）。
   await preloadBeforeFirstFrame();

@@ -478,6 +478,13 @@ class _WeekGridState extends State<WeekGrid> {
               Expanded(
                 child: SingleChildScrollView(
                   primary: false,
+                  // 网格画到导航栏下方，末尾留出导航栏高度让最后一节可完整滚出；
+                  // 取 viewPadding，键盘升起时不重排周视图。
+                  padding: EdgeInsets.only(
+                    bottom: widget.previewMode
+                        ? 0
+                        : MediaQuery.viewPaddingOf(context).bottom,
+                  ),
                   child: Column(
                     children: [
                       SizedBox(

@@ -71,7 +71,12 @@ class HomePage extends StatelessWidget {
           onRefresh: _refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              16 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               for (final (index, app) in homeCardApps.indexed) ...[
                 // 小组件直达课表时首页在下层：卡片稍后逐张构建，不与课表首屏抢帧。

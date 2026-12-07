@@ -119,7 +119,12 @@ class _CampusPlaceDetailPageState extends State<CampusPlaceDetailPage> {
   }
 
   Widget _content(CampusPlace place) => ListView(
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+    padding: EdgeInsets.fromLTRB(
+      16,
+      12,
+      16,
+      36 + MediaQuery.paddingOf(context).bottom,
+    ),
     children: [
       _header(place),
       if (place.description.isNotEmpty) ...[

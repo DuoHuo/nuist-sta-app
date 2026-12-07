@@ -88,6 +88,8 @@ class _LibraryPageState extends State<LibraryPage>
     backgroundColor: AppPalette.of(context).pageBg,
     body: SafeArea(
       top: false,
+      // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+      bottom: false,
       child: ListenableBuilder(
         listenable: _controller,
         builder: (context, child) => TabBarView(
@@ -274,7 +276,12 @@ class _LibraryResults<T> extends StatelessWidget {
       controller: scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        0,
+        16,
+        20 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: state.items.length + 2,
       itemBuilder: (context, index) {
         if (index == 0) {

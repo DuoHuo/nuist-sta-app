@@ -662,7 +662,7 @@ class _TimetablePageState extends State<TimetablePage> {
             return TimetableBackgroundScope(
               spec: bgSpec,
               child: AnnotatedRegion<SystemUiOverlayStyle>(
-                value: bgSpec.statusBarStyle,
+                value: bgSpec.systemBarStyle,
                 child: DecoratedBox(
                   key: const Key('timetable_background_box'),
                   decoration: bgSpec.backgroundDecoration,
@@ -670,9 +670,9 @@ class _TimetablePageState extends State<TimetablePage> {
                     // 输入只出现在弹层，键盘升降时保持背景课表的尺寸，避免重排整个周视图。
                     resizeToAvoidBottomInset: false,
                     backgroundColor: Colors.transparent,
-                    // 键盘升起时系统底部内边距逐帧归零；保持导航栏占位，弹层输入不重排周视图。
+                    // 周视图延伸到导航栏下方，底部避让由网格滚动区的末尾留白负责。
                     body: SafeArea(
-                      maintainBottomViewPadding: true,
+                      bottom: false,
                       child: !_ready || _pageController == null
                           ? const Center(child: CircularProgressIndicator())
                           : Column(

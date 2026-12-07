@@ -53,7 +53,12 @@ class _InnovationCreditPageState extends State<InnovationCreditPage> {
               ),
               if (credit != null)
                 SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    24 + MediaQuery.paddingOf(context).bottom,
+                  ),
                   sliver: _ItemList(items: credit.items),
                 ),
             ],

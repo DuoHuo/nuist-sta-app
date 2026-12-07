@@ -181,12 +181,19 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
       appBar: AppBar(title: const Text('从口令导入')),
       body: SafeArea(
         top: false,
+        // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+        bottom: false,
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 600),
             child: ListView(
-              padding: const EdgeInsets.all(20),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                20 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 Text(
                   '粘贴课表分享文案或 32 位口令（兼容 WakeUp 格式），解析后将保存为「导入的课表」，与你自己的教务课表分开管理。',

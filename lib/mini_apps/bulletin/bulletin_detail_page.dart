@@ -419,7 +419,12 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
           child: DefaultSelectionStyle.merge(
             selectionColor: documentSelected ? Colors.transparent : null,
             child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                28 + MediaQuery.paddingOf(context).bottom,
+              ),
               itemCount:
                   1 +
                   _bodyRows.length +

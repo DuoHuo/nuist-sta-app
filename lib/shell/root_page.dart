@@ -120,15 +120,34 @@ class _RootPageState extends State<RootPage> {
               rect.right,
               math.max(rect.top, rect.bottom - barHeight),
             );
-            final singleRect = contentRect(region);
-            final rects = <int, Rect>{
+            final safeRects = <int, Rect>{
               if (combined) ...{
                 0: contentRect(layout.home!),
                 1: contentRect(layout.study!),
               } else
-                current: singleRect,
+                current: contentRect(region),
+            };
+            // 面板背景延伸到系统栏下方，内容避让交给面板内的系统内边距。
+            final singleRect = layout.toWindowEdges(
+              contentRect(region),
+              media.size,
+            );
+            final rects = <int, Rect>{
+              for (final entry in safeRects.entries)
+                entry.key: layout.toWindowEdges(entry.value, media.size),
             };
             _lastRects.addAll(rects);
+            // 底栏背景同样延伸到导航栏和两侧系统栏下方，按钮留在安全区内。
+            final barLeft = region.left <= layout.windowRegion.left
+                ? 0.0
+                : region.left;
+            final barRight = region.right >= layout.windowRegion.right
+                ? media.size.width
+                : region.right;
+            final barSlotHeight = media.size.height - region.bottom + barHeight;
+            final barFillHeight = region.bottom >= layout.windowRegion.bottom
+                ? barSlotHeight
+                : barHeight;
             final scaffold = Scaffold(
               resizeToAvoidBottomInset: false,
               backgroundColor: palette.pageBg,
@@ -147,8 +166,8 @@ class _RootPageState extends State<RootPage> {
                               ?.canPop() ??
                           false))
                     Positioned(
-                      left: rects[1]!.right - kMinInteractiveDimension,
-                      top: rects[1]!.top,
+                      left: safeRects[1]!.right - kMinInteractiveDimension,
+                      top: safeRects[1]!.top,
                       width: kMinInteractiveDimension,
                       height: kToolbarHeight,
                       child: Center(
@@ -164,14 +183,14 @@ class _RootPageState extends State<RootPage> {
               // 真实底栏参与 Scaffold 几何，浮动提示显示在入口上方。
               bottomNavigationBar: showBar
                   ? SizedBox(
-                      height: media.size.height - region.bottom + barHeight,
+                      height: barSlotHeight,
                       child: Stack(
                         children: [
                           Positioned(
-                            left: region.left,
+                            left: barLeft,
                             top: 0,
-                            width: region.width,
-                            height: barHeight,
+                            width: barRight - barLeft,
+                            height: barFillHeight,
                             child: Material(
                               color: palette.surface,
                               child: DecoratedBox(
@@ -180,30 +199,42 @@ class _RootPageState extends State<RootPage> {
                                     top: BorderSide(color: palette.divider),
                                   ),
                                 ),
-                                child: Row(
-                                  children: [
-                                    if (combined &&
-                                        layout.separatedByHinge) ...[
-                                      SizedBox(
-                                        width: layout.home!.width,
-                                        child: tabButton(_wideItems[0]),
+                                child: Padding(
+                                  padding: EdgeInsets.only(
+                                    left: region.left - barLeft,
+                                    right: barRight - region.right,
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    child: SizedBox(
+                                      height: barHeight,
+                                      child: Row(
+                                        children: [
+                                          if (combined &&
+                                              layout.separatedByHinge) ...[
+                                            SizedBox(
+                                              width: layout.home!.width,
+                                              child: tabButton(_wideItems[0]),
+                                            ),
+                                            SizedBox(
+                                              width:
+                                                  layout.study!.left -
+                                                  layout.home!.right,
+                                            ),
+                                            SizedBox(
+                                              width: layout.study!.width,
+                                              child: tabButton(_wideItems[1]),
+                                            ),
+                                          ] else
+                                            for (final item
+                                                in layout.wide
+                                                    ? _wideItems
+                                                    : _phoneItems)
+                                              Expanded(child: tabButton(item)),
+                                        ],
                                       ),
-                                      SizedBox(
-                                        width:
-                                            layout.study!.left -
-                                            layout.home!.right,
-                                      ),
-                                      SizedBox(
-                                        width: layout.study!.width,
-                                        child: tabButton(_wideItems[1]),
-                                      ),
-                                    ] else
-                                      for (final item
-                                          in layout.wide
-                                              ? _wideItems
-                                              : _phoneItems)
-                                        Expanded(child: tabButton(item)),
-                                  ],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

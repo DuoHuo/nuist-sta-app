@@ -9,6 +9,7 @@ import '../../core/navigation/app_page.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/ui/app_bottom_sheet.dart';
+import '../../core/ui/system_bars.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/schedule/weekly_classes.dart';
 import 'shuttle_api.dart';
@@ -993,8 +994,12 @@ class _CampusMapPageState extends State<CampusMapPage>
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      // 状态栏压在地图底图上，底图目前只有浅色素材，所以深色模式下也用深色图标。
-      value: SystemUiOverlayStyle.dark,
+      // 状态栏压在地图底图上，底图目前只有浅色素材，所以深色模式下也用深色图标；
+      // 导航栏底部多为随主题的面板，沿用应用默认样式。
+      value: AppSystemBars.of(context).copyWith(
+        statusBarBrightness: Brightness.light,
+        statusBarIconBrightness: Brightness.dark,
+      ),
       child: PopScope<Object?>(
         canPop: _place == null,
         onPopInvokedWithResult: (didPop, _) {

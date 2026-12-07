@@ -33,6 +33,17 @@ class AppPaneLayout {
       ? (home!.width >= study!.width ? home! : study!)
       : region;
 
+  /// 把贴着安全区边缘的矩形延伸到窗口边缘，让背景画到状态栏和导航栏下方。
+  ///
+  /// 分栏和铰链仍按安全区计算；延伸出的系统栏区域由 [mediaForRect]
+  /// 换算成面板内的系统内边距，页面照常用 AppBar、SafeArea 或列表内边距避让。
+  Rect toWindowEdges(Rect rect, Size size) => Rect.fromLTRB(
+    rect.left <= windowRegion.left ? 0 : rect.left,
+    rect.top <= windowRegion.top ? 0 : rect.top,
+    rect.right >= windowRegion.right ? size.width : rect.right,
+    rect.bottom >= windowRegion.bottom ? size.height : rect.bottom,
+  );
+
   /// 先避开安全区；无法在铰链两侧展示时，选择最大连续安全区域。
   static AppPaneLayout resolve(MediaQueryData media) {
     final padding = EdgeInsets.fromLTRB(

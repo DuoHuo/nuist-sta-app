@@ -66,7 +66,12 @@ class _TimetableChangeLogPageState extends State<TimetableChangeLogPage> {
           }
           final groups = _groupByFingerprintTime(records);
           return ListView.builder(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              12,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             itemCount: groups.length,
             itemBuilder: (context, gi) {
               final g = groups[gi];

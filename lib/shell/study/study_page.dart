@@ -29,7 +29,12 @@ class StudyPage extends StatelessWidget {
         onRefresh: () => _refreshAll(apps),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            16 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             for (final (index, app) in apps.indexed) ...[
               if (index > 0) const SizedBox(height: 12),

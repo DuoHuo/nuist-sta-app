@@ -214,10 +214,11 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
               )
               .toDouble();
           final total = _totalWeeks;
-          // 选色键盘升起时保持底部占位，预览与设置列表不随键盘逐帧重排。
+          // 选色键盘升起时列表末尾仍按 viewPadding 留出导航栏高度，预览与设置列表不随键盘逐帧重排。
           return SafeArea(
             top: false,
-            maintainBottomViewPadding: true,
+            // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
+            bottom: false,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final textScale =
@@ -344,7 +345,10 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                         key: const Key('tt_appearance_settings_clip'),
                         child: ListView(
                           key: const Key('tt_appearance_settings_list'),
-                          padding: const EdgeInsets.only(bottom: 24),
+                          padding: EdgeInsets.only(
+                            bottom:
+                                24 + MediaQuery.viewPaddingOf(context).bottom,
+                          ),
                           children: [
                             TimetableSettingsGroup(
                               key: const Key('tt_appearance_group'),
@@ -838,7 +842,9 @@ class TimetablePalettePage extends StatelessWidget {
           final colors = TimetableTheme.colorsOf(context);
           final custom = c.customPalettes;
           return ListView(
-            padding: const EdgeInsets.only(bottom: 24),
+            padding: EdgeInsets.only(
+              bottom: 24 + MediaQuery.viewPaddingOf(context).bottom,
+            ),
             children: [
               TimetableSettingsGroup(
                 title: '内置预设',
