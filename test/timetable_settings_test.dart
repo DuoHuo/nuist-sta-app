@@ -57,6 +57,22 @@ void main() {
       expect(ok.showTeacher, isTrue);
       expect(ok.weekStartsSunday, isTrue);
       expect(ok.reminderLeadMinutes, 30);
+
+      // backgroundColor：默认省略，设置后保留不透明 ARGB，clearBackgroundColor 可清除。
+      expect(
+        const TimetableSettings().toJson().containsKey('backgroundColor'),
+        isFalse,
+      );
+      final withBg = ok.copyWith(backgroundColor: 0x12ABCDEF);
+      expect(withBg.backgroundColor, 0x12ABCDEF);
+      final parsedBg = TimetableSettings.fromJson({
+        'backgroundColor': 0x00112233,
+      });
+      expect(parsedBg.backgroundColor, 0xFF112233);
+      expect(
+        withBg.copyWith(clearBackgroundColor: true).backgroundColor,
+        isNull,
+      );
     });
 
     test('4×6 设置与周末继承：保留 v1 偏好、仅未单独设置时继承外观、跨课表合并', () {

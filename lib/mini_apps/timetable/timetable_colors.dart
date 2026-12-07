@@ -37,7 +37,7 @@ enum CoursePaletteScheme {
   /// A 晴空清透（默认，16 色）。
   soft,
 
-  /// WakeUp 经典（9 色轮询）。
+  /// WakeUp 经典（9 色）。
   wakeup,
 
   /// 极简微色（12 色）。
@@ -67,18 +67,34 @@ const List<int> kSoftPaletteColors = [
   0xFFF5E8D7, // 15 焦糖沙
 ];
 
-/// WakeUp 课程表经典 9 色轮询色表（实底配白字风格，导出至 WakeUp 同步使用）。
+/// WakeUp 课程表经典 9 色色表（半透明高饱和配白字，对齐 WakeUp 6.1.70 默认方案）。
 const List<int> kWakeupPaletteColors = [
-  0xFFE05D72, // 0 玫红
-  0xFFCC7C90, // 1 藕粉
-  0xFF3E86F0, // 2 亮蓝
-  0xFF47B892, // 3 薄荷青
-  0xFF9A7CE8, // 4 薰衣紫
-  0xFFD99136, // 5 暖琥珀
-  0xFFE0643C, // 6 珊瑚橙
-  0xFF4E94E0, // 7 晴蓝
-  0xFF4772AE, // 8 钢蓝
+  0xFFFF1744, // 0 绯红
+  0xFFFA6278, // 1 桃粉
+  0xFF2979FF, // 2 钴蓝
+  0xFF1DE9B6, // 3 翠青
+  0xFFA375FF, // 4 薰紫
+  0xFFFF9100, // 5 亮橙
+  0xFFFF3D00, // 6 朱橙
+  0xFF2196F3, // 7 天蓝
+  0xFF005CAF, // 8 深靛蓝
 ];
+
+/// WakeUp 经典浅色渐变背景顶色 / 底色（对齐 `main_gradient_background.xml`）。
+const int kWakeupLightBgTopColor = 0xFFE8E8F4;
+const int kWakeupLightBgBottomColor = 0xFFBECEE5;
+
+/// WakeUp 经典深色背景（对齐 `ScheduleDarkStyle`）。
+const int kWakeupDarkBgColor = 0xFF1C1E24;
+
+/// WakeUp 经典默认格不透明度（%）。
+///
+/// APK `ScheduleStyleConfig` 源码初始值为 50，实机常见配置（含用户对比图）下本周格子约为
+/// 85% 叠底、非本周保持 50% 淡化，兼顾渐变透过感与色彩饱和度。
+const int kWakeupDefaultCellOpacity = 85;
+
+/// WakeUp 经典格半透明白描边（`#80FFFFFF`）。
+const int kWakeupCellStrokeColor = 0x80FFFFFF;
 
 /// 极简微色 12 色（参考 Notion / Apple Calendar 低饱和微着色风格）。
 const List<int> kMinimalPaletteColors = [
@@ -120,6 +136,11 @@ class CoursePaletteDefinition {
     required this.colors,
     this.isBuiltin = false,
     this.description = '',
+    this.backgroundColor,
+    this.backgroundGradientEndColor,
+    this.darkBackgroundColor,
+    this.defaultCellOpacity,
+    this.useWakeupStyle = false,
   });
 
   final String id;
@@ -130,6 +151,21 @@ class CoursePaletteDefinition {
 
   final bool isBuiltin;
   final String description;
+
+  /// 随色卡打包的浅色课表背景（可选；若设置 [backgroundGradientEndColor] 则作渐变顶色）。
+  final int? backgroundColor;
+
+  /// 随色卡打包的浅色渐变底色（可选）。
+  final int? backgroundGradientEndColor;
+
+  /// 随色卡打包的深色模式专属背景（可选；为空但 [backgroundColor] 非空时自动压暗）。
+  final int? darkBackgroundColor;
+
+  /// 切换此色卡时的推荐不透明度（可选，如 WakeUp 为 50）。
+  final int? defaultCellOpacity;
+
+  /// 是否使用 WakeUp 渲染方案（真半透明叠加、白字、半透明白描边及日期胶囊标头）。
+  final bool useWakeupStyle;
 
   int get length => colors.length;
 
@@ -146,12 +182,29 @@ class CoursePaletteDefinition {
     List<int>? colors,
     bool? isBuiltin,
     String? description,
+    int? backgroundColor,
+    bool clearBackgroundColor = false,
+    int? backgroundGradientEndColor,
+    int? darkBackgroundColor,
+    int? defaultCellOpacity,
+    bool? useWakeupStyle,
   }) => CoursePaletteDefinition(
     id: id ?? this.id,
     name: name ?? this.name,
     colors: colors ?? this.colors,
     isBuiltin: isBuiltin ?? this.isBuiltin,
     description: description ?? this.description,
+    backgroundColor: clearBackgroundColor
+        ? null
+        : (backgroundColor ?? this.backgroundColor),
+    backgroundGradientEndColor: clearBackgroundColor
+        ? null
+        : (backgroundGradientEndColor ?? this.backgroundGradientEndColor),
+    darkBackgroundColor: clearBackgroundColor
+        ? null
+        : (darkBackgroundColor ?? this.darkBackgroundColor),
+    defaultCellOpacity: defaultCellOpacity ?? this.defaultCellOpacity,
+    useWakeupStyle: useWakeupStyle ?? this.useWakeupStyle,
   );
 
   Map<String, Object?> toJson() => {
@@ -161,6 +214,15 @@ class CoursePaletteDefinition {
       for (final c in colors)
         '#${(c & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}',
     ],
+    if (backgroundColor != null)
+      'backgroundColor':
+          '#${(backgroundColor! & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}',
+    if (backgroundGradientEndColor != null)
+      'backgroundGradientEndColor':
+          '#${(backgroundGradientEndColor! & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}',
+    if (darkBackgroundColor != null)
+      'darkBackgroundColor':
+          '#${(darkBackgroundColor! & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}',
   };
 
   static CoursePaletteDefinition? fromJson(Object? raw) {
@@ -183,6 +245,11 @@ class CoursePaletteDefinition {
       name: name,
       colors: List.unmodifiable(parsed),
       isBuiltin: false,
+      backgroundColor: _parseSingleColorValue(raw['backgroundColor']),
+      backgroundGradientEndColor: _parseSingleColorValue(
+        raw['backgroundGradientEndColor'],
+      ),
+      darkBackgroundColor: _parseSingleColorValue(raw['darkBackgroundColor']),
     );
   }
 }
@@ -201,7 +268,12 @@ const List<CoursePaletteDefinition> kBuiltinCoursePalettes = [
     name: 'WakeUp 经典',
     colors: kWakeupPaletteColors,
     isBuiltin: true,
-    description: '9 色轮询 · 高饱和实底风格',
+    description: '9 色 · 浅蓝灰渐变底与半透明白边玻璃格',
+    backgroundColor: kWakeupLightBgTopColor,
+    backgroundGradientEndColor: kWakeupLightBgBottomColor,
+    darkBackgroundColor: kWakeupDarkBgColor,
+    defaultCellOpacity: kWakeupDefaultCellOpacity,
+    useWakeupStyle: true,
   ),
   CoursePaletteDefinition(
     id: kMinimalCoursePaletteId,
@@ -758,6 +830,7 @@ class PaletteImportResult {
     required this.colors,
     required this.source,
     this.name,
+    this.backgroundColor,
   });
 
   final List<int> colors;
@@ -765,18 +838,26 @@ class PaletteImportResult {
   /// 解析来源标识：`share_code` / `json` / `coolors` / `colorhunt` / `hex_text`。
   final String source;
   final String? name;
+
+  /// 可选随色卡打包的浅色课表背景（ARGB）。
+  final int? backgroundColor;
 }
 
 /// 自定义色卡编解码工具：支持分享口令、JSON、Coolors/ColorHunt 链接与纯 Hex 文本。
 abstract final class CoursePaletteCodec {
   /// 编码为离线分享口令（`NUIST-PALETTE:v1:<base64url>`）。
   static String encodeShareCode(CoursePaletteDefinition palette) {
-    final payload = {
+    final payload = <String, Object?>{
       'n': palette.name,
       'c': [
         for (final c in palette.colors)
           (c & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0'),
       ],
+      if (palette.backgroundColor != null)
+        'bg': (palette.backgroundColor! & 0xFFFFFF)
+            .toRadixString(16)
+            .toUpperCase()
+            .padLeft(6, '0'),
     };
     final encoded = base64Url.encode(utf8.encode(jsonEncode(payload)));
     return '$kPaletteSharePrefix$encoded';
@@ -784,13 +865,16 @@ abstract final class CoursePaletteCodec {
 
   /// 编码为可读 JSON 文本（用于文件导出或剪贴板备份）。
   static String encodeJson(CoursePaletteDefinition palette) {
-    final payload = {
+    final payload = <String, Object?>{
       'schemaVersion': 1,
       'name': palette.name,
       'colors': [
         for (final c in palette.colors)
           '#${(c & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}',
       ],
+      if (palette.backgroundColor != null)
+        'backgroundColor':
+            '#${(palette.backgroundColor! & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}',
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -820,6 +904,7 @@ abstract final class CoursePaletteCodec {
               name: (name != null && name.isNotEmpty) ? name : null,
               colors: _clampPaletteColors(colors),
               source: 'share_code',
+              backgroundColor: _parseSingleColorValue(decoded['bg']),
             );
           }
         }
@@ -841,6 +926,9 @@ abstract final class CoursePaletteCodec {
               name: (name != null && name.isNotEmpty) ? name : null,
               colors: _clampPaletteColors(colors),
               source: 'json',
+              backgroundColor: _parseSingleColorValue(
+                decoded['backgroundColor'] ?? decoded['bg'],
+              ),
             );
           }
           throw const FormatException('JSON 中的有效颜色不足 4 个');

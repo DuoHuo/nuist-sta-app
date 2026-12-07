@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show Color;
+import 'dart:ui' show Brightness, Color;
 
 import '../../core/logging/app_log.dart';
 import 'timetable_controller.dart';
@@ -168,7 +168,7 @@ class TimetableNotifyService {
 
   /// 周课表的显示设置，预览与原生端共用。
   WeekWidgetPrefs weekWidgetPrefs() =>
-      WeekWidgetPrefs.fromSettings(_ctl.settings);
+      WeekWidgetPrefs.fromSettings(_ctl.settings, palette: _ctl.activePalette);
 
   bool get widgetWeekShowWeekend => _ctl.settings.widgetWeekShowWeekend;
 
@@ -453,6 +453,25 @@ class TimetableNotifyService {
       weekOf: _ctl.actualWeek,
       itemsOn: itemsOn,
     );
+    final bgLight = TimetableTheme.resolveBackground(
+      brightness: Brightness.light,
+      settings: _ctl.settings,
+      palette: _ctl.activePalette,
+    );
+    if (bgLight.hasCustomBackground) {
+      final bgDark = TimetableTheme.resolveBackground(
+        brightness: Brightness.dark,
+        settings: _ctl.settings,
+        palette: _ctl.activePalette,
+      );
+      payload['widgetTheme'] = {
+        'bgLight': bgLight.topColor.toARGB32(),
+        if (bgLight.bottomColor != null)
+          'bgLightEnd': bgLight.bottomColor!.toARGB32(),
+        'bgDark': bgDark.topColor.toARGB32(),
+        if (bgLight.useWakeupStyle) 'useWakeupStyle': true,
+      };
+    }
     return payload;
   }
 
@@ -477,6 +496,8 @@ class TimetableNotifyService {
       s.showExams,
       s.examColor,
       s.paletteScheme,
+      s.backgroundColor,
+      _ctl.activePalette.backgroundColor,
       s.termStartDate,
       s.maxWeeks,
       s.widgetShowTeacher,

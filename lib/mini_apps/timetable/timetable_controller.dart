@@ -712,7 +712,11 @@ class TimetableController extends ChangeNotifier {
 
   /// 当前生效的课表色卡（内置预设或用户自定义色卡；缺失时回退默认晴空清透）。
   CoursePaletteDefinition get activePalette =>
-      resolveCoursePalette(settings.paletteScheme, customPalettes);
+      paletteForScheme(settings.paletteScheme);
+
+  /// 按指定方案 ID 解析对应的色卡定义（供外观实时预览复用）。
+  CoursePaletteDefinition paletteForScheme(String scheme) =>
+      resolveCoursePalette(scheme, customPalettes);
 
   /// 当前课表是否存在用户手动覆盖的单门课颜色。
   bool get hasAnyUserCourseColors => _userColors.isNotEmpty;
@@ -1585,6 +1589,7 @@ class TimetableController extends ChangeNotifier {
     'showTeacher',
     'fontScale',
     'cellOpacity',
+    'cellOpacityCustomized',
     'showTomorrowOnHome',
     'cellTextColor',
     'homeMaxItems',
@@ -1596,6 +1601,7 @@ class TimetableController extends ChangeNotifier {
   /// 影响桌面小组件的显示偏好键：只写 settings.json（不重写 snapshot.json），仍需通知小组件同步。
   static const _widgetAffectingDisplayKeys = <String>{
     'examColor',
+    'backgroundColor',
     'showExams',
     'widgetShowTeacher',
     'widgetShowLocation',
@@ -1785,6 +1791,17 @@ class TimetableController extends ChangeNotifier {
         for (final c in palette.colors) c | 0xFF000000,
       ]),
       isBuiltin: false,
+      backgroundColor: palette.backgroundColor != null
+          ? (palette.backgroundColor! | 0xFF000000)
+          : null,
+      backgroundGradientEndColor: palette.backgroundGradientEndColor != null
+          ? (palette.backgroundGradientEndColor! | 0xFF000000)
+          : null,
+      darkBackgroundColor: palette.darkBackgroundColor != null
+          ? (palette.darkBackgroundColor! | 0xFF000000)
+          : null,
+      defaultCellOpacity: palette.defaultCellOpacity,
+      useWakeupStyle: palette.useWakeupStyle,
     );
     final existing = host._customPalettes;
     final idx = existing.indexWhere((p) => p.id == id);

@@ -38,24 +38,43 @@ class WeekWidgetPrefs {
     this.fontScale = CellFontScale.standard,
     this.cellTextColor = CellTextColorMode.auto,
     this.paletteScheme = kDefaultCoursePaletteScheme,
+    this.backgroundColor,
+    this.backgroundGradientEndColor,
+    this.darkBackgroundColor,
+    this.useWakeupStyle = false,
   });
 
   /// 从课表设置读取，兼容 v1 的固定字号、行高与紧凑行字段，但不再使用它们。
-  factory WeekWidgetPrefs.fromSettings(TimetableSettings settings) =>
-      WeekWidgetPrefs(
-        opacity: settings.widgetWeekOpacity,
-        widgetOpacity: settings.widgetWeekWidgetOpacity,
-        showWeekend: settings.widgetWeekShowWeekend,
-        showTeacher: settings.widgetShowTeacher,
-        showPeriod: settings.widgetShowPeriod,
-        nodesPerDay: settings.nodesPerDay,
-        weekStartsSunday: settings.weekStartsSunday,
-        showGridLines: settings.showGridLines,
-        headerTextSize: settings.headerTextSize,
-        fontScale: settings.fontScale,
-        cellTextColor: settings.cellTextColor,
-        paletteScheme: coursePaletteSchemeOf(settings.paletteScheme),
-      );
+  factory WeekWidgetPrefs.fromSettings(
+    TimetableSettings settings, {
+    CoursePaletteDefinition? palette,
+  }) {
+    final resolvedPalette =
+        palette ?? resolveCoursePalette(settings.paletteScheme);
+    final customBg = settings.backgroundColor;
+    return WeekWidgetPrefs(
+      opacity: settings.widgetWeekOpacity,
+      widgetOpacity: settings.widgetWeekWidgetOpacity,
+      showWeekend: settings.widgetWeekShowWeekend,
+      showTeacher: settings.widgetShowTeacher,
+      showPeriod: settings.widgetShowPeriod,
+      nodesPerDay: settings.nodesPerDay,
+      weekStartsSunday: settings.weekStartsSunday,
+      showGridLines: settings.showGridLines && !resolvedPalette.useWakeupStyle,
+      headerTextSize: settings.headerTextSize,
+      fontScale: settings.fontScale,
+      cellTextColor: settings.cellTextColor,
+      paletteScheme: coursePaletteSchemeOf(settings.paletteScheme),
+      backgroundColor: customBg ?? resolvedPalette.backgroundColor,
+      backgroundGradientEndColor: customBg == null
+          ? resolvedPalette.backgroundGradientEndColor
+          : null,
+      darkBackgroundColor: customBg == null
+          ? resolvedPalette.darkBackgroundColor
+          : null,
+      useWakeupStyle: resolvedPalette.useWakeupStyle,
+    );
+  }
 
   /// 课程格底色不透明度 30–100。
   final int opacity;
@@ -78,18 +97,78 @@ class WeekWidgetPrefs {
   final CellFontScale fontScale;
   final CellTextColorMode cellTextColor;
   final CoursePaletteScheme paletteScheme;
+  final int? backgroundColor;
+  final int? backgroundGradientEndColor;
+  final int? darkBackgroundColor;
+  final bool useWakeupStyle;
 
   double get componentAlpha => widgetOpacity.clamp(30, 100) / 100;
 
+  /// 解析当前明暗下的卡片背景规格（用于周组件预览与真半透明课程块）。
+  TimetableBackgroundSpec resolveBackgroundSpec(Brightness brightness) {
+    final syntheticPalette = CoursePaletteDefinition(
+      id: useWakeupStyle ? kWakeupCoursePaletteId : kDefaultCoursePaletteId,
+      name: '',
+      colors: kSoftPaletteColors,
+      backgroundColor: backgroundColor,
+      backgroundGradientEndColor: backgroundGradientEndColor,
+      darkBackgroundColor: darkBackgroundColor,
+      useWakeupStyle: useWakeupStyle,
+    );
+    return TimetableTheme.resolveBackground(
+      brightness: brightness,
+      settings: TimetableSettings(
+        cellOpacity: opacity,
+        cellTextColor: cellTextColor,
+      ),
+      palette: syntheticPalette,
+    );
+  }
+
   /// 卡片底色和网格、表头等框架共用组件 alpha；课程配色独立。
-  Color background(TimetableColors colors) => componentColor(colors.surface);
+  Color background(TimetableColors colors) {
+    if (backgroundColor == null) return componentColor(colors.surface);
+    final spec = resolveBackgroundSpec(colors.brightness);
+    return componentColor(spec.topColor);
+  }
+
+  BoxDecoration backgroundDecoration(TimetableColors colors) {
+    if (backgroundColor == null) {
+      return BoxDecoration(color: componentColor(colors.surface));
+    }
+    final spec = resolveBackgroundSpec(colors.brightness);
+    if (spec.bottomColor != null) {
+      return BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            componentColor(spec.topColor),
+            componentColor(spec.bottomColor!),
+          ],
+        ),
+      );
+    }
+    return BoxDecoration(color: componentColor(spec.topColor));
+  }
+
   Color componentColor(Color color) =>
       color.withValues(alpha: color.a * componentAlpha);
 
   /// 网格线与桌面一致按组件 alpha 显示，非线条区域不着色。
-  Color gridLine(TimetableColors colors) => componentColor(
-    colors.isDark ? kWeekWidgetGridDark : kWeekWidgetGridLight,
-  );
+  Color gridLine(TimetableColors colors) {
+    if (backgroundColor == null) {
+      return componentColor(
+        colors.isDark ? kWeekWidgetGridDark : kWeekWidgetGridLight,
+      );
+    }
+    final spec = resolveBackgroundSpec(colors.brightness);
+    return componentColor(
+      spec.useWakeupStyle
+          ? spec.titleText.withValues(alpha: 0.08)
+          : spec.divider,
+    );
+  }
 
   /// 写入 payload 的 week.prefs。
   Map<String, Object> toJson() => {
@@ -104,6 +183,10 @@ class WeekWidgetPrefs {
     'showGridLines': showGridLines,
     'headerTextSize': headerTextSize,
     'fontScale': fontScale.factor,
+    'backgroundColor': ?backgroundColor,
+    'backgroundGradientEndColor': ?backgroundGradientEndColor,
+    'darkBackgroundColor': ?darkBackgroundColor,
+    if (useWakeupStyle) 'useWakeupStyle': true,
   };
 }
 
@@ -531,7 +614,36 @@ Map<String, Object?> buildWeekWidgetPayload({
 
 Map<String, Object?> _weekItem(NotifyClass item, WeekWidgetPrefs prefs) {
   final (light, dark) = _weekItemPairs(item, prefs.paletteScheme);
-  CourseColorPair resolve(CourseColorPair pair, {required bool dark}) {
+  final lightSpec = prefs.backgroundColor != null
+      ? prefs.resolveBackgroundSpec(Brightness.light)
+      : null;
+  final darkSpec = prefs.backgroundColor != null
+      ? prefs.resolveBackgroundSpec(Brightness.dark)
+      : null;
+  CourseColorPair resolve(
+    CourseColorPair pair, {
+    required bool dark,
+    TimetableBackgroundSpec? bgSpec,
+  }) {
+    if (bgSpec != null) {
+      final isExam = item.kind == WidgetItemKind.exam;
+      final bg = isExam && !bgSpec.useWakeupStyle
+          ? pair.bg
+          : bgSpec.resolveCellBg(pair.bg);
+      final preferred =
+          item.kind == WidgetItemKind.course &&
+              item.barColor == item.barColorDark
+          ? TimetableTheme.userCoursePair(bg.withValues(alpha: 1)).fg
+          : pair.fg;
+      final fg = isExam
+          ? bgSpec.resolveCellFg(
+              pair.bg,
+              TimetableTheme.examText,
+              prefs.cellTextColor,
+            )
+          : bgSpec.resolveCellFg(pair.bg, preferred, prefs.cellTextColor);
+      return CourseColorPair(bg, fg);
+    }
     final bg = item.kind == WidgetItemKind.exam
         ? pair.bg
         : TimetableTheme.blendCellBg(pair.bg, prefs.opacity, dark: dark);
@@ -548,8 +660,8 @@ Map<String, Object?> _weekItem(NotifyClass item, WeekWidgetPrefs prefs) {
     );
   }
 
-  final lightCell = resolve(light, dark: false);
-  final darkCell = resolve(dark, dark: true);
+  final lightCell = resolve(light, dark: false, bgSpec: lightSpec);
+  final darkCell = resolve(dark, dark: true, bgSpec: darkSpec);
   return {
     'courseId': item.courseId,
     'name': item.name,

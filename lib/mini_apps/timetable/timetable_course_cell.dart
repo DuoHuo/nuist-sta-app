@@ -177,23 +177,61 @@ class CourseCell extends StatelessWidget {
     // 深色（item 12）：同色相「深底浅字」（[TimetableTheme.coursePair]），显示时换算；
     // 不透明度往 #121316 混；非本周格取上游 [TimetableColors.dark] 的 offWeek*。
     final colors = TimetableTheme.colorsOf(context);
-    // item 9：用户自选色优先（[coursePairFor]）；选色预览可 [pairOverride]。
+    final effectivePalette = settingsOverride == null
+        ? ctl.activePalette
+        : ctl.paletteForScheme(settings.paletteScheme);
+    final bgSpec =
+        (settingsOverride == null
+            ? TimetableBackgroundScope.maybeOf(context)
+            : null) ??
+        TimetableTheme.resolveBackground(
+          brightness: colors.brightness,
+          settings: settings,
+          palette: effectivePalette,
+        );
+    final userColor = ctl.userColorOf(cell.course);
+    // item 9：用户自选色优先；预览切换色卡时使用预览色卡计算色对。
     final pair =
-        pairOverride ?? coursePairFor(ctl, cell.course, dark: colors.isDark);
+        pairOverride ??
+        (userColor != null
+            ? TimetableTheme.userCoursePair(
+                Color(userColor),
+                dark: bgSpec.isDarkSurface,
+              )
+            : TimetableTheme.resolveCoursePair(
+                ctl.colorIndexOf(cell.course),
+                effectivePalette,
+                dark: bgSpec.isDarkSurface,
+              ));
+    final isWakeupOffWeek = !active && bgSpec.useWakeupStyle;
     final bg = active
-        ? TimetableTheme.blendCellBg(
-            pair.bg,
-            settings.cellOpacity,
-            dark: colors.isDark,
-          )
-        : colors.offWeekBg;
-    // item 14：白字 / 黑字强制；非本周格仍用 offWeekText。
+        ? bgSpec.resolveCellBg(pair.bg)
+        : (isWakeupOffWeek
+              ? bgSpec.resolveCellBg(pair.bg, alphaScale: 0.5)
+              : colors.offWeekBg);
+    // item 14：白字 / 黑字强制；WakeUp 非本周格等比透明淡化，其余非本周格仍用 offWeekText。
     final fg = active
-        ? TimetableTheme.cellTextFor(
-            TimetableTheme.readableCellText(bg, pair.fg),
-            settings.cellTextColor,
-          )
-        : colors.offWeekText;
+        ? bgSpec.resolveCellFg(pair.bg, pair.fg, settings.cellTextColor)
+        : (isWakeupOffWeek
+              ? bgSpec.resolveCellFg(
+                  pair.bg,
+                  pair.fg,
+                  settings.cellTextColor,
+                  alphaScale: 0.5,
+                )
+              : colors.offWeekText);
+    final Color? borderColor = !active && !isWakeupOffWeek
+        ? colors.offWeekBorder
+        : (bgSpec.cellBorderColor != null && bgSpec.cellBorderWidth > 0
+              ? (isWakeupOffWeek
+                    ? bgSpec.cellBorderColor!.withValues(
+                        alpha: bgSpec.cellBorderColor!.a * 0.5,
+                      )
+                    : bgSpec.cellBorderColor!)
+              : null);
+    final double borderWidth = !active && !isWakeupOffWeek
+        ? TimetableTheme.offWeekBorderWidth
+        : bgSpec.cellBorderWidth;
     final (:showParity, :parity) = _effectiveParity();
     final stacked = stackCount > 1;
     final showOffWeek = !active;
@@ -229,6 +267,8 @@ class CourseCell extends StatelessWidget {
                       active: active,
                       colors: colors,
                       fg: fg,
+                      borderColor: borderColor,
+                      borderWidth: borderWidth,
                       stacked: stacked,
                       effectiveStackLabel: effectiveStackLabel,
                       showOffWeek: showOffWeek,
@@ -246,6 +286,8 @@ class CourseCell extends StatelessWidget {
                       active: active,
                       colors: colors,
                       fg: fg,
+                      borderColor: borderColor,
+                      borderWidth: borderWidth,
                       stacked: stacked,
                       effectiveStackLabel: effectiveStackLabel,
                       showOffWeek: showOffWeek,
@@ -268,6 +310,8 @@ class CourseCell extends StatelessWidget {
     required bool active,
     required TimetableColors colors,
     required Color fg,
+    required Color? borderColor,
+    required double borderWidth,
     required bool stacked,
     required String effectiveStackLabel,
     required bool showOffWeek,
@@ -299,19 +343,19 @@ class CourseCell extends StatelessWidget {
 
     return Stack(
       children: [
-        // 非本周描边画在内容之上的覆盖层：不占布局，课名/胶囊位置
-        // 与本周格完全一致（Ink 的 border 会把内容内缩 1px）。
-        if (!active)
+        // 描边画在内容之上的覆盖层：不占布局，课名/胶囊位置与本周格完全一致。
+        if (borderColor != null && borderWidth > 0)
           Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
-                key: const Key('course_cell_off_week_border'),
+                key: Key(
+                  active
+                      ? 'course_cell_wakeup_border'
+                      : 'course_cell_off_week_border',
+                ),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(radius),
-                  border: Border.all(
-                    color: colors.offWeekBorder,
-                    width: TimetableTheme.offWeekBorderWidth,
-                  ),
+                  border: Border.all(color: borderColor, width: borderWidth),
                 ),
               ),
             ),

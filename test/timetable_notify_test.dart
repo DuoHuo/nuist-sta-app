@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_colors.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_import_models.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
@@ -1159,6 +1160,52 @@ void main() {
         service.classesOn(DateTime(2026, 9, 9)).single.end,
         DateTime(2026, 9, 9, 9, 30),
       );
+    });
+
+    test('WakeUp 主题与自定义背景同步到桌面小组件 payload 和 week.prefs', () {
+      c.debugSetSnapshot(
+        TimetableSnapshot(
+          courses: const [
+            Course(
+              id: 'c1',
+              name: '高等数学',
+              slots: [
+                CourseSlot(day: 1, startNode: 1, endNode: 2, weeks: '11'),
+              ],
+            ),
+          ],
+          periods: TimetableController.defaultPeriods(),
+          syncedAt: mon2,
+          settings: TimetableSettings(
+            termStartDate: termStart,
+            paletteScheme: 'wakeup',
+            cellOpacity: 50,
+            widgetWeekOpacity: 50,
+          ),
+        ),
+      );
+      final payload = svc(_FakeBridge()).currentWidgetPayload();
+      final theme = payload['widgetTheme'] as Map<Object?, Object?>;
+      expect(theme['bgLight'], kWakeupLightBgTopColor);
+      expect(theme['bgLightEnd'], kWakeupLightBgBottomColor);
+      expect(theme['bgDark'], kWakeupDarkBgColor);
+      expect(theme['useWakeupStyle'], isTrue);
+      final weekPrefs = (payload['week'] as Map)['prefs'] as Map;
+      expect(weekPrefs['backgroundColor'], kWakeupLightBgTopColor);
+      expect(
+        weekPrefs['backgroundGradientEndColor'],
+        kWakeupLightBgBottomColor,
+      );
+      expect(weekPrefs['darkBackgroundColor'], kWakeupDarkBgColor);
+      expect(weekPrefs['useWakeupStyle'], isTrue);
+      final weeks = (payload['week'] as Map)['weeks'] as List;
+      final days = (weeks.first as Map)['days'] as List;
+      final item = ((days.first as Map)['items'] as List).first as Map;
+      expect(
+        ((item['cellColor'] as int) >> 24) & 0xFF,
+        inInclusiveRange(127, 128),
+      );
+      expect(item['textColor'], 0xFFFFFFFF);
     });
 
     test('课程类型覆盖同步用于小组件名称与实际结束时间', () {

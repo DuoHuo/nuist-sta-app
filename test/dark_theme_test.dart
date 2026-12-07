@@ -247,8 +247,9 @@ void _timetablePaletteTests() {
         greaterThanOrEqualTo(4.5),
       );
       for (final scheme in CoursePaletteScheme.values) {
+        final expectedLength = kPaletteLightBgArgb[scheme]!.length;
         final pairs = TimetableTheme.pairsOf(scheme);
-        expect(pairs.length, 16);
+        expect(pairs.length, expectedLength);
         for (final p in pairs) {
           expect(p.bg, isNot(TimetableTheme.offWeekBg), reason: '$scheme');
           expect(p.fg, isNot(TimetableTheme.offWeekText), reason: '$scheme');

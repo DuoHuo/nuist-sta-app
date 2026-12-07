@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/colors.dart';
 import 'timetable_colors.dart';
@@ -210,11 +211,155 @@ abstract final class TimetableTheme {
   }) => dark ? darkCoursePairFromLight(lightBg) : lightCoursePair(lightBg);
 
   /// 指定色卡定义 + 色号 → 当前明暗下的（底色, 文字色）。
+  ///
+  /// WakeUp 风格色卡保留高饱和原色与纯白字（`courseTextColor = #FFFFFFFF`）；
+  /// 普通色卡在深色模式下按感知明度压暗并生成高对比度同系浅字。
   static CourseColorPair resolveCoursePair(
     int index,
     CoursePaletteDefinition palette, {
     bool dark = false,
-  }) => pairFromLightColor(Color(palette.argbAt(index)), dark: dark);
+  }) {
+    final base = Color(palette.argbAt(index));
+    if (palette.useWakeupStyle) {
+      return CourseColorPair(base.withValues(alpha: 1), forcedWhiteText);
+    }
+    return pairFromLightColor(base, dark: dark);
+  }
+
+  /// 将浅色自定义课表背景自动压暗为适配深色模式的柔和低亮度底色。
+  static Color autoDarkBackgroundColor(Color lightBg) {
+    final hsl = HSLColor.fromColor(lightBg.withValues(alpha: 1));
+    final darkL = hsl.lightness > 0.22
+        ? (0.105 + (hsl.lightness - 0.22) * 0.045).clamp(0.105, 0.14)
+        : hsl.lightness.clamp(0.06, 0.16);
+    final darkS = hsl.saturation < 0.08
+        ? hsl.saturation
+        : (hsl.saturation * 0.42).clamp(0.08, 0.35);
+    return HSLColor.fromAHSL(1.0, hsl.hue, darkS, darkL).toColor();
+  }
+
+  /// 综合系统明暗、用户自定义背景与当前色卡，解析完整的课表背景与渲染规格。
+  static TimetableBackgroundSpec resolveBackground({
+    required Brightness brightness,
+    required TimetableSettings settings,
+    required CoursePaletteDefinition palette,
+    int? overrideOpacity,
+  }) {
+    final isSystemDark = brightness == Brightness.dark;
+    final customArgb = settings.backgroundColor;
+    final paletteLightArgb = palette.backgroundColor;
+
+    late final bool hasCustomBackground;
+    late final Color topColor;
+    Color? bottomColor;
+
+    if (customArgb != null) {
+      hasCustomBackground = true;
+      final light = Color(customArgb | 0xFF000000);
+      topColor = isSystemDark ? autoDarkBackgroundColor(light) : light;
+    } else if (paletteLightArgb != null) {
+      hasCustomBackground = true;
+      if (isSystemDark) {
+        topColor = palette.darkBackgroundColor != null
+            ? Color(palette.darkBackgroundColor! | 0xFF000000)
+            : autoDarkBackgroundColor(Color(paletteLightArgb | 0xFF000000));
+      } else {
+        topColor = Color(paletteLightArgb | 0xFF000000);
+        if (palette.backgroundGradientEndColor != null) {
+          bottomColor = Color(palette.backgroundGradientEndColor! | 0xFF000000);
+        }
+      }
+    } else {
+      hasCustomBackground = false;
+      topColor = isSystemDark ? pageBgDark : pageBg;
+    }
+
+    final representativeBg = bottomColor != null
+        ? Color.lerp(topColor, bottomColor, 0.5)!
+        : topColor;
+    final isDarkSurface = representativeBg.computeLuminance() < 0.35;
+    final topIsDark = topColor.computeLuminance() < 0.35;
+    final useWakeupStyle = palette.useWakeupStyle;
+    final rawOpacity =
+        overrideOpacity ??
+        (!settings.cellOpacityCustomized && palette.defaultCellOpacity != null
+            ? palette.defaultCellOpacity!
+            : settings.cellOpacity);
+    final opacity = rawOpacity.clamp(30, 100);
+    final showGridLines = settings.showGridLines && !useWakeupStyle;
+    final useTrueAlpha = opacity < 100 || hasCustomBackground;
+
+    final Color effectiveTitle;
+    final Color effectiveLabel;
+    final Color effectiveHint;
+    final Color effectiveDivider;
+    if (!hasCustomBackground) {
+      effectiveTitle = isDarkSurface ? titleTextDark : titleText;
+      effectiveLabel = isDarkSurface ? labelTextDark : labelText;
+      effectiveHint = isDarkSurface ? hintDark : hint;
+      effectiveDivider = isDarkSurface ? dividerDark : divider;
+    } else if (useWakeupStyle) {
+      effectiveTitle = isDarkSurface ? Colors.white : Colors.black;
+      effectiveLabel = effectiveTitle.withValues(alpha: 0.72);
+      effectiveHint = effectiveTitle.withValues(alpha: 0.56);
+      effectiveDivider = effectiveTitle.withValues(
+        alpha: isDarkSurface ? 0.14 : 0.10,
+      );
+    } else {
+      effectiveTitle = isDarkSurface
+          ? const Color(0xFFF2F3F5)
+          : const Color(0xFF171A1F);
+      effectiveLabel = isDarkSurface
+          ? const Color(0xFFD0D5DD)
+          : const Color(0xFF3E4451);
+      effectiveHint = effectiveTitle.withValues(alpha: 0.62);
+      effectiveDivider = effectiveTitle.withValues(
+        alpha: isDarkSurface ? 0.14 : 0.10,
+      );
+    }
+
+    final Color todayWeekday;
+    final Color todayBadgeBg;
+    final Color todayBadgeFg;
+    if (useWakeupStyle) {
+      todayWeekday = effectiveTitle;
+      todayBadgeBg = effectiveTitle.withValues(alpha: 199 / 255.0);
+      todayBadgeFg = isDarkSurface ? const Color(0xFF1C1E24) : Colors.white;
+    } else {
+      final candidateAccent = isDarkSurface ? accentDark : accent;
+      todayWeekday = hasCustomBackground
+          ? readableCellText(topColor, candidateAccent)
+          : candidateAccent;
+      todayBadgeBg = Colors.transparent;
+      todayBadgeFg = todayWeekday;
+    }
+
+    return TimetableBackgroundSpec(
+      hasCustomBackground: hasCustomBackground,
+      topColor: topColor,
+      bottomColor: bottomColor,
+      representativeBg: representativeBg,
+      isDarkSurface: isDarkSurface,
+      topIsDark: topIsDark,
+      useWakeupStyle: useWakeupStyle,
+      useTrueAlpha: useTrueAlpha,
+      showGridLines: showGridLines,
+      effectiveOpacity: opacity,
+      titleText: effectiveTitle,
+      labelText: effectiveLabel,
+      hint: effectiveHint,
+      divider: effectiveDivider,
+      todayWeekdayText: todayWeekday,
+      todayBadgeBg: todayBadgeBg,
+      todayBadgeText: todayBadgeFg,
+      nonTodayHeaderAlpha: useWakeupStyle ? 0.32 : 1.0,
+      periodTimeAlpha: useWakeupStyle ? 0.56 : 1.0,
+      cellBorderColor: useWakeupStyle
+          ? const Color(kWakeupCellStrokeColor)
+          : null,
+      cellBorderWidth: useWakeupStyle ? 1.0 : 0.0,
+    );
+  }
 
   /// 内置方案色号 → 当前明暗下的（底色, 文字色），均由浅色底色实时计算。
   static CourseColorPair coursePair(
@@ -408,12 +553,6 @@ abstract final class TimetableTheme {
     }
 
     final opaque = preferred.withValues(alpha: 1);
-    // 实底白字卡片（如 WakeUp 风格）在底色仍偏深/饱和时保留纯白字；
-    // 仅当不透明度调得很低导致底色泛白（亮度 > 0.45）时才自动切深字保底。
-    if (opaque.toARGB32() == forcedWhiteText.toARGB32() &&
-        bgLuminance <= 0.45) {
-      return forcedWhiteText;
-    }
     if (contrast(opaque) >= minContrast) return opaque;
     const black = Color(0xFF000000);
     final target = contrast(black) >= contrast(forcedWhiteText)
@@ -856,6 +995,165 @@ class CourseColorPair {
 
   final Color bg;
   final Color fg;
+}
+
+/// 课表页与预览通用的背景/前景色及单元格叠加规格。
+@immutable
+class TimetableBackgroundSpec {
+  const TimetableBackgroundSpec({
+    required this.hasCustomBackground,
+    required this.topColor,
+    required this.bottomColor,
+    required this.representativeBg,
+    required this.isDarkSurface,
+    required this.topIsDark,
+    required this.useWakeupStyle,
+    required this.useTrueAlpha,
+    required this.showGridLines,
+    required this.effectiveOpacity,
+    required this.titleText,
+    required this.labelText,
+    required this.hint,
+    required this.divider,
+    required this.todayWeekdayText,
+    required this.todayBadgeBg,
+    required this.todayBadgeText,
+    required this.nonTodayHeaderAlpha,
+    required this.periodTimeAlpha,
+    this.cellBorderColor,
+    this.cellBorderWidth = 0,
+  });
+
+  final bool hasCustomBackground;
+  final Color topColor;
+  final Color? bottomColor;
+  final Color representativeBg;
+  final bool isDarkSurface;
+  final bool topIsDark;
+  final bool useWakeupStyle;
+  final bool useTrueAlpha;
+  final bool showGridLines;
+  final int effectiveOpacity;
+  final Color titleText;
+  final Color labelText;
+  final Color hint;
+  final Color divider;
+  final Color todayWeekdayText;
+  final Color todayBadgeBg;
+  final Color todayBadgeText;
+  final double nonTodayHeaderAlpha;
+  final double periodTimeAlpha;
+  final Color? cellBorderColor;
+  final double cellBorderWidth;
+
+  bool get hasGradient => bottomColor != null;
+
+  BoxDecoration get backgroundDecoration => bottomColor != null
+      ? BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [topColor, bottomColor!],
+          ),
+        )
+      : BoxDecoration(color: topColor);
+
+  SystemUiOverlayStyle get statusBarStyle => SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: topIsDark ? Brightness.light : Brightness.dark,
+    statusBarBrightness: topIsDark ? Brightness.dark : Brightness.light,
+  );
+
+  /// 解析当前课程/日程格的背景底色：真半透明叠加或传统不透明混合。
+  Color resolveCellBg(Color baseBg, {double alphaScale = 1.0}) {
+    final alpha = (effectiveOpacity / 100.0 * alphaScale).clamp(0.0, 1.0);
+    if (useTrueAlpha) return baseBg.withValues(alpha: alpha);
+    final mixed = TimetableTheme.blendCellBg(
+      baseBg,
+      effectiveOpacity,
+      dark: isDarkSurface,
+    );
+    return alphaScale < 1.0 ? mixed.withValues(alpha: alphaScale) : mixed;
+  }
+
+  /// 解析当前课程/日程格的文字颜色（WakeUp 保留白字，其余确保对比度）。
+  Color resolveCellFg(
+    Color baseBg,
+    Color defaultFg,
+    CellTextColorMode mode, {
+    double alphaScale = 1.0,
+  }) {
+    final Color base;
+    if (mode != CellTextColorMode.auto) {
+      base = TimetableTheme.cellTextFor(defaultFg, mode);
+    } else if (useWakeupStyle) {
+      base = TimetableTheme.forcedWhiteText;
+    } else if (useTrueAlpha) {
+      final composited = Color.alphaBlend(
+        baseBg.withValues(alpha: effectiveOpacity / 100.0),
+        representativeBg,
+      );
+      base = TimetableTheme.readableCellText(composited, defaultFg);
+    } else {
+      final mixed = TimetableTheme.blendCellBg(
+        baseBg,
+        effectiveOpacity,
+        dark: isDarkSurface,
+      );
+      base = TimetableTheme.readableCellText(mixed, defaultFg);
+    }
+    return alphaScale < 1.0
+        ? base.withValues(alpha: alphaScale.clamp(0.0, 1.0))
+        : base;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TimetableBackgroundSpec &&
+          hasCustomBackground == other.hasCustomBackground &&
+          topColor == other.topColor &&
+          bottomColor == other.bottomColor &&
+          isDarkSurface == other.isDarkSurface &&
+          useWakeupStyle == other.useWakeupStyle &&
+          useTrueAlpha == other.useTrueAlpha &&
+          showGridLines == other.showGridLines &&
+          effectiveOpacity == other.effectiveOpacity &&
+          cellBorderColor == other.cellBorderColor &&
+          cellBorderWidth == other.cellBorderWidth;
+
+  @override
+  int get hashCode => Object.hash(
+    hasCustomBackground,
+    topColor,
+    bottomColor,
+    isDarkSurface,
+    useWakeupStyle,
+    useTrueAlpha,
+    showGridLines,
+    effectiveOpacity,
+    cellBorderColor,
+    cellBorderWidth,
+  );
+}
+
+/// 向子孙组件（顶栏、周网格、课程格、日程格）提供已解析的课表背景与前景色配置。
+class TimetableBackgroundScope extends InheritedWidget {
+  const TimetableBackgroundScope({
+    super.key,
+    required this.spec,
+    required super.child,
+  });
+
+  final TimetableBackgroundSpec spec;
+
+  static TimetableBackgroundSpec? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<TimetableBackgroundScope>()
+      ?.spec;
+
+  @override
+  bool updateShouldNotify(TimetableBackgroundScope oldWidget) =>
+      oldWidget.spec != spec;
 }
 
 /// 课表 chrome（页面底色、表头、文字、分隔线、非本周格）的一套配色。

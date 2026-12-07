@@ -22,7 +22,7 @@ class TimetableAppearancePage extends StatefulWidget {
 
   static const int opacityMin = 30;
   static const int opacityMax = 100;
-  static const int opacityStep = 10;
+  static const int opacityStep = 5;
 
   static const cellTextColorLabels = {
     CellTextColorMode.auto: '自动',
@@ -93,6 +93,42 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
       }) ==
       true;
 
+  Future<void> _pickBackgroundColor(BuildContext context) async {
+    final palette = _c.activePalette;
+    final defaultBg = Color(
+      palette.backgroundColor ?? TimetableTheme.pageBg.toARGB32(),
+    );
+    final current = Color(
+      _c.settings.backgroundColor ??
+          palette.backgroundColor ??
+          TimetableTheme.pageBg.toARGB32(),
+    );
+    await showTimetableColorPicker(
+      context,
+      current: current,
+      defaultColor: defaultBg,
+      previewTitle: '课表背景预览',
+      showReset: _c.settings.backgroundColor != null,
+      forBackground: true,
+      title: '课表背景颜色',
+      onSave: (pick) async {
+        if (pick.reset) {
+          if (_c.settings.backgroundColor == null) return true;
+          await _c.updateSettings(
+            _c.settingsForEditing.copyWith(clearBackgroundColor: true),
+          );
+          return true;
+        }
+        final argb = pick.color!.toARGB32() | 0xFF000000;
+        if (argb == _c.settings.backgroundColor) return true;
+        await _c.updateSettings(
+          _c.settingsForEditing.copyWith(backgroundColor: argb),
+        );
+        return true;
+      },
+    );
+  }
+
   Future<void> _pickExamColor(BuildContext context) async {
     await showTimetableColorPicker(
       context,
@@ -150,11 +186,21 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
           final s = c.settings;
           final previewSettings = s.copyWith(
             cellOpacity: _draftOpacity ?? s.cellOpacity,
+            cellOpacityCustomized:
+                _draftOpacity != null || s.cellOpacityCustomized,
             headerTextSize: _draftHeaderSize ?? s.headerTextSize,
             periodHeight: _draftPeriodHeight ?? s.periodHeight,
           );
           final colors = TimetableTheme.colorsOf(context);
-          final opacity = previewSettings.cellOpacity.clamp(
+          final previewPalette = c.paletteForScheme(
+            previewSettings.paletteScheme,
+          );
+          final previewBgSpec = TimetableTheme.resolveBackground(
+            brightness: colors.brightness,
+            settings: previewSettings,
+            palette: previewPalette,
+          );
+          final opacity = previewBgSpec.effectiveOpacity.clamp(
             TimetableAppearancePage.opacityMin,
             TimetableAppearancePage.opacityMax,
           );
@@ -249,43 +295,46 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                           ),
                           child: Material(
                             key: const Key('tt_appearance_preview'),
-                            color: colors.surface,
+                            color: Colors.transparent,
                             borderRadius: BorderRadius.circular(
                               TimetableTheme.cardRadius,
                             ),
                             clipBehavior: Clip.antiAlias,
-                            child: pc == null
-                                ? const SizedBox.shrink()
-                                // 只在外层限制字号：选色键盘逐帧改变视图内边距时，
-                                // 仅重建这层 MediaQuery，不重建预览周网格。
-                                : MediaQuery.withClampedTextScaling(
-                                    maxScaleFactor: 1.3,
-                                    child: PageView.builder(
-                                      key: const Key(
-                                        'tt_appearance_preview_pager',
+                            child: DecoratedBox(
+                              decoration: previewBgSpec.backgroundDecoration,
+                              child: pc == null
+                                  ? const SizedBox.shrink()
+                                  // 只在外层限制字号：选色键盘逐帧改变视图内边距时，
+                                  // 仅重建这层 MediaQuery，不重建预览周网格。
+                                  : MediaQuery.withClampedTextScaling(
+                                      maxScaleFactor: 1.3,
+                                      child: PageView.builder(
+                                        key: const Key(
+                                          'tt_appearance_preview_pager',
+                                        ),
+                                        controller: pc,
+                                        itemCount: total,
+                                        onPageChanged: _onPreviewPageChanged,
+                                        itemBuilder: (context, index) {
+                                          final week = index + 1;
+                                          return WeekGrid(
+                                            key: week == _previewWeek
+                                                ? const Key(
+                                                    'tt_appearance_preview_grid',
+                                                  )
+                                                : ValueKey(
+                                                    'tt_appearance_preview_grid_$week',
+                                                  ),
+                                            week: week,
+                                            controller: c,
+                                            settingsOverride: previewSettings,
+                                            enableDrag: false,
+                                            previewMode: true,
+                                          );
+                                        },
                                       ),
-                                      controller: pc,
-                                      itemCount: total,
-                                      onPageChanged: _onPreviewPageChanged,
-                                      itemBuilder: (context, index) {
-                                        final week = index + 1;
-                                        return WeekGrid(
-                                          key: week == _previewWeek
-                                              ? const Key(
-                                                  'tt_appearance_preview_grid',
-                                                )
-                                              : ValueKey(
-                                                  'tt_appearance_preview_grid_$week',
-                                                ),
-                                          week: week,
-                                          controller: c,
-                                          settingsOverride: previewSettings,
-                                          enableDrag: false,
-                                          previewMode: true,
-                                        );
-                                      },
                                     ),
-                                  ),
+                            ),
                           ),
                         ),
                       ),
@@ -311,6 +360,68 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                                       builder: (_) =>
                                           TimetablePalettePage(controller: c),
                                     ),
+                                  ),
+                                ),
+                                TimetableSettingsRow(
+                                  key: const Key(
+                                    'tt_settings_background_color',
+                                  ),
+                                  title: '课表背景',
+                                  onTap: () => _pickBackgroundColor(context),
+                                  showChevron: true,
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        s.backgroundColor != null
+                                            ? '自定义'
+                                            : (c
+                                                          .activePalette
+                                                          .backgroundColor !=
+                                                      null
+                                                  ? '跟随方案'
+                                                  : '默认'),
+                                        style: TimetableTheme.captionStyle(
+                                          color: colors.hint,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      ExcludeSemantics(
+                                        child: Container(
+                                          key: const Key(
+                                            'tt_settings_background_color_swatch',
+                                          ),
+                                          width: 18,
+                                          height: 18,
+                                          decoration: BoxDecoration(
+                                            gradient:
+                                                previewBgSpec.bottomColor !=
+                                                    null
+                                                ? LinearGradient(
+                                                    begin: Alignment.topCenter,
+                                                    end: Alignment.bottomCenter,
+                                                    colors: [
+                                                      previewBgSpec.topColor,
+                                                      previewBgSpec
+                                                          .bottomColor!,
+                                                    ],
+                                                  )
+                                                : null,
+                                            color:
+                                                previewBgSpec.bottomColor ==
+                                                    null
+                                                ? previewBgSpec.topColor
+                                                : null,
+                                            borderRadius: BorderRadius.circular(
+                                              4,
+                                            ),
+                                            border: Border.all(
+                                              color: colors.divider,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                                 TimetableSettingsChoiceRow<CellTextColorMode>(
@@ -358,9 +469,21 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                                     },
                                     onChangeEnd: (v) async {
                                       final next = v.round();
-                                      if (next != c.settings.cellOpacity) {
+                                      final currentEffective =
+                                          !c.settings.cellOpacityCustomized &&
+                                              c
+                                                      .activePalette
+                                                      .defaultCellOpacity !=
+                                                  null
+                                          ? c.activePalette.defaultCellOpacity!
+                                          : c.settings.cellOpacity;
+                                      if (next != currentEffective ||
+                                          !c.settings.cellOpacityCustomized) {
                                         await _update(
-                                          (x) => x.copyWith(cellOpacity: next),
+                                          (x) => x.copyWith(
+                                            cellOpacity: next,
+                                            cellOpacityCustomized: true,
+                                          ),
                                         );
                                       }
                                       if (mounted && _draftOpacity == next) {
@@ -647,9 +770,21 @@ class TimetablePalettePage extends StatelessWidget {
     String id,
   ) async {
     if (c.settings.paletteScheme == id) return;
+    final nextPalette = resolveCoursePalette(id, c.customPalettes);
+    final s = c.settingsForEditing;
+    final nextOpacity = nextPalette.defaultCellOpacity ?? 100;
     await withTimetablePersistenceFeedback(
       context,
-      () => c.updateSettings(c.settingsForEditing.copyWith(paletteScheme: id)),
+      () => c.updateSettings(
+        s.copyWith(
+          paletteScheme: id,
+          cellOpacity: nextOpacity,
+          cellOpacityCustomized: false,
+          showGridLines: !nextPalette.useWakeupStyle,
+          widgetWeekOpacity: nextOpacity,
+          clearBackgroundColor: nextPalette.backgroundColor != null,
+        ),
+      ),
     );
   }
 
@@ -744,7 +879,9 @@ class TimetablePalettePage extends StatelessWidget {
                     TimetableSettingsRow(
                       key: Key('tt_palette_${item.id}'),
                       title: item.name,
-                      subtitle: '${item.length} 色',
+                      subtitle: item.backgroundColor != null
+                          ? '${item.length} 色 · 含配套背景'
+                          : '${item.length} 色',
                       onTap: () => _selectPalette(context, c, item.id),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,

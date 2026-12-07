@@ -292,6 +292,19 @@ class _WeekGridState extends State<WeekGrid> {
   @override
   Widget build(BuildContext context) {
     final settings = widget.settingsOverride ?? controller.settings;
+    final colors = TimetableTheme.colorsOf(context);
+    final effectivePalette = controller.paletteForScheme(
+      settings.paletteScheme,
+    );
+    final bgSpec =
+        (widget.settingsOverride == null
+            ? TimetableBackgroundScope.maybeOf(context)
+            : null) ??
+        TimetableTheme.resolveBackground(
+          brightness: colors.brightness,
+          settings: settings,
+          palette: effectivePalette,
+        );
     final nodes = settings.nodesPerDay.clamp(1, TimetableTheme.maxNodesPerDay);
     final basePeriodH = settings.periodHeight.clamp(
       TimetableTheme.periodHeightMin,
@@ -348,207 +361,220 @@ class _WeekGridState extends State<WeekGrid> {
         _periodH = periodH;
         _nodes = nodes;
 
-        return Column(
-          children: [
-            SizedBox(
-              height: TimetableTheme.weekHeaderHeight,
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: periodW,
-                    child: Center(
-                      child: Text(
-                        '${controller.monthLabelOf(week)}月',
-                        style: TimetableTheme.microStyle(
-                          color: TimetableTheme.colorsOf(context).hint,
+        return TimetableBackgroundScope(
+          spec: bgSpec,
+          child: Column(
+            children: [
+              SizedBox(
+                height: TimetableTheme.weekHeaderHeight,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: periodW,
+                      child: Center(
+                        child: Text(
+                          '${controller.monthLabelOf(week)}月',
+                          style: TimetableTheme.microStyle(
+                            color: bgSpec.useWakeupStyle
+                                ? bgSpec.titleText
+                                : bgSpec.hint,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  for (var i = 0; i < days.length; i++)
-                    Builder(
-                      builder: (context) {
-                        final date = controller.dateOfColumn(week, days[i]);
-                        // EV-2：与任何节次都不重叠的日程不进网格，在日期下画圆点，
-                        // 点表头列出。
-                        final unplaced = scheduleUnplacedForColumn(
-                          controller,
-                          week,
-                          days[i],
-                        );
-                        final focusHeader =
-                            focusedEvent != null &&
-                            focusedEvent.date.weekday == days[i] &&
-                            scheduleNodeRange(
-                                  controller.periods,
-                                  focusedEvent.start,
-                                  focusedEvent.end,
-                                ) ==
-                                null;
-                        if (focusHeader &&
-                            !unplaced.any((e) => e.id == focusedEvent.id)) {
-                          unplaced.add(focusedEvent);
-                        }
-                        Widget header = _DayHeader(
-                          label: _weekdayLabels[days[i] - 1],
-                          day: date.day,
-                          isToday:
-                              date.year == todayDate.year &&
-                              date.month == todayDate.month &&
-                              date.day == todayDate.day,
-                          headerTextSize: settings.headerTextSize,
-                          dotColor: unplaced.isEmpty
-                              ? null
-                              : scheduleUnplacedDotColor(controller, unplaced),
-                          swapped: controller.isSwappedDate(date),
-                        );
-                        if (!widget.previewMode && unplaced.isNotEmpty) {
-                          header = Semantics(
-                            button: true,
-                            excludeSemantics: true,
-                            label: scheduleUnplacedSemantics(
-                              days[i],
-                              unplaced.length,
-                            ),
-                            child: GestureDetector(
-                              key: ValueKey('day_header_unplaced_${days[i]}'),
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => _showUnplacedSheet(
-                                context,
+                    for (var i = 0; i < days.length; i++)
+                      Builder(
+                        builder: (context) {
+                          final date = controller.dateOfColumn(week, days[i]);
+                          // EV-2：与任何节次都不重叠的日程不进网格，在日期下画圆点，
+                          // 点表头列出。
+                          final unplaced = scheduleUnplacedForColumn(
+                            controller,
+                            week,
+                            days[i],
+                          );
+                          final focusHeader =
+                              focusedEvent != null &&
+                              focusedEvent.date.weekday == days[i] &&
+                              scheduleNodeRange(
+                                    controller.periods,
+                                    focusedEvent.start,
+                                    focusedEvent.end,
+                                  ) ==
+                                  null;
+                          if (focusHeader &&
+                              !unplaced.any((e) => e.id == focusedEvent.id)) {
+                            unplaced.add(focusedEvent);
+                          }
+                          Widget header = _DayHeader(
+                            label: _weekdayLabels[days[i] - 1],
+                            day: date.day,
+                            isToday:
+                                date.year == todayDate.year &&
+                                date.month == todayDate.month &&
+                                date.day == todayDate.day,
+                            headerTextSize: settings.headerTextSize,
+                            dotColor: unplaced.isEmpty
+                                ? null
+                                : scheduleUnplacedDotColor(
+                                    controller,
+                                    unplaced,
+                                  ),
+                            swapped: controller.isSwappedDate(date),
+                          );
+                          if (!widget.previewMode && unplaced.isNotEmpty) {
+                            header = Semantics(
+                              button: true,
+                              excludeSemantics: true,
+                              label: scheduleUnplacedSemantics(
                                 days[i],
-                                unplaced,
+                                unplaced.length,
                               ),
+                              child: GestureDetector(
+                                key: ValueKey('day_header_unplaced_${days[i]}'),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _showUnplacedSheet(
+                                  context,
+                                  days[i],
+                                  unplaced,
+                                ),
+                                child: header,
+                              ),
+                            );
+                          }
+                          // 第 8 条：长按表头整天调课 / 撤销调课。
+                          if (!widget.previewMode) {
+                            header = GestureDetector(
+                              key: ValueKey('day_header_${days[i]}'),
+                              behavior: HitTestBehavior.opaque,
+                              onLongPress: () =>
+                                  showDaySwapSheet(context, controller, date),
                               child: header,
-                            ),
+                            );
+                          } else {
+                            header = KeyedSubtree(
+                              key: ValueKey('day_header_${days[i]}'),
+                              child: header,
+                            );
+                          }
+                          return SizedBox(
+                            width: dayW,
+                            child: focusHeader
+                                ? _FocusedScheduleTarget(
+                                    eventId: focusedEvent.id,
+                                    reveal: widget.revealFocusedEvent,
+                                    onRevealed: widget.onFocusedEventRevealed,
+                                    radius: TimetableTheme.todayHeaderRadius,
+                                    scrollIntoView: false,
+                                    child: header,
+                                  )
+                                : header,
                           );
-                        }
-                        // 第 8 条：长按表头整天调课 / 撤销调课。
-                        if (!widget.previewMode) {
-                          header = GestureDetector(
-                            key: ValueKey('day_header_${days[i]}'),
-                            behavior: HitTestBehavior.opaque,
-                            onLongPress: () =>
-                                showDaySwapSheet(context, controller, date),
-                            child: header,
-                          );
-                        } else {
-                          header = KeyedSubtree(
-                            key: ValueKey('day_header_${days[i]}'),
-                            child: header,
-                          );
-                        }
-                        return SizedBox(
-                          width: dayW,
-                          child: focusHeader
-                              ? _FocusedScheduleTarget(
-                                  eventId: focusedEvent.id,
-                                  reveal: widget.revealFocusedEvent,
-                                  onRevealed: widget.onFocusedEventRevealed,
-                                  radius: TimetableTheme.todayHeaderRadius,
-                                  scrollIntoView: false,
-                                  child: header,
-                                )
-                              : header,
-                        );
-                      },
-                    ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                primary: false,
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: gridH,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(
-                            width: periodW,
-                            height: gridH,
-                            child: Column(
-                              children: [
-                                for (var n = 1; n <= nodes; n++)
-                                  SizedBox(
-                                    height: periodH,
-                                    child: _PeriodLabel(
-                                      node: n,
-                                      period: controller.periodAt(n),
-                                      showTimes: settings.showPeriodTimes,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          Expanded(
-                            child: SizedBox(
-                              height: gridH,
-                              child: Stack(
-                                children: [
-                                  // 网格与浮动格分开记录绘制指令，垂直滚动与跟手位移时复用底层课程光栅化图层。
-                                  Positioned.fill(
-                                    child: RepaintBoundary(
-                                      key: const Key('week_grid_static_layer'),
-                                      child: Stack(
-                                        children: [
-                                          if (settings.showGridLines)
-                                            CustomPaint(
-                                              size: Size(
-                                                dayW * days.length,
-                                                gridH,
-                                              ),
-                                              painter: _GridPainter(
-                                                days: days.length,
-                                                nodes: nodes,
-                                                periodH: periodH,
-                                                dayW: dayW,
-                                                color: TimetableTheme.colorsOf(
-                                                  context,
-                                                ).divider,
-                                              ),
-                                            ),
-                                          for (
-                                            var di = 0;
-                                            di < days.length;
-                                            di++
-                                          )
-                                            ..._cellsFor(
-                                              context,
-                                              blocks: dayBlocks[di],
-                                              dayIndex: di,
-                                              dayW: dayW,
-                                              periodH: periodH,
-                                              radius: radius,
-                                              nodes: nodes,
-                                              dpr: dpr,
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  ?_draggedCell(dayW, periodH, radius),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (others.isNotEmpty)
-                      _OtherCoursesRow(
-                        courses: others,
-                        periodW: periodW,
-                        onTap: widget.previewMode
-                            ? (_) {}
-                            : (c) => _showOtherCourseSheet(context, c),
+                        },
                       ),
                   ],
                 ),
               ),
-            ),
-          ],
+              Expanded(
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: gridH,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: periodW,
+                              height: gridH,
+                              child: Column(
+                                children: [
+                                  for (var n = 1; n <= nodes; n++)
+                                    SizedBox(
+                                      height: periodH,
+                                      child: _PeriodLabel(
+                                        node: n,
+                                        period: controller.periodAt(n),
+                                        showTimes: settings.showPeriodTimes,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Expanded(
+                              child: SizedBox(
+                                height: gridH,
+                                child: Stack(
+                                  children: [
+                                    // 网格与浮动格分开记录绘制指令，垂直滚动与跟手位移时复用底层课程光栅化图层。
+                                    Positioned.fill(
+                                      child: RepaintBoundary(
+                                        key: const Key(
+                                          'week_grid_static_layer',
+                                        ),
+                                        child: Stack(
+                                          children: [
+                                            if (bgSpec.showGridLines)
+                                              CustomPaint(
+                                                size: Size(
+                                                  dayW * days.length,
+                                                  gridH,
+                                                ),
+                                                painter: _GridPainter(
+                                                  days: days.length,
+                                                  nodes: nodes,
+                                                  periodH: periodH,
+                                                  dayW: dayW,
+                                                  color: bgSpec.useWakeupStyle
+                                                      ? bgSpec.titleText
+                                                            .withValues(
+                                                              alpha: 0.06,
+                                                            )
+                                                      : bgSpec.divider,
+                                                ),
+                                              ),
+                                            for (
+                                              var di = 0;
+                                              di < days.length;
+                                              di++
+                                            )
+                                              ..._cellsFor(
+                                                context,
+                                                blocks: dayBlocks[di],
+                                                dayIndex: di,
+                                                dayW: dayW,
+                                                periodH: periodH,
+                                                radius: radius,
+                                                nodes: nodes,
+                                                dpr: dpr,
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    ?_draggedCell(dayW, periodH, radius),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (others.isNotEmpty)
+                        _OtherCoursesRow(
+                          courses: others,
+                          periodW: periodW,
+                          onTap: widget.previewMode
+                              ? (_) {}
+                              : (c) => _showOtherCourseSheet(context, c),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -1816,11 +1842,18 @@ class _OtherCoursesRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
+    final bgSpec = TimetableBackgroundScope.maybeOf(context);
+    final titleColor = bgSpec?.titleText ?? colors.titleText;
+    final labelColor = bgSpec?.labelText ?? colors.labelText;
+    final dividerColor = bgSpec?.divider ?? colors.divider;
+    final chipColor = bgSpec != null && bgSpec.hasCustomBackground
+        ? bgSpec.titleText.withValues(alpha: bgSpec.isDarkSurface ? 0.16 : 0.08)
+        : colors.chipBg;
     return Container(
       key: const Key('week_grid_other_row'),
       padding: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.divider, width: 0.5)),
+        border: Border(top: BorderSide(color: dividerColor, width: 0.5)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1832,7 +1865,7 @@ class _OtherCoursesRow extends StatelessWidget {
               child: Center(
                 child: Text(
                   '其他',
-                  style: TimetableTheme.captionStyle(color: colors.labelText),
+                  style: TimetableTheme.captionStyle(color: labelColor),
                 ),
               ),
             ),
@@ -1850,7 +1883,7 @@ class _OtherCoursesRow extends StatelessWidget {
                       excludeSemantics: true,
                       label: '其他课程，${c.displayName}',
                       child: Material(
-                        color: colors.chipBg,
+                        color: chipColor,
                         shape: const StadiumBorder(),
                         child: InkWell(
                           key: ValueKey('other_course_${c.id}'),
@@ -1866,7 +1899,7 @@ class _OtherCoursesRow extends StatelessWidget {
                               child: Text(
                                 c.displayName,
                                 style: TimetableTheme.captionStyle(
-                                  color: colors.titleText,
+                                  color: titleColor,
                                 ),
                               ),
                             ),
@@ -2041,10 +2074,49 @@ class _DayHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = TimetableTheme.colorsOf(context);
+    final bgSpec = TimetableBackgroundScope.maybeOf(context);
+    final isWakeup = bgSpec?.useWakeupStyle == true;
+    final nonTodayAlpha = bgSpec?.nonTodayHeaderAlpha ?? 1.0;
+
     // 大字号下缩放而非溢出（表头高度固定，与网格对齐）。
-    final labelColor = isToday
-        ? TimetableTheme.colorsOf(context).accent
-        : TimetableTheme.colorsOf(context).labelText;
+    final Color labelColor;
+    final Color dayColor;
+    if (isWakeup) {
+      labelColor = isToday
+          ? bgSpec!.todayWeekdayText
+          : bgSpec!.titleText.withValues(alpha: nonTodayAlpha);
+      dayColor = isToday
+          ? bgSpec.todayBadgeText
+          : bgSpec.titleText.withValues(alpha: nonTodayAlpha);
+    } else {
+      labelColor = isToday
+          ? (bgSpec?.todayWeekdayText ?? colors.accent)
+          : (bgSpec?.labelText ?? colors.labelText);
+      dayColor = isToday
+          ? (bgSpec?.todayWeekdayText ?? colors.accent)
+          : (bgSpec?.hint ?? colors.hint);
+    }
+
+    final Widget dayWidget = isWakeup && isToday
+        ? Container(
+            key: const Key('day_header_wakeup_today_badge'),
+            margin: const EdgeInsets.only(top: 1),
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            constraints: const BoxConstraints(minWidth: 20, minHeight: 17),
+            decoration: BoxDecoration(
+              color: bgSpec!.todayBadgeBg,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              '$day',
+              style: TimetableTheme.microStyle(color: dayColor)
+                  .copyWith(fontWeight: FontWeight.w700, height: 1.05),
+            ),
+          )
+        : Text('$day', style: TimetableTheme.microStyle(color: dayColor));
+
     final child = Center(
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -2058,7 +2130,9 @@ class _DayHeader extends StatelessWidget {
                   label,
                   style: TextStyle(
                     fontSize: headerTextSize,
-                    fontWeight: FontWeight.w500,
+                    fontWeight: isWakeup && isToday
+                        ? FontWeight.w700
+                        : FontWeight.w500,
                     color: labelColor,
                     height: 1.1,
                   ),
@@ -2070,21 +2144,12 @@ class _DayHeader extends StatelessWidget {
                       '调',
                       key: const Key('day_header_swap_badge'),
                       semanticsLabel: '已调课',
-                      style: TimetableTheme.microStyle(
-                        color: TimetableTheme.colorsOf(context).warning,
-                      ),
+                      style: TimetableTheme.microStyle(color: colors.warning),
                     ),
                   ),
               ],
             ),
-            Text(
-              '$day',
-              style: TimetableTheme.microStyle(
-                color: isToday
-                    ? TimetableTheme.colorsOf(context).accent
-                    : TimetableTheme.colorsOf(context).hint,
-              ),
-            ),
+            dayWidget,
             if (dotColor case final c?)
               Padding(
                 padding: const EdgeInsets.only(top: 1),
@@ -2101,11 +2166,14 @@ class _DayHeader extends StatelessWidget {
         ),
       ),
     );
-    if (!isToday) return child;
+    if (!isToday || isWakeup) return child;
+    final todayBoxBg = bgSpec != null && bgSpec.hasCustomBackground
+        ? bgSpec.todayWeekdayText.withValues(alpha: 0.14)
+        : colors.accentSoft;
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       decoration: BoxDecoration(
-        color: TimetableTheme.colorsOf(context).accentSoft,
+        color: todayBoxBg,
         borderRadius: BorderRadius.circular(TimetableTheme.todayHeaderRadius),
       ),
       child: child,
@@ -2126,6 +2194,12 @@ class _PeriodLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = TimetableTheme.colorsOf(context);
+    final bgSpec = TimetableBackgroundScope.maybeOf(context);
+    final titleColor = bgSpec?.titleText ?? colors.titleText;
+    final timeColor = bgSpec?.useWakeupStyle == true
+        ? titleColor.withValues(alpha: bgSpec!.periodTimeAlpha)
+        : (bgSpec?.hint ?? colors.hint);
     return Center(
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -2138,18 +2212,14 @@ class _PeriodLabel extends StatelessWidget {
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
                 height: 1.05,
-                color: TimetableTheme.colorsOf(context).titleText,
+                color: titleColor,
               ),
             ),
             if (showTimes && period != null)
               Text(
                 '${period!.start}\n${period!.end}',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 9,
-                  height: 1.05,
-                  color: TimetableTheme.colorsOf(context).hint,
-                ),
+                style: TextStyle(fontSize: 9, height: 1.05, color: timeColor),
               ),
           ],
         ),

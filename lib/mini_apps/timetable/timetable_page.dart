@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/navigation/app_navigation.dart';
 import '../../core/navigation/app_page.dart';
@@ -642,84 +643,104 @@ class _TimetablePageState extends State<TimetablePage> {
       _queuePendingChangeAlert();
     }
     final colors = TimetableTheme.colorsOf(context);
-    final scaffold = Scaffold(
-      // 输入只出现在弹层，键盘升降时保持背景课表的尺寸，避免重排整个周视图。
-      resizeToAvoidBottomInset: false,
-      backgroundColor: colors.pageBg,
-      // 键盘升起时系统底部内边距逐帧归零；保持导航栏占位，弹层输入不重排周视图。
-      body: SafeArea(
-        maintainBottomViewPadding: true,
-        child: ListenableBuilder(
-          listenable: _host,
+    final scaffold = ListenableBuilder(
+      listenable: _host,
+      builder: (context, _) {
+        final active = _controller;
+        return ListenableBuilder(
+          listenable: identical(active, _host)
+              ? const _NoopListenable()
+              : active,
           builder: (context, _) {
-            final active = _controller;
-            return ListenableBuilder(
-              listenable: identical(active, _host)
-                  ? const _NoopListenable()
-                  : active,
-              builder: (context, _) {
-                if (!_ready || _pageController == null) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final meta = _host.viewingScheduleMeta;
-                final scheduleLabel =
-                    meta?.name ?? active.settings.scheduleName;
-                return Column(
-                  children: [
-                    ValueListenableBuilder<int>(
-                      valueListenable: active.viewingWeekListenable,
-                      builder: (context, viewingWeek, _) => _TopBar(
-                        week: viewingWeek,
-                        isCurrent: active.isViewingCurrentWeek,
-                        endedCurrentWeek: _termEnded
-                            ? active.currentWeek
-                            : null,
-                        dateLabel: _dateLabel(),
-                        scheduleLabel: scheduleLabel,
-                        weekPending: active.weekPending,
-                        onWeekTap: _openWeekAndSchedulePopup,
-                        onSwitchSchedule: _openWeekAndSchedulePopup,
-                        weekSelectorOpen: _weekStripOpen,
-                        // §14.1：「+」三选一（课程 / 考试 / 其他）；「课程」仍是原手动课表单。
-                        onAdd: (buttonContext) => _runWithLocalOverlay(
-                          () => showAddEntrySheet(
-                            buttonContext,
-                            controller: active,
-                          ),
-                        ),
-                        onSync: _manualSync,
-                        syncing:
-                            active.syncStatus == TimetableSyncStatus.syncing ||
-                            (_host.isViewingPrimary &&
-                                _host.syncStatus ==
-                                    TimetableSyncStatus.syncing),
-                        syncError: _showSyncErrorDot,
-                        onSettings: _openSettings,
-                        onExport: _openExport,
-                      ),
-                    ),
-                    Expanded(
-                      // 只有日程（考试 / 其他）没有课程时也显示周视图。
-                      child:
-                          active.hasCourses || active.scheduleEvents.isNotEmpty
-                          ? _buildWeekPager()
-                          : _EmptyState(
-                              loggedIn: _host.portalBound,
-                              loading: active.loading || _host.loading,
-                              isImported: meta?.isImportedSchedule == true,
-                              hasOtherSchedules: _host.schedules.length > 1,
-                              onLogin: _openLogin,
-                              onImport: _openImport,
-                              onSwitchSchedule: _openWeekAndSchedulePopup,
+            final bgSpec = TimetableTheme.resolveBackground(
+              brightness: colors.brightness,
+              settings: active.settings,
+              palette: active.activePalette,
+            );
+            final meta = _host.viewingScheduleMeta;
+            final scheduleLabel = meta?.name ?? active.settings.scheduleName;
+            return TimetableBackgroundScope(
+              spec: bgSpec,
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: bgSpec.statusBarStyle,
+                child: DecoratedBox(
+                  key: const Key('timetable_background_box'),
+                  decoration: bgSpec.backgroundDecoration,
+                  child: Scaffold(
+                    // 输入只出现在弹层，键盘升降时保持背景课表的尺寸，避免重排整个周视图。
+                    resizeToAvoidBottomInset: false,
+                    backgroundColor: Colors.transparent,
+                    // 键盘升起时系统底部内边距逐帧归零；保持导航栏占位，弹层输入不重排周视图。
+                    body: SafeArea(
+                      maintainBottomViewPadding: true,
+                      child: !_ready || _pageController == null
+                          ? const Center(child: CircularProgressIndicator())
+                          : Column(
+                              children: [
+                                ValueListenableBuilder<int>(
+                                  valueListenable: active.viewingWeekListenable,
+                                  builder: (context, viewingWeek, _) => _TopBar(
+                                    week: viewingWeek,
+                                    isCurrent: active.isViewingCurrentWeek,
+                                    endedCurrentWeek: _termEnded
+                                        ? active.currentWeek
+                                        : null,
+                                    dateLabel: _dateLabel(),
+                                    scheduleLabel: scheduleLabel,
+                                    weekPending: active.weekPending,
+                                    onWeekTap: _openWeekAndSchedulePopup,
+                                    onSwitchSchedule: _openWeekAndSchedulePopup,
+                                    weekSelectorOpen: _weekStripOpen,
+                                    // §14.1：「+」三选一（课程 / 考试 / 其他）；「课程」仍是原手动课表单。
+                                    onAdd: (buttonContext) =>
+                                        _runWithLocalOverlay(
+                                          () => showAddEntrySheet(
+                                            buttonContext,
+                                            controller: active,
+                                          ),
+                                        ),
+                                    onSync: _manualSync,
+                                    syncing:
+                                        active.syncStatus ==
+                                            TimetableSyncStatus.syncing ||
+                                        (_host.isViewingPrimary &&
+                                            _host.syncStatus ==
+                                                TimetableSyncStatus.syncing),
+                                    syncError: _showSyncErrorDot,
+                                    onSettings: _openSettings,
+                                    onExport: _openExport,
+                                  ),
+                                ),
+                                Expanded(
+                                  // 只有日程（考试 / 其他）没有课程时也显示周视图。
+                                  child:
+                                      active.hasCourses ||
+                                          active.scheduleEvents.isNotEmpty
+                                      ? _buildWeekPager()
+                                      : _EmptyState(
+                                          loggedIn: _host.portalBound,
+                                          loading:
+                                              active.loading || _host.loading,
+                                          isImported:
+                                              meta?.isImportedSchedule == true,
+                                          hasOtherSchedules:
+                                              _host.schedules.length > 1,
+                                          onLogin: _openLogin,
+                                          onImport: _openImport,
+                                          onSwitchSchedule:
+                                              _openWeekAndSchedulePopup,
+                                        ),
+                                ),
+                              ],
                             ),
                     ),
-                  ],
-                );
-              },
+                  ),
+                ),
+              ),
             );
           },
-        ),
-      ),
+        );
+      },
     );
     return PopScope<void>(
       onPopInvokedWithResult: (didPop, _) {
@@ -890,6 +911,9 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
+    final bgSpec = TimetableBackgroundScope.maybeOf(context);
+    final titleColor = bgSpec?.titleText ?? colors.titleText;
+    final hintColor = bgSpec?.hint ?? colors.hint;
     // 最小高度而非固定高度：大字号下可增高，不裁切。
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: TimetableTheme.appBarHeight),
@@ -922,7 +946,7 @@ class _TopBar extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             TextSpan(
                               style: TimetableTheme.displayStyle(
-                                color: colors.titleText,
+                                color: titleColor,
                               ),
                               children: [
                                 TextSpan(text: '第 $week 周'),
@@ -941,7 +965,7 @@ class _TopBar extends StatelessWidget {
                                           'timetable_week_tip_arrow',
                                         ),
                                         size: 16,
-                                        color: colors.titleText,
+                                        color: titleColor,
                                       ),
                                     ),
                                   ),
@@ -950,7 +974,7 @@ class _TopBar extends StatelessWidget {
                                   TextSpan(
                                     text: '(非本周)',
                                     style: TimetableTheme.displayStyle(
-                                      color: colors.hint,
+                                      color: hintColor,
                                     ).copyWith(fontSize: 14),
                                   ),
                               ],
@@ -973,14 +997,14 @@ class _TopBar extends StatelessWidget {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TimetableTheme.microStyle(
-                                        color: colors.hint,
+                                        color: hintColor,
                                       ),
                                     ),
                                   ),
                                   Icon(
                                     Icons.unfold_more,
                                     size: 12,
-                                    color: colors.hint,
+                                    color: hintColor,
                                   ),
                                 ],
                               ),
@@ -1010,14 +1034,14 @@ class _TopBar extends StatelessWidget {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TimetableTheme.microStyle(
-                                        color: colors.hint,
+                                        color: hintColor,
                                       ),
                                     ),
                                   ),
                                   Icon(
                                     Icons.unfold_more,
                                     size: 12,
-                                    color: colors.hint,
+                                    color: hintColor,
                                   ),
                                 ],
                               ),
@@ -1043,15 +1067,18 @@ class _TopBar extends StatelessWidget {
               tooltip: '导出到 WakeUp',
             ),
             if (syncing)
-              const SizedBox(
-                key: Key('timetable_syncing_indicator'),
+              SizedBox(
+                key: const Key('timetable_syncing_indicator'),
                 width: TimetableTheme.iconTapSize,
                 height: TimetableTheme.iconTapSize,
                 child: Center(
                   child: SizedBox(
                     width: 18,
                     height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: titleColor,
+                    ),
                   ),
                 ),
               )
@@ -1116,6 +1143,7 @@ class _IconBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bgSpec = TimetableBackgroundScope.maybeOf(context);
     return SizedBox(
       width: TimetableTheme.iconTapSize,
       height: TimetableTheme.iconTapSize,
@@ -1123,7 +1151,7 @@ class _IconBtn extends StatelessWidget {
         tooltip: tooltip,
         onPressed: onTap,
         icon: Icon(icon, size: TimetableTheme.iconSize),
-        color: TimetableTheme.colorsOf(context).titleText,
+        color: bgSpec?.titleText ?? TimetableTheme.colorsOf(context).titleText,
       ),
     );
   }
@@ -1153,6 +1181,9 @@ class _EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
+    final bgSpec = TimetableBackgroundScope.maybeOf(context);
+    final titleColor = bgSpec?.titleText ?? colors.titleText;
+    final hintColor = bgSpec?.hint ?? colors.hint;
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         child: ConstrainedBox(
@@ -1166,12 +1197,12 @@ class _EmptyState extends StatelessWidget {
                   Icon(
                     Icons.calendar_view_week_outlined,
                     size: 56,
-                    color: colors.hint.withValues(alpha: 0.7),
+                    color: hintColor.withValues(alpha: 0.7),
                   ),
                   const SizedBox(height: 12),
                   Text(
                     '还没有课程',
-                    style: TimetableTheme.titleStyle(color: colors.titleText),
+                    style: TimetableTheme.titleStyle(color: titleColor),
                   ),
                   const SizedBox(height: 8),
                   Text(
@@ -1179,7 +1210,7 @@ class _EmptyState extends StatelessWidget {
                         ? '该导入课表暂无课程安排'
                         : (loggedIn ? '点右上角同步图标，从教务同步本学期课表' : '登录统一门户后自动同步课表'),
                     textAlign: TextAlign.center,
-                    style: TimetableTheme.captionStyle(color: colors.hint),
+                    style: TimetableTheme.captionStyle(color: hintColor),
                   ),
                   if (!loggedIn && !isImported) ...[
                     const SizedBox(height: 20),

@@ -8,6 +8,7 @@ import android.os.Build
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,8 @@ import dev.duohuo.nuist_sta_app.R
 import dev.duohuo.nuist_sta_app.TimetableWidgetProvider
 import java.util.Calendar
 
+private val LocalWidgetTheme = staticCompositionLocalOf<WidgetTheme?> { null }
+
 /** OriginOS 与荣耀由宿主实际测量内容，其他桌面保留原有尺寸预算。 */
 @Composable
 internal fun TimetableWidgetContent(data: WidgetSnapshot, square: Boolean) {
@@ -56,30 +59,35 @@ internal fun TimetableWidgetContent(data: WidgetSnapshot, square: Boolean) {
     val originOs = TimetableWidgetGeometry.isOriginOsHome(context)
     val honorHome = TimetableWidgetGeometry.isHonorHome(context)
     val cacheWarning = if (data.state == "loadFailed" && data.usable) "更新失败，请打开课表刷新" else ""
+    val bgTint = data.widgetTheme?.let {
+        ColorFilter.tint(androidx.glance.color.ColorProvider(Color(it.bgLight), Color(it.bgDark)))
+    }
     // 背景、圆角、点击与缓存告警统一附着在可见卡片上，保持启动动画和读屏范围一致。
     val surface = GlanceModifier.appWidgetBackground()
-        .background(ImageProvider(R.drawable.wg_bg)).cornerRadius(20.dp)
+        .background(ImageProvider(R.drawable.wg_bg), colorFilter = bgTint).cornerRadius(20.dp)
         .clickable(actionStartActivity(NotifyStore.launchIntent(context)))
         .then(if (cacheWarning.isNotEmpty()) GlanceModifier.semantics {
             contentDescription = cacheWarning
         } else GlanceModifier)
-    if (honorHome) {
-        // 两种规格都在宿主侧测量：2×2 保持正方形，4×2 按相同网格关系折算等高。
-        val views = if (square) RemoteViews(context.packageName, R.layout.widget_square_container)
+    CompositionLocalProvider(LocalWidgetTheme provides data.widgetTheme) {
+        if (honorHome) {
+            // 两种规格都在宿主侧测量：2×2 保持正方形，4×2 按相同网格关系折算等高。
+            val views = if (square) RemoteViews(context.packageName, R.layout.widget_square_container)
             else wideCardViews(context)
-        val contentId = if (square) R.id.wg_square_content else R.id.wg_wide_content
-        AndroidRemoteViews(views, contentId, GlanceModifier.fillMaxSize()) {
+            val contentId = if (square) R.id.wg_square_content else R.id.wg_wide_content
+            AndroidRemoteViews(views, contentId, GlanceModifier.fillMaxSize()) {
+                HostMeasuredCard(data, square, surface)
+            }
+        } else if (originOs) {
+            // 此分支不读取 LocalSize，也不执行基于上报宽高的文字测量和内容删减。
             HostMeasuredCard(data, square, surface)
-        }
-    } else if (originOs) {
-        // 此分支不读取 LocalSize，也不执行基于上报宽高的文字测量和内容删减。
-        HostMeasuredCard(data, square, surface)
-    } else {
-        val contentSize = TimetableWidgetGeometry.contentSize(square, LocalSize.current)
-        Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CompositionLocalProvider(LocalSize provides contentSize) {
-                TimetableCard(data, square,
-                    GlanceModifier.width(contentSize.width).height(contentSize.height).then(surface))
+        } else {
+            val contentSize = TimetableWidgetGeometry.contentSize(square, LocalSize.current)
+            Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalSize provides contentSize) {
+                    TimetableCard(data, square,
+                        GlanceModifier.width(contentSize.width).height(contentSize.height).then(surface))
+                }
             }
         }
     }
@@ -201,7 +209,20 @@ private fun HostMeasuredCourse(
             .filter { it.isNotBlank() }.joinToString(" · ")
     }
     var surface = modifier.fillMaxWidth()
-    if (!square && !compact) surface = surface.background(ImageProvider(R.drawable.wg_chip))
+    val chipTint = LocalWidgetTheme.current?.let { theme ->
+        val lightChip = if (ColorUtils.calculateLuminance(theme.bgLight) < 0.35) {
+            Color(0x3DFFFFFF)
+        } else {
+            Color(0x7AFFFFFF)
+        }
+        val darkChip = if (ColorUtils.calculateLuminance(theme.bgDark) < 0.35) {
+            Color(0x4D32353E)
+        } else {
+            Color(0x7AFFFFFF)
+        }
+        ColorFilter.tint(androidx.glance.color.ColorProvider(lightChip, darkChip))
+    }
+    if (!square && !compact) surface = surface.background(ImageProvider(R.drawable.wg_chip), colorFilter = chipTint)
     Box(surface.padding(horizontal = if (square) 0.dp else 8.dp,
         vertical = if (square || compact) 0.dp else 2.dp).semantics {
         contentDescription = listOf(course.displayName, course.location, course.teacher, course.nodes,
@@ -370,7 +391,20 @@ private fun Header(data: WidgetSnapshot, square: Boolean, shown: Int, modifier: 
 @Composable
 private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: Boolean, modifier: GlanceModifier) {
     var surface = modifier.fillMaxWidth()
-    if (!square && !block.compact) surface = surface.background(ImageProvider(R.drawable.wg_chip))
+    val chipTint = LocalWidgetTheme.current?.let { theme ->
+        val lightChip = if (ColorUtils.calculateLuminance(theme.bgLight) < 0.35) {
+            Color(0x3DFFFFFF)
+        } else {
+            Color(0x7AFFFFFF)
+        }
+        val darkChip = if (ColorUtils.calculateLuminance(theme.bgDark) < 0.35) {
+            Color(0x4D32353E)
+        } else {
+            Color(0x7AFFFFFF)
+        }
+        ColorFilter.tint(androidx.glance.color.ColorProvider(lightChip, darkChip))
+    }
+    if (!square && !block.compact) surface = surface.background(ImageProvider(R.drawable.wg_chip), colorFilter = chipTint)
     val horizontal = if (square) 0.dp else 8.dp
     val description = listOf(block.course.displayName, block.course.location, block.course.teacher,
         block.course.timeRange, block.clockLabel, block.clock).filter { it.isNotBlank() }.joinToString("，")
@@ -415,16 +449,30 @@ private fun Label(
     text: String, size: Float, color: Int, modifier: GlanceModifier = GlanceModifier,
     medium: Boolean = false, lines: Int = 1, align: TextAlign = TextAlign.Start,
 ) {
-    Text(text, modifier, style = TextStyle(color = widgetColor(LocalContext.current, color), fontSize = size.sp,
+    Text(text, modifier, style = TextStyle(color = widgetColor(LocalContext.current, color, LocalWidgetTheme.current), fontSize = size.sp,
         fontFamily = FontFamily(if (medium) "sans-serif-medium" else "sans-serif"), textAlign = align), maxLines = lines)
 }
 
 /** 使用公开的昼夜颜色接口，避免依赖 Glance 内部资源 ColorProvider 重载。 */
-private fun widgetColor(context: Context, resource: Int): ColorProvider =
-    androidx.glance.color.ColorProvider(
-        Color(widgetThemeContext(context, false).getColor(resource)),
-        Color(widgetThemeContext(context, true).getColor(resource)),
-    )
+private fun widgetColor(context: Context, resource: Int, theme: WidgetTheme? = null): ColorProvider {
+    fun resolve(night: Boolean): Color {
+        if (theme != null) {
+            val bg = if (night) theme.bgDark else theme.bgLight
+            val darkSurface = ColorUtils.calculateLuminance(bg) < 0.35
+            return when (resource) {
+                R.color.wg_t1 -> if (darkSurface) Color(0xFFF2F3F5) else Color(0xFF171A1F)
+                R.color.wg_t2 -> if (darkSurface) Color(0xFFC8CBD2) else Color(0xFF4A4F66)
+                R.color.wg_t3 -> if (darkSurface) Color(0xFFAAB1C1) else Color(0xFF5F6675)
+                R.color.wg_divider -> if (darkSurface) Color(0x26FFFFFF) else Color(0x1F000000)
+                R.color.wg_weekday -> if (darkSurface) Color(0xFF8ECAFF) else Color(0xFF005CAF)
+                R.color.wg_link -> if (darkSurface) Color(0xFF8ECAFF) else Color(0xFF005CAF)
+                else -> Color(widgetThemeContext(context, night).getColor(resource))
+            }
+        }
+        return Color(widgetThemeContext(context, night).getColor(resource))
+    }
+    return androidx.glance.color.ColorProvider(resolve(false), resolve(true))
+}
 
 private fun widgetThemeContext(context: Context, night: Boolean): Context {
     val configuration = Configuration(context.resources.configuration).apply {

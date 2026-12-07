@@ -12,6 +12,7 @@ import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_appearance_page.dart';
 import 'timetable_change_log_page.dart';
+import 'timetable_colors.dart';
 import 'timetable_course_cell.dart';
 import 'timetable_copy.dart';
 import 'timetable_day_swap_ui.dart';
@@ -1034,7 +1035,11 @@ class _WeekWidgetSettingsPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
-    final prefs = WeekWidgetPrefs.fromSettings(settings);
+    final palette = resolveCoursePalette(
+      settings.paletteScheme,
+      TimetableController.instance.customPalettes,
+    );
+    final prefs = WeekWidgetPrefs.fromSettings(settings, palette: palette);
     final week = WeekWidgetWeek(
       start: weekWidgetMonday(now),
       week: 7,
@@ -1064,10 +1069,9 @@ class _WeekWidgetSettingsPreview extends StatelessWidget {
               borderRadius: radius,
               child: DecoratedBox(
                 key: const Key('tt_widget_preview_week_background'),
-                decoration: BoxDecoration(
-                  color: prefs.background(colors),
-                  borderRadius: radius,
-                ),
+                decoration: prefs
+                    .backgroundDecoration(colors)
+                    .copyWith(borderRadius: radius),
                 child: DecoratedBox(
                   position: DecorationPosition.foreground,
                   decoration: BoxDecoration(
@@ -1105,16 +1109,26 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
+    final bgSpec = prefs.backgroundColor != null
+        ? prefs.resolveBackgroundSpec(colors.brightness)
+        : null;
+    final titleColor = bgSpec?.titleText ?? colors.titleText;
+    final labelColor = bgSpec?.labelText ?? colors.labelText;
+    final hintColor = bgSpec?.hint ?? colors.hint;
     final geometry = plan.geometry;
     final heading = TextStyle(
       fontSize: 16,
       fontWeight: FontWeight.w500,
-      color: prefs.componentColor(colors.titleText),
+      color: prefs.componentColor(titleColor),
     );
     // 与原生桌面周次标注使用同一套 wg_t2 浅 / 深色。
     final weekStyle = TimetableTheme.captionStyle(
       color: prefs.componentColor(
-        colors.isDark ? const Color(0xFFAAB1C1) : const Color(0xFF5F6675),
+        bgSpec != null
+            ? hintColor
+            : (colors.isDark
+                  ? const Color(0xFFAAB1C1)
+                  : const Color(0xFF5F6675)),
       ),
     ).copyWith(fontSize: 11);
     final height = geometry.rowHeight * plan.rows.length;
@@ -1154,7 +1168,7 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
                       child: Icon(
                         icon,
                         size: 18,
-                        color: prefs.componentColor(colors.labelText),
+                        color: prefs.componentColor(labelColor),
                       ),
                     ),
                 ],
@@ -1174,13 +1188,17 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
                     Text(
                       '${plan.month}月',
                       style: TimetableTheme.microStyle(
-                        color: prefs.componentColor(colors.hint),
+                        color: prefs.componentColor(
+                          bgSpec?.useWakeupStyle == true
+                              ? titleColor
+                              : hintColor,
+                        ),
                       ).copyWith(fontSize: 9),
                     ),
                   ),
                 ),
               for (final weekday in plan.weekdays)
-                Expanded(child: _dayHeader(weekday, colors)),
+                Expanded(child: _dayHeader(weekday, colors, bgSpec)),
             ],
           ),
         ),
@@ -1195,7 +1213,8 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
                     width: geometry.timeColumnWidth,
                     child: Column(
                       children: [
-                        for (final row in plan.rows) _periodLabel(row, colors),
+                        for (final row in plan.rows)
+                          _periodLabel(row, colors, bgSpec),
                       ],
                     ),
                   ),
@@ -1214,7 +1233,14 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
                         ),
                       for (final (column, weekday) in plan.weekdays.indexed)
                         for (final block in plan.blocks[weekday]!)
-                          _courseBlock(dpr, column, weekday, block, colors),
+                          _courseBlock(
+                            dpr,
+                            column,
+                            weekday,
+                            block,
+                            colors,
+                            bgSpec,
+                          ),
                     ],
                   ),
                 ),
@@ -1225,19 +1251,45 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
     );
   }
 
-  Widget _dayHeader(int weekday, TimetableColors colors) {
+  Widget _dayHeader(
+    int weekday,
+    TimetableColors colors,
+    TimetableBackgroundSpec? bgSpec,
+  ) {
     final today = plan.todayWeekday == weekday;
     final dot = plan.unplaced[weekday]?.firstOrNull;
+    final isWakeup = bgSpec?.useWakeupStyle == true;
+    final Color dayLabelColor;
+    final Color dateColor;
+    if (isWakeup) {
+      dayLabelColor = today
+          ? bgSpec!.todayWeekdayText
+          : bgSpec!.titleText.withValues(alpha: bgSpec.nonTodayHeaderAlpha);
+      dateColor = today
+          ? bgSpec.todayBadgeText
+          : bgSpec.titleText.withValues(alpha: bgSpec.nonTodayHeaderAlpha);
+    } else {
+      dayLabelColor = today
+          ? (bgSpec?.todayWeekdayText ?? colors.accent)
+          : (bgSpec?.labelText ?? colors.labelText);
+      dateColor = today
+          ? (bgSpec?.todayWeekdayText ?? colors.accent)
+          : (bgSpec?.hint ?? colors.hint);
+    }
     return Stack(
       key: ValueKey('tt_widget_preview_week_header_$weekday'),
       fit: StackFit.expand,
       children: [
-        if (today)
+        if (today && !isWakeup)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: prefs.componentColor(colors.accentSoft),
+                color: prefs.componentColor(
+                  bgSpec != null
+                      ? bgSpec.todayWeekdayText.withValues(alpha: 0.14)
+                      : colors.accentSoft,
+                ),
                 borderRadius: BorderRadius.circular(
                   TimetableTheme.todayHeaderRadius,
                 ),
@@ -1253,21 +1305,42 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
                 _weekdayShort(weekday),
                 style: TextStyle(
                   fontSize: prefs.headerTextSize,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: isWakeup && today
+                      ? FontWeight.w700
+                      : FontWeight.w500,
                   height: 1.1,
-                  color: prefs.componentColor(
-                    today ? colors.accent : colors.labelText,
-                  ),
+                  color: prefs.componentColor(dayLabelColor),
                 ),
               ),
-              Text(
-                '${plan.dates[weekday]}',
-                style: TimetableTheme.microStyle(
-                  color: prefs.componentColor(
-                    today ? colors.accent : colors.hint,
+              if (isWakeup && today)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 1,
                   ),
-                ).copyWith(fontSize: 9),
-              ),
+                  decoration: BoxDecoration(
+                    color: prefs.componentColor(bgSpec!.todayBadgeBg),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    '${plan.dates[weekday]}',
+                    style:
+                        TimetableTheme.microStyle(
+                          color: prefs.componentColor(dateColor),
+                        ).copyWith(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          height: 1.05,
+                        ),
+                  ),
+                )
+              else
+                Text(
+                  '${plan.dates[weekday]}',
+                  style: TimetableTheme.microStyle(
+                    color: prefs.componentColor(dateColor),
+                  ).copyWith(fontSize: 9),
+                ),
               if (dot != null) ...[
                 const SizedBox(height: 1),
                 Container(
@@ -1286,7 +1359,11 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
     );
   }
 
-  Widget _periodLabel(WeekWidgetRow row, TimetableColors colors) => SizedBox(
+  Widget _periodLabel(
+    WeekWidgetRow row,
+    TimetableColors colors,
+    TimetableBackgroundSpec? bgSpec,
+  ) => SizedBox(
     height: plan.geometry.rowHeight,
     child: _fitted(
       padding: const EdgeInsets.all(2),
@@ -1300,7 +1377,9 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
               fontSize: 12,
               fontWeight: FontWeight.w600,
               height: 1.05,
-              color: prefs.componentColor(colors.titleText),
+              color: prefs.componentColor(
+                bgSpec?.titleText ?? colors.titleText,
+              ),
             ),
           ),
           if (row.period case final period?)
@@ -1311,7 +1390,13 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
               style: TextStyle(
                 fontSize: 9,
                 height: 1.05,
-                color: prefs.componentColor(colors.hint),
+                color: prefs.componentColor(
+                  bgSpec?.useWakeupStyle == true
+                      ? bgSpec!.titleText.withValues(
+                          alpha: bgSpec.periodTimeAlpha,
+                        )
+                      : (bgSpec?.hint ?? colors.hint),
+                ),
               ),
             ),
         ],
@@ -1325,6 +1410,7 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
     int weekday,
     WeekWidgetBlock block,
     TimetableColors colors,
+    TimetableBackgroundSpec? bgSpec,
   ) {
     final geometry = plan.geometry;
     final margin = geometry.cellMargin;
@@ -1343,22 +1429,38 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
     final pair = TimetableTheme.resolveCoursePair(
       _previewColorIndex(primary.name),
       TimetableController.instance.activePalette,
-      dark: colors.isDark,
+      dark: bgSpec?.isDarkSurface ?? colors.isDark,
     );
     final isExam = primary.kind == WidgetItemKind.exam;
-    final bg = isExam
-        ? TimetableTheme.examCellBg(examColor, dark: colors.isDark)
-        : TimetableTheme.blendCellBg(
-            pair.bg,
-            prefs.opacity,
-            dark: colors.isDark,
-          );
-    final fg = isExam
-        ? TimetableTheme.readableCellText(bg, TimetableTheme.examText)
-        : TimetableTheme.cellTextFor(
-            TimetableTheme.readableCellText(bg, pair.fg),
-            prefs.cellTextColor,
-          );
+    final Color bg;
+    final Color fg;
+    if (bgSpec != null) {
+      final raw = isExam ? examColor : pair.bg;
+      bg = isExam && !bgSpec.useWakeupStyle
+          ? TimetableTheme.examCellBg(examColor, dark: bgSpec.isDarkSurface)
+          : bgSpec.resolveCellBg(raw);
+      fg = isExam
+          ? bgSpec.resolveCellFg(
+              raw,
+              TimetableTheme.examText,
+              prefs.cellTextColor,
+            )
+          : bgSpec.resolveCellFg(pair.bg, pair.fg, prefs.cellTextColor);
+    } else {
+      bg = isExam
+          ? TimetableTheme.examCellBg(examColor, dark: colors.isDark)
+          : TimetableTheme.blendCellBg(
+              pair.bg,
+              prefs.opacity,
+              dark: colors.isDark,
+            );
+      fg = isExam
+          ? TimetableTheme.readableCellText(bg, TimetableTheme.examText)
+          : TimetableTheme.cellTextFor(
+              TimetableTheme.readableCellText(bg, pair.fg),
+              prefs.cellTextColor,
+            );
+    }
     final badge = switch ((block.courses.length, primary.kind)) {
       (final count, _) when count > 1 =>
         '$count ${block.courses.every((item) => item.kind == WidgetItemKind.course) ? '门' : '项'}',
@@ -1380,6 +1482,13 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(TimetableTheme.cellRadius),
+            border:
+                bgSpec?.cellBorderColor != null && bgSpec!.cellBorderWidth > 0
+                ? Border.all(
+                    color: bgSpec.cellBorderColor!,
+                    width: bgSpec.cellBorderWidth,
+                  )
+                : null,
           ),
           child: Builder(
             builder: (context) {

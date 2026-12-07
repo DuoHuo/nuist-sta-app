@@ -31,6 +31,7 @@ Future<TimetableColorPick?> showTimetableColorPicker(
   String title = '课程颜色',
   String previewTitle = '课程名称',
   bool forExam = false,
+  bool forBackground = false,
   int opacity = 100,
   CellTextColorMode textColorMode = CellTextColorMode.auto,
   Future<bool> Function(TimetableColorPick pick)? onSave,
@@ -43,6 +44,7 @@ Future<TimetableColorPick?> showTimetableColorPicker(
     title: title,
     previewTitle: previewTitle,
     forExam: forExam,
+    forBackground: forBackground,
     opacity: opacity,
     textColorMode: textColorMode,
     onSave: onSave,
@@ -64,6 +66,7 @@ class _ColorPicker extends StatefulWidget {
     required this.title,
     required this.previewTitle,
     required this.forExam,
+    required this.forBackground,
     required this.opacity,
     required this.textColorMode,
     this.onSave,
@@ -75,6 +78,7 @@ class _ColorPicker extends StatefulWidget {
   final String title;
   final String previewTitle;
   final bool forExam;
+  final bool forBackground;
   final int opacity;
   final CellTextColorMode textColorMode;
   final Future<bool> Function(TimetableColorPick pick)? onSave;
@@ -225,36 +229,50 @@ class _ColorPickerState extends State<_ColorPicker> {
                         valueListenable: _hsv,
                         builder: (context, hsv, _) {
                           final raw = Color(hsv.toColor().toARGB32());
-                          final pair = widget.forExam
-                              ? CourseColorPair(
-                                  TimetableTheme.examCellBg(
+                          final Color bg;
+                          final Color fg;
+                          if (widget.forBackground) {
+                            bg = colors.isDark
+                                ? TimetableTheme.autoDarkBackgroundColor(raw)
+                                : raw.withValues(alpha: 1);
+                            fg = bg.computeLuminance() < 0.35
+                                ? Colors.white
+                                : const Color(0xFF171A1F);
+                          } else {
+                            final pair = widget.forExam
+                                ? CourseColorPair(
+                                    TimetableTheme.examCellBg(
+                                      raw,
+                                      dark: colors.isDark,
+                                    ),
+                                    TimetableTheme.examText,
+                                  )
+                                : TimetableTheme.userCoursePair(
                                     raw,
                                     dark: colors.isDark,
-                                  ),
-                                  TimetableTheme.examText,
-                                )
-                              : TimetableTheme.userCoursePair(
-                                  raw,
-                                  dark: colors.isDark,
-                                );
-                          final bg = TimetableTheme.blendCellBg(
-                            pair.bg,
-                            widget.opacity,
-                            dark: colors.isDark,
-                          );
-                          final autoFg = widget.forExam
-                              ? pair.fg
-                              : TimetableTheme.userCoursePair(bg).fg;
-                          final fg = TimetableTheme.cellTextFor(
-                            autoFg,
-                            widget.textColorMode,
-                          );
+                                  );
+                            bg = TimetableTheme.blendCellBg(
+                              pair.bg,
+                              widget.opacity,
+                              dark: colors.isDark,
+                            );
+                            final autoFg = widget.forExam
+                                ? pair.fg
+                                : TimetableTheme.userCoursePair(bg).fg;
+                            fg = TimetableTheme.cellTextFor(
+                              autoFg,
+                              widget.textColorMode,
+                            );
+                          }
                           return Container(
                             key: const Key('tt_color_display_swatch'),
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
                               color: bg,
                               borderRadius: BorderRadius.circular(12),
+                              border: widget.forBackground
+                                  ? Border.all(color: colors.divider)
+                                  : null,
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -271,9 +289,11 @@ class _ColorPickerState extends State<_ColorPicker> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  widget.opacity == 100
-                                      ? '课表效果预览'
-                                      : '课表效果预览 · 不透明度 ${widget.opacity}%',
+                                  widget.forBackground
+                                      ? '课表背景效果预览（浅色直用，深色自动压暗）'
+                                      : (widget.opacity == 100
+                                            ? '课表效果预览'
+                                            : '课表效果预览 · 不透明度 ${widget.opacity}%'),
                                   style: TextStyle(color: fg, fontSize: 12),
                                 ),
                               ],

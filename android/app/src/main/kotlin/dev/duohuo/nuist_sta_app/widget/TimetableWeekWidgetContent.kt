@@ -35,7 +35,7 @@ internal class TimetableWeekWidgetContent(
     private val prefs = snapshot.preferences
     private val componentOpacity = prefs.widgetOpacity / 100f
     private val componentAlpha = (255 * componentOpacity).roundToInt()
-    private val palette = WeekPalette
+    private val palette = WeekResolvedPalette.from(prefs)
     private val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private val textSizes = context.weekTextSizesForWidth(
         referenceWidth = geometry.fontReferenceWidth(density) - geometry.cellPadding * 2,
@@ -144,7 +144,8 @@ internal class TimetableWeekWidgetContent(
         setViewPadding(bodyId, pixels.periodWidth, 0, 0, 0)
         if (pixels.periodWidth > 0) {
             val month = plan.month?.let { "${it}月" }.orEmpty()
-            val monthLabel = axis(month, 9f, palette.hint, pixels.periodWidth, pixels.weekdayHeight)
+            val monthColor = if (prefs.useWakeupStyle) palette.heading else palette.hint
+            val monthLabel = axis(month, 9f, monthColor, pixels.periodWidth, pixels.weekdayHeight)
             addView(daysId, column(monthLabel, period = true))
         }
         for ((dayIndex, weekday) in plan.weekdays.withIndex()) {
@@ -153,15 +154,27 @@ internal class TimetableWeekWidgetContent(
             val label = weekWeekdayLabels[weekday - 1]
             val date = plan.dates[weekday].orEmpty()
             val dayWidth = pixels.x(dayIndex + 1) - pixels.x(dayIndex)
+            val labelColor = when {
+                prefs.useWakeupStyle && today -> palette.accent
+                prefs.useWakeupStyle -> palette.nonTodayHeader
+                today -> palette.accent
+                else -> palette.label
+            }
+            val dateColor = when {
+                prefs.useWakeupStyle && today -> palette.accent
+                prefs.useWakeupStyle -> palette.nonTodayHeader
+                today -> palette.accent
+                else -> palette.hint
+            }
             val header = axis(
                 label = label,
                 labelSp = prefs.headerTextSize,
-                color = if (today) palette.accent else palette.label,
+                color = labelColor,
                 width = dayWidth,
                 height = pixels.weekdayHeight - if (events.isEmpty()) 0 else pixels.dp(4f) + pixels.dp(1f),
                 detail = date,
                 detailSp = 9f,
-                detailColor = if (today) palette.accent else palette.hint,
+                detailColor = dateColor,
             ).apply {
                 if (today) {
                     visible(R.id.wg_week_axis_today, true)
@@ -611,18 +624,19 @@ private fun Int.withOpacity(opacity: Float) = ColorUtils.setAlphaComponent(this,
 private data class WeekCellColors(val bg: WeekColor, val fg: WeekColor)
 
 /** 明暗在 Launcher 应用 RemoteViews 时解析，应用进程退出也能跟随宿主。 */
-private object WeekPalette {
-    val surface = WeekColor(0xFFFFFFFF, 0xFF1C1D21)
-    private val page = WeekColor(0xFFF5F6F8, 0xFF121316)
-    val heading = WeekColor(0xFF171A1F, 0xFFF2F3F5)
-    val label = WeekColor(0xFF4A4F66, 0xFFC8CBD2)
-    val weekNumber = WeekColor(0xFF5F6675, 0xFFAAB1C1)
-    val hint = WeekColor(0xFF9AA0B4, 0xFF8A8F99)
-    // 与 Dart 设置预览的网格色对齐。
-    val divider = WeekColor(0xFFD9DDE3, 0xFF454851)
-    val accent = WeekColor(0xFF0082EF, 0xFF4DA3F5)
-    val today = WeekColor(0x1F0082EF, 0x2E4DA3F5)
-
+private class WeekResolvedPalette(
+    val surface: WeekColor,
+    val heading: WeekColor,
+    val label: WeekColor,
+    val weekNumber: WeekColor,
+    val hint: WeekColor,
+    val divider: WeekColor,
+    val accent: WeekColor,
+    val today: WeekColor,
+    val nonTodayHeader: WeekColor,
+    private val backgroundColor: Int?,
+    private val useWakeupStyle: Boolean,
+) {
     fun eventAccent(course: WeekCourse): WeekColor = if (course.kind == WidgetItemKind.EXAM) {
         WeekColor(course.lightColor, course.lightColor)
     } else {
@@ -631,17 +645,107 @@ private object WeekPalette {
     }
 
     fun cell(course: WeekCourse, opacity: Int): WeekCellColors {
-        // 新 payload 已按 App 公式求值；旧缓存仍按同样的底色插值方式渲染。
+        val page = WeekColor(0xFFF5F6F8.toInt(), 0xFF121316.toInt())
         fun colors(night: Boolean): Pair<Int, Int> {
             val base = (if (night) course.darkColor else course.lightColor).takeUnless { it == 0 } ?: accent.atNight(night)
             val bg = (if (night) course.darkCellColor else course.lightCellColor).takeUnless { it == 0 }
-                ?: if (opacity == 100 || course.kind == WidgetItemKind.EXAM) base else ColorUtils.blendARGB(page.atNight(night), base, opacity / 100f)
+                ?: if (backgroundColor != null || opacity < 100 && course.kind != WidgetItemKind.EXAM) {
+                    if (backgroundColor != null) {
+                        ColorUtils.setAlphaComponent(base, (255 * opacity.coerceIn(30, 100) / 100f).roundToInt())
+                    } else {
+                        ColorUtils.blendARGB(page.atNight(night), base, opacity / 100f)
+                    }
+                } else {
+                    base
+                }
             val fg = (if (night) course.darkTextColor else course.lightTextColor).takeUnless { it == 0 }
-                ?: if (ColorUtils.calculateLuminance(bg) >= 0.17913) Color.BLACK else Color.WHITE
+                ?: if (useWakeupStyle) {
+                    Color.WHITE
+                } else if (ColorUtils.calculateLuminance(bg) >= 0.17913) {
+                    Color.BLACK
+                } else {
+                    Color.WHITE
+                }
             return bg to fg
         }
         val (lightBg, lightFg) = colors(false)
         val (darkBg, darkFg) = colors(true)
         return WeekCellColors(WeekColor(lightBg, darkBg), WeekColor(lightFg, darkFg))
+    }
+
+    companion object {
+        private fun autoDarkBg(argb: Int): Int {
+            val hsl = FloatArray(3)
+            ColorUtils.colorToHSL(argb or 0xFF000000.toInt(), hsl)
+            val light = hsl[2]
+            hsl[2] = if (light > 0.22f) (0.105f + (light - 0.22f) * 0.045f).coerceIn(0.105f, 0.14f) else light.coerceIn(0.06f, 0.16f)
+            hsl[1] = if (hsl[1] < 0.08f) hsl[1] else (hsl[1] * 0.42f).coerceIn(0.08f, 0.35f)
+            return ColorUtils.HSLToColor(hsl)
+        }
+
+        fun from(prefs: WeekPreferences): WeekResolvedPalette {
+            val bg = prefs.backgroundColor
+            if (bg == null) {
+                return WeekResolvedPalette(
+                    surface = WeekColor(0xFFFFFFFF.toInt(), 0xFF1C1D21.toInt()),
+                    heading = WeekColor(0xFF171A1F.toInt(), 0xFFF2F3F5.toInt()),
+                    label = WeekColor(0xFF4A4F66.toInt(), 0xFFC8CBD2.toInt()),
+                    weekNumber = WeekColor(0xFF5F6675.toInt(), 0xFFAAB1C1.toInt()),
+                    hint = WeekColor(0xFF9AA0B4.toInt(), 0xFF8A8F99.toInt()),
+                    divider = WeekColor(0xFFD9DDE3.toInt(), 0xFF454851.toInt()),
+                    accent = WeekColor(0xFF0082EF.toInt(), 0xFF4DA3F5.toInt()),
+                    today = WeekColor(0x1F0082EF.toInt(), 0x2E4DA3F5.toInt()),
+                    nonTodayHeader = WeekColor(0xFF4A4F66.toInt(), 0xFFC8CBD2.toInt()),
+                    backgroundColor = null,
+                    useWakeupStyle = false,
+                )
+            }
+            val lightSurface = prefs.backgroundGradientEndColor?.let { end ->
+                ColorUtils.blendARGB(bg or 0xFF000000.toInt(), end or 0xFF000000.toInt(), 0.45f)
+            } ?: (bg or 0xFF000000.toInt())
+            val darkSurface = (prefs.darkBackgroundColor ?: autoDarkBg(bg)) or 0xFF000000.toInt()
+            val lightIsDark = ColorUtils.calculateLuminance(lightSurface) < 0.35
+            val darkIsDark = ColorUtils.calculateLuminance(darkSurface) < 0.35
+
+            fun pair(onLightForLightSurface: Int, onLightForDarkSurface: Int) = WeekColor(
+                if (lightIsDark) onLightForDarkSurface else onLightForLightSurface,
+                if (darkIsDark) onLightForDarkSurface else onLightForLightSurface,
+            )
+
+            val wakeup = prefs.useWakeupStyle
+            val heading = if (wakeup) pair(Color.BLACK, Color.WHITE) else pair(0xFF171A1F.toInt(), 0xFFF2F3F5.toInt())
+            val label = if (wakeup) WeekColor(ColorUtils.setAlphaComponent(heading.light, 184), ColorUtils.setAlphaComponent(heading.dark, 184))
+                else pair(0xFF3E4451.toInt(), 0xFFD0D5DD.toInt())
+            val hint = WeekColor(
+                ColorUtils.setAlphaComponent(heading.light, if (wakeup) 143 else 158),
+                ColorUtils.setAlphaComponent(heading.dark, if (wakeup) 143 else 158),
+            )
+            val divider = WeekColor(
+                ColorUtils.setAlphaComponent(heading.light, if (wakeup) 20 else 30),
+                ColorUtils.setAlphaComponent(heading.dark, if (wakeup) 26 else 36),
+            )
+            val accent = if (wakeup) heading else pair(0xFF005CAF.toInt(), 0xFF8ECAFF.toInt())
+            val today = WeekColor(
+                ColorUtils.setAlphaComponent(accent.light, 36),
+                ColorUtils.setAlphaComponent(accent.dark, 46),
+            )
+            val nonTodayHeader = WeekColor(
+                ColorUtils.setAlphaComponent(heading.light, 82),
+                ColorUtils.setAlphaComponent(heading.dark, 82),
+            )
+            return WeekResolvedPalette(
+                surface = WeekColor(lightSurface, darkSurface),
+                heading = heading,
+                label = label,
+                weekNumber = hint,
+                hint = hint,
+                divider = divider,
+                accent = accent,
+                today = today,
+                nonTodayHeader = nonTodayHeader,
+                backgroundColor = lightSurface,
+                useWakeupStyle = wakeup,
+            )
+        }
     }
 }

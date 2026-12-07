@@ -11,6 +11,7 @@ import 'package:nuist_sta_app/mini_apps/timetable/timetable_store.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_course_group.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_course_color.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_palette_editor_page.dart';
 
 String _w(int n, {bool odd = false, bool even = false}) => List.generate(
   n,
@@ -113,22 +114,27 @@ void main() {
     }
 
     for (final scheme in CoursePaletteScheme.values) {
+      final expectedLength = kPaletteLightBgArgb[scheme]!.length;
       final pairs = TimetableTheme.pairsOf(scheme);
-      expect(pairs, hasLength(16), reason: '$scheme');
+      expect(pairs, hasLength(expectedLength), reason: '$scheme');
       for (final p in pairs) {
-        expect(p.fg, isNot(Colors.white), reason: '$scheme 无白字');
+        if (scheme != CoursePaletteScheme.wakeup) {
+          expect(p.fg, isNot(Colors.white), reason: '$scheme 无白字');
+        }
         expect(p.fg.a, 1.0, reason: '$scheme 不透明');
-        double? prev;
-        for (var op = 100; op >= 30; op -= 10) {
-          final ratio = wcagContrast(
-            TimetableTheme.blendCellBg(p.bg, op),
-            p.fg,
-          );
-          expect(ratio, greaterThanOrEqualTo(4.5), reason: '$scheme $op');
-          if (prev != null) {
-            expect(ratio, greaterThanOrEqualTo(prev - 1e-9));
+        if (scheme != CoursePaletteScheme.wakeup) {
+          double? prev;
+          for (var op = 100; op >= 30; op -= 10) {
+            final ratio = wcagContrast(
+              TimetableTheme.blendCellBg(p.bg, op),
+              p.fg,
+            );
+            expect(ratio, greaterThanOrEqualTo(4.5), reason: '$scheme $op');
+            if (prev != null) {
+              expect(ratio, greaterThanOrEqualTo(prev - 1e-9));
+            }
+            prev = ratio;
           }
-          prev = ratio;
         }
       }
 
@@ -136,14 +142,14 @@ void main() {
       expect(table, isNotEmpty, reason: '$scheme');
       final tableSet = <(int, int)>{};
       for (final (x, y) in table) {
-        expect(x, inInclusiveRange(0, 15));
-        expect(y, inInclusiveRange(0, 15));
+        expect(x, inInclusiveRange(0, expectedLength - 1));
+        expect(y, inInclusiveRange(0, expectedLength - 1));
         expect(x, isNot(y));
         tableSet.add(x < y ? (x, y) : (y, x));
       }
       final found = <(int, int)>{};
-      for (var a = 0; a < 16; a++) {
-        for (var b = 0; b < 16; b++) {
+      for (var a = 0; a < expectedLength; a++) {
+        for (var b = 0; b < expectedLength; b++) {
           expect(
             colorsNear(a, b, scheme: scheme),
             colorsNear(b, a, scheme: scheme),
@@ -732,6 +738,183 @@ void main() {
       );
       expect(fromHex.source, 'hex_text');
       expect(fromHex.colors, hasLength(4));
+    });
+
+    test('WakeUp 经典还原 9 色、渐变/深色背景及半透明渲染规格', () {
+      expect(kWakeupCoursePalette.colors, const [
+        0xFFFF1744,
+        0xFFFA6278,
+        0xFF2979FF,
+        0xFF1DE9B6,
+        0xFFA375FF,
+        0xFFFF9100,
+        0xFFFF3D00,
+        0xFF2196F3,
+        0xFF005CAF,
+      ]);
+      expect(kWakeupCoursePalette.backgroundColor, kWakeupLightBgTopColor);
+      expect(
+        kWakeupCoursePalette.backgroundGradientEndColor,
+        kWakeupLightBgBottomColor,
+      );
+      expect(kWakeupCoursePalette.darkBackgroundColor, kWakeupDarkBgColor);
+      expect(kWakeupCoursePalette.defaultCellOpacity, 85);
+      expect(kWakeupCoursePalette.useWakeupStyle, isTrue);
+
+      const settings = TimetableSettings(
+        paletteScheme: 'wakeup',
+        cellOpacity: 50,
+        cellOpacityCustomized: true,
+      );
+      final lightSpec = TimetableTheme.resolveBackground(
+        brightness: Brightness.light,
+        settings: settings,
+        palette: kWakeupCoursePalette,
+      );
+      expect(lightSpec.hasCustomBackground, isTrue);
+      expect(lightSpec.topColor.toARGB32(), kWakeupLightBgTopColor);
+      expect(lightSpec.bottomColor?.toARGB32(), kWakeupLightBgBottomColor);
+      expect(lightSpec.useTrueAlpha, isTrue);
+      expect(lightSpec.showGridLines, isFalse);
+      expect(lightSpec.cellBorderColor, const Color(kWakeupCellStrokeColor));
+      expect(lightSpec.nonTodayHeaderAlpha, closeTo(0.32, 0.001));
+      expect(lightSpec.periodTimeAlpha, closeTo(0.56, 0.001));
+      final cellBg = lightSpec.resolveCellBg(const Color(0xFFFF1744));
+      expect((cellBg.a * 255).round(), inInclusiveRange(127, 128));
+
+      // 升级场景：旧 settings.json 已有 paletteScheme=wakeup + 默认 cellOpacity=100 时，自动启用 WakeUp 默认 85% 透明度
+      final legacyUpgrade = TimetableSettings.fromJson(const {
+        'paletteScheme': 'wakeup',
+        'cellOpacity': 100,
+      });
+      expect(legacyUpgrade.cellOpacityCustomized, isFalse);
+      final upgradeSpec = TimetableTheme.resolveBackground(
+        brightness: Brightness.light,
+        settings: legacyUpgrade,
+        palette: kWakeupCoursePalette,
+      );
+      expect(upgradeSpec.effectiveOpacity, 85);
+      expect(upgradeSpec.showGridLines, isFalse);
+
+      // 用户显式拖动滑杆至 100% 后，保留 100% 不透明度
+      final manualOpaque = legacyUpgrade.copyWith(
+        cellOpacity: 100,
+        cellOpacityCustomized: true,
+      );
+      expect(
+        TimetableTheme.resolveBackground(
+          brightness: Brightness.light,
+          settings: manualOpaque,
+          palette: kWakeupCoursePalette,
+        ).effectiveOpacity,
+        100,
+      );
+      // WakeUp 保留纯白课格文字，即使在翠青色上也不强行翻黑。
+      final cyanFg = lightSpec.resolveCellFg(
+        const Color(0xFF1DE9B6),
+        TimetableTheme.forcedWhiteText,
+        CellTextColorMode.auto,
+      );
+      expect(cyanFg, TimetableTheme.forcedWhiteText);
+
+      final darkSpec = TimetableTheme.resolveBackground(
+        brightness: Brightness.dark,
+        settings: settings,
+        palette: kWakeupCoursePalette,
+      );
+      expect(darkSpec.topColor.toARGB32(), kWakeupDarkBgColor);
+      expect(darkSpec.bottomColor, isNull);
+      expect(darkSpec.isDarkSurface, isTrue);
+      expect(darkSpec.titleText, Colors.white);
+    });
+
+    test('自定义课表背景与色卡打包背景的深色自适应及分享往返', () {
+      const customBgSettings = TimetableSettings(
+        paletteScheme: 'A',
+        backgroundColor: 0xFFFFF4E6,
+      );
+      final light = TimetableTheme.resolveBackground(
+        brightness: Brightness.light,
+        settings: customBgSettings,
+        palette: kDefaultCoursePalette,
+      );
+      expect(light.hasCustomBackground, isTrue);
+      expect(light.topColor.toARGB32(), 0xFFFFF4E6);
+      expect(light.useTrueAlpha, isTrue);
+
+      final dark = TimetableTheme.resolveBackground(
+        brightness: Brightness.dark,
+        settings: customBgSettings,
+        palette: kDefaultCoursePalette,
+      );
+      expect(dark.isDarkSurface, isTrue);
+      expect(dark.topColor.computeLuminance(), lessThan(0.08));
+
+      final darkInLight = TimetableTheme.resolveBackground(
+        brightness: Brightness.light,
+        settings: const TimetableSettings(backgroundColor: 0xFF16213E),
+        palette: kDefaultCoursePalette,
+      );
+      expect(darkInLight.isDarkSurface, isTrue);
+      expect(darkInLight.topIsDark, isTrue);
+      expect(darkInLight.titleText.computeLuminance(), greaterThan(0.7));
+
+      const bundled = CoursePaletteDefinition(
+        id: 'custom:bg',
+        name: '奶油渐变',
+        colors: [0xFFE05D72, 0xFF3E86F0, 0xFF47B892, 0xFFD99136],
+        backgroundColor: 0xFFFFF4E6,
+      );
+      final code = CoursePaletteCodec.encodeShareCode(bundled);
+      final parsedCode = CoursePaletteCodec.parseInput(code);
+      expect(parsedCode.backgroundColor, 0xFFFFF4E6);
+      final parsedJson = CoursePaletteCodec.parseInput(
+        CoursePaletteCodec.encodeJson(bundled),
+      );
+      expect(parsedJson.backgroundColor, 0xFFFFF4E6);
+      final restored = CoursePaletteDefinition.fromJson(bundled.toJson())!;
+      expect(restored.backgroundColor, 0xFFFFF4E6);
+    });
+
+    testWidgets('PaletteSwatchStrip 含背景与无背景色卡均统一展示 maxCount 个色块', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                PaletteSwatchStrip(
+                  key: const Key('strip_default'),
+                  palette: kDefaultCoursePalette,
+                  dark: false,
+                  maxCount: 6,
+                ),
+                PaletteSwatchStrip(
+                  key: const Key('strip_wakeup'),
+                  palette: kWakeupCoursePalette,
+                  dark: false,
+                  maxCount: 6,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('strip_default')),
+          matching: find.byType(Container),
+        ),
+        findsNWidgets(6),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('strip_wakeup')),
+          matching: find.byType(Container),
+        ),
+        findsNWidgets(6),
+      );
     });
   });
 }

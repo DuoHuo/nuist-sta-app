@@ -92,6 +92,12 @@ internal data class WidgetDay(
     val tomorrowFirst: WidgetCourse?,
 )
 
+/** 随色卡或自定义背景同步给 2×2 / 4×2 桌面的卡片背景颜色。 */
+internal data class WidgetTheme(
+    val bgLight: Int,
+    val bgDark: Int,
+)
+
 /** 原生展示使用的设置；隐藏的字段在解析入口再次过滤。 */
 internal data class WidgetPreferences(
     val courseCount: Int = 2,
@@ -111,6 +117,7 @@ internal data class WidgetSnapshot(
     val hasCache: Boolean = false,
     val reason: String = "",
     val jwxtExpiresAt: Long? = null,
+    val widgetTheme: WidgetTheme? = null,
 ) {
     val today: WidgetDay? get() = days.firstOrNull { it.date == NotifyStore.today(now) }
     val pending: List<WidgetCourse> get() = today?.courses.orEmpty().filter { it.end > now }
@@ -197,6 +204,22 @@ internal object TimetableWidgetData {
                     add(WidgetDay(day.optString("date"), courses, first))
                 }
             }
+            val themeObj = root.optJSONObject("widgetTheme")
+            val widgetTheme = themeObj?.let { t ->
+                val top = t.optLong("bgLight", 0).toInt()
+                val end = t.optLong("bgLightEnd", 0).toInt()
+                val dark = t.optLong("bgDark", 0).toInt()
+                if (top != 0 && dark != 0) {
+                    val light = if (end != 0) {
+                        androidx.core.graphics.ColorUtils.blendARGB(top, end, 0.45f)
+                    } else {
+                        top
+                    }
+                    WidgetTheme(bgLight = light, bgDark = dark)
+                } else {
+                    null
+                }
+            }
             WidgetSnapshot(
                 now = now,
                 preferences = preferences,
@@ -205,6 +228,7 @@ internal object TimetableWidgetData {
                 hasCache = root.optBoolean("hasCache", false),
                 reason = source.reason,
                 jwxtExpiresAt = source.jwxtExpiresAt,
+                widgetTheme = widgetTheme,
             )
         } catch (_: Exception) {
             WidgetSnapshot(now)

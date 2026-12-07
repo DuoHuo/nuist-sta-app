@@ -140,7 +140,7 @@ class TimetableExportSnapshot {
             'teacher': cell.slot.teacher,
             'note': combineCourseNotes(cell.course.note, cell.slot.note),
             'credit': cell.course.credit ?? 0,
-            // 导出至 WakeUp 时全部课程强制使用 WakeUp 9 色轮询色卡。
+            // 导出至 WakeUp 时全部课程强制使用 WakeUp 9 色色卡。
             'color': hexColor(
               kWakeupCoursePalette.argbAt(c.colorIndexOf(cell.course)),
             ),

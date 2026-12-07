@@ -257,28 +257,58 @@ class ScheduleEventCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
-    final dark = colors.isDark;
+    final bgSpec =
+        TimetableBackgroundScope.maybeOf(context) ??
+        TimetableTheme.resolveBackground(
+          brightness: colors.brightness,
+          settings: controller.settings,
+          palette: controller.activePalette,
+        );
+    final dark = bgSpec.isDarkSurface;
     final offWeek = event.isExam && !activeThisWeek;
-    final bg = scheduleCellBg(
-      controller,
-      event,
-      dark: dark,
-      activeThisWeek: activeThisWeek,
-    );
-    final autoFg = scheduleCellFg(
-      controller,
-      event,
-      dark: dark,
-      activeThisWeek: activeThisWeek,
-    );
-    final readableFg = TimetableTheme.readableCellText(bg, autoFg);
-    // item 14：考试与其他日程格统一受「文字颜色」白字 / 黑字强制；非本周灰显仍用 offWeekText。
-    final fg = offWeek
-        ? autoFg
-        : TimetableTheme.cellTextFor(
-            readableFg,
-            controller.settings.cellTextColor,
-          );
+    final isWakeupOffWeek = offWeek && bgSpec.useWakeupStyle;
+    final Color bg;
+    final Color fg;
+    if (offWeek && !isWakeupOffWeek) {
+      bg = colors.offWeekBg;
+      fg = colors.offWeekText;
+    } else if (event.isExam) {
+      final raw = Color(controller.settings.examColor);
+      final alphaScale = isWakeupOffWeek ? 0.5 : 1.0;
+      bg = bgSpec.useTrueAlpha
+          ? bgSpec.resolveCellBg(raw, alphaScale: alphaScale)
+          : TimetableTheme.examCellBg(raw, dark: dark);
+      fg = bgSpec.resolveCellFg(
+        raw,
+        TimetableTheme.examText,
+        controller.settings.cellTextColor,
+        alphaScale: alphaScale,
+      );
+    } else {
+      final pair = TimetableTheme.resolveCoursePair(
+        scheduleOtherColorIndex(controller, event),
+        controller.activePalette,
+        dark: dark,
+      );
+      bg = bgSpec.resolveCellBg(pair.bg);
+      fg = bgSpec.resolveCellFg(
+        pair.bg,
+        pair.fg,
+        controller.settings.cellTextColor,
+      );
+    }
+    final Color? borderColor = offWeek && !isWakeupOffWeek
+        ? colors.offWeekBorder
+        : (bgSpec.cellBorderColor != null && bgSpec.cellBorderWidth > 0
+              ? (isWakeupOffWeek
+                    ? bgSpec.cellBorderColor!.withValues(
+                        alpha: bgSpec.cellBorderColor!.a * 0.5,
+                      )
+                    : bgSpec.cellBorderColor!)
+              : null);
+    final double borderWidth = offWeek && !isWakeupOffWeek
+        ? TimetableTheme.offWeekBorderWidth
+        : bgSpec.cellBorderWidth;
     final stacked = stackCount > 1;
     final badgeReserve = _badgeReserveFor(context);
     final showBottomBadge = !height.isFinite || height >= badgeReserve + 22;
@@ -310,16 +340,20 @@ class ScheduleEventCell extends StatelessWidget {
               clipBehavior: Clip.hardEdge,
               children: [
                 // 边框只覆盖绘制，不内缩正文；与课程格使用相同的参考文字宽度。
-                if (offWeek)
+                if (borderColor != null && borderWidth > 0)
                   Positioned.fill(
                     child: IgnorePointer(
                       child: DecoratedBox(
-                        key: const Key('schedule_cell_off_week_border'),
+                        key: Key(
+                          offWeek
+                              ? 'schedule_cell_off_week_border'
+                              : 'schedule_cell_wakeup_border',
+                        ),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(radius),
                           border: Border.all(
-                            color: colors.offWeekBorder,
-                            width: TimetableTheme.offWeekBorderWidth,
+                            color: borderColor,
+                            width: borderWidth,
                           ),
                         ),
                       ),

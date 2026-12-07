@@ -19,6 +19,10 @@ internal data class WeekPreferences(
     val showGridLines: Boolean = true,
     val headerTextSize: Float = 11f,
     val fontScale: Float = 1f,
+    val backgroundColor: Int? = null,
+    val backgroundGradientEndColor: Int? = null,
+    val darkBackgroundColor: Int? = null,
+    val useWakeupStyle: Boolean = false,
 )
 
 /** 一节作息；时间只用于解析缺少节次的旧数据。 */
@@ -140,6 +144,13 @@ internal object TimetableWeekWidgetData {
                 return if (value.isFinite()) value.coerceIn(min, max) else fallback
             }
 
+            fun optColor(key: String): Int? =
+                if (prefsJson != null && prefsJson.has(key) && !prefsJson.isNull(key)) {
+                    prefsJson.optLong(key, 0L).toInt().takeIf { it != 0 }
+                } else {
+                    null
+                }
+
             val preferences = WeekPreferences(
                 opacity = int("opacity", 100, 30, 100),
                 widgetOpacity = int("widgetOpacity", 100, 30, 100),
@@ -151,6 +162,10 @@ internal object TimetableWeekWidgetData {
                 showGridLines = bool("showGridLines", true),
                 headerTextSize = float("headerTextSize", 11f, 10f, 14f),
                 fontScale = float("fontScale", 1f, 0.9f, 1.15f),
+                backgroundColor = optColor("backgroundColor"),
+                backgroundGradientEndColor = optColor("backgroundGradientEndColor"),
+                darkBackgroundColor = optColor("darkBackgroundColor"),
+                useWakeupStyle = bool("useWakeupStyle", false),
             )
             val periodsJson = week.optJSONArray("periods")
             val periods = buildList {

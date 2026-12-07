@@ -571,7 +571,9 @@ class TimetableSettings {
     this.showTeacher = false,
     this.fontScale = CellFontScale.standard,
     this.cellOpacity = 100,
+    this.cellOpacityCustomized = false,
     this.paletteScheme = 'A',
+    this.backgroundColor,
     this.showTomorrowOnHome = true,
     this.reminderEnabled = false,
     this.reminderLeadMinutes = 15,
@@ -626,8 +628,14 @@ class TimetableSettings {
   /// 格子底色不透明度 30–100（整数，默认 100）。
   final int cellOpacity;
 
-  /// 配色方案 'A' 柔和 / 'B' 马卡龙 / 'C' 莫兰迪（默认 A）。
+  /// 用户是否手动调整过当前方案的不透明度（未调整时采用色卡预设推荐透明度，如 WakeUp 为 50）。
+  final bool cellOpacityCustomized;
+
+  /// 配色方案 `'A'` / `'wakeup'` / `'minimal'` / `'cvd'` / `'custom:<id>'`（默认 `'A'`）。
   final String paletteScheme;
+
+  /// 用户自定义的课表背景主色（ARGB 整数，浅色基准；为空时跟随当前配色方案或默认底色）。
+  final int? backgroundColor;
 
   /// 首页卡片显示明天的课（默认开）。
   final bool showTomorrowOnHome;
@@ -756,7 +764,10 @@ class TimetableSettings {
     bool? showTeacher,
     CellFontScale? fontScale,
     int? cellOpacity,
+    bool? cellOpacityCustomized,
     String? paletteScheme,
+    int? backgroundColor,
+    bool clearBackgroundColor = false,
     bool? showTomorrowOnHome,
     bool? reminderEnabled,
     int? reminderLeadMinutes,
@@ -804,7 +815,11 @@ class TimetableSettings {
     showTeacher: showTeacher ?? this.showTeacher,
     fontScale: fontScale ?? this.fontScale,
     cellOpacity: cellOpacity ?? this.cellOpacity,
+    cellOpacityCustomized: cellOpacityCustomized ?? this.cellOpacityCustomized,
     paletteScheme: paletteScheme ?? this.paletteScheme,
+    backgroundColor: clearBackgroundColor
+        ? null
+        : (backgroundColor ?? this.backgroundColor),
     showTomorrowOnHome: showTomorrowOnHome ?? this.showTomorrowOnHome,
     reminderEnabled: reminderEnabled ?? this.reminderEnabled,
     reminderLeadMinutes: reminderLeadMinutes ?? this.reminderLeadMinutes,
@@ -850,7 +865,10 @@ class TimetableSettings {
     showTeacher: o.showTeacher,
     fontScale: o.fontScale,
     cellOpacity: o.cellOpacity,
+    cellOpacityCustomized: o.cellOpacityCustomized,
     paletteScheme: o.paletteScheme,
+    backgroundColor: o.backgroundColor,
+    clearBackgroundColor: o.backgroundColor == null,
     showTomorrowOnHome: o.showTomorrowOnHome,
     reminderEnabled: o.reminderEnabled,
     reminderLeadMinutes: o.reminderLeadMinutes,
@@ -896,7 +914,9 @@ class TimetableSettings {
     'showTeacher': showTeacher,
     'fontScale': fontScale.name,
     'cellOpacity': cellOpacity,
+    if (cellOpacityCustomized) 'cellOpacityCustomized': true,
     'paletteScheme': paletteScheme,
+    'backgroundColor': ?backgroundColor,
     'showTomorrowOnHome': showTomorrowOnHome,
     'reminderEnabled': reminderEnabled,
     'reminderLeadMinutes': reminderLeadMinutes,
@@ -945,6 +965,10 @@ class TimetableSettings {
   /// 考试颜色：整数 ARGB 原样用（补满不透明）；其他 → 默认深红。
   static int parseExamColor(Object? raw) =>
       raw is int ? (raw | 0xFF000000) : kDefaultExamColor;
+
+  /// 课表背景色：整数 ARGB 原样用（补满不透明）；缺失或无效 → null（跟随方案/默认）。
+  static int? parseBackgroundColor(Object? raw) =>
+      raw is int ? (raw | 0xFF000000) : null;
 
   /// 首页最多显示：1–99 整数；缺失 / 非整数 / 越界 → 默认 2（spec-next-1020 item 4）。
   static int sanitizeHomeMaxItems(Object? raw) {
@@ -1015,7 +1039,14 @@ class TimetableSettings {
     showTeacher: _bool(json['showTeacher'], false),
     fontScale: parseFontScale(json['fontScale']),
     cellOpacity: sanitizeOpacity(json['cellOpacity']),
+    cellOpacityCustomized: json['cellOpacityCustomized'] is bool
+        ? json['cellOpacityCustomized'] as bool
+        : (json['cellOpacity'] is num &&
+              (json['cellOpacity'] as num).isFinite &&
+              json['cellOpacity'] != 100 &&
+              sanitizeOpacity(json['cellOpacity']) != 100),
     paletteScheme: parsePaletteScheme(json['paletteScheme']),
+    backgroundColor: parseBackgroundColor(json['backgroundColor']),
     showTomorrowOnHome: _bool(json['showTomorrowOnHome'], true),
     reminderEnabled: _bool(json['reminderEnabled'], false),
     reminderLeadMinutes: sanitizeLeadMinutes(json['reminderLeadMinutes']),

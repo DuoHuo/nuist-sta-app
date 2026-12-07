@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -35,6 +36,7 @@ class _TimetablePaletteEditorPageState
     extends State<TimetablePaletteEditorPage> {
   late final TextEditingController _nameCtl;
   late List<int> _colors;
+  int? _backgroundColor;
   bool _previewDark = false;
   bool _previewDarkInitialized = false;
   bool _saving = false;
@@ -48,6 +50,7 @@ class _TimetablePaletteEditorPageState
     _colors = widget.initial != null
         ? List<int>.of(widget.initial!.colors)
         : List<int>.of(kSoftPaletteColors.take(12));
+    _backgroundColor = widget.initial?.backgroundColor;
   }
 
   @override
@@ -98,6 +101,25 @@ class _TimetablePaletteEditorPageState
     setState(() => _colors.removeAt(index));
   }
 
+  Future<void> _pickBundledBackground() async {
+    final current = Color(_backgroundColor ?? TimetableTheme.pageBg.toARGB32());
+    final picked = await showTimetableColorPicker(
+      context,
+      current: current,
+      defaultColor: TimetableTheme.pageBg,
+      previewTitle: '配套背景预览',
+      showReset: _backgroundColor != null,
+      forBackground: true,
+      title: '配套课表背景（可选）',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _backgroundColor = picked.reset
+          ? null
+          : (picked.color!.toARGB32() | 0xFF000000);
+    });
+  }
+
   Future<void> _save({required bool activate}) async {
     if (_saving) return;
     final name = _nameCtl.text.trim();
@@ -112,6 +134,7 @@ class _TimetablePaletteEditorPageState
         id: widget.initial?.id ?? '',
         name: name,
         colors: List.unmodifiable(_colors),
+        backgroundColor: _backgroundColor,
       );
       final saved = await withTimetablePersistenceFeedback(
         context,
@@ -181,9 +204,7 @@ class _TimetablePaletteEditorPageState
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: _previewDark
-                  ? TimetableTheme.pageBgDark
-                  : TimetableTheme.pageBg,
+              color: _previewBgColor(_backgroundColor, _previewDark),
               borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
               border: Border.all(color: colors.divider),
             ),
@@ -197,9 +218,43 @@ class _TimetablePaletteEditorPageState
                     lightArgb: _colors[i],
                     dark: _previewDark,
                     opacity: opacity,
+                    backgroundColor: _backgroundColor,
                   ),
               ],
             ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _backgroundColor == null ? '配套课表背景（可选）：未设置' : '配套课表背景（已绑定）',
+                  style: TextStyle(fontSize: 13, color: colors.labelText),
+                ),
+              ),
+              if (_backgroundColor != null) ...[
+                Container(
+                  width: 18,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    color: Color(_backgroundColor!),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: colors.divider),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                TextButton(
+                  key: const Key('tt_palette_editor_clear_bg'),
+                  onPressed: () => setState(() => _backgroundColor = null),
+                  child: const Text('清除'),
+                ),
+              ],
+              TextButton(
+                key: const Key('tt_palette_editor_pick_bg'),
+                onPressed: _pickBundledBackground,
+                child: Text(_backgroundColor == null ? '设置背景色' : '修改'),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           Row(
@@ -249,27 +304,43 @@ class _TimetablePaletteEditorPageState
   }
 }
 
+Color _previewBgColor(int? backgroundColor, bool dark) {
+  if (backgroundColor == null) {
+    return dark ? TimetableTheme.pageBgDark : TimetableTheme.pageBg;
+  }
+  final light = Color(backgroundColor | 0xFF000000);
+  return dark ? TimetableTheme.autoDarkBackgroundColor(light) : light;
+}
+
 class _PreviewChip extends StatelessWidget {
   const _PreviewChip({
     required this.index,
     required this.lightArgb,
     required this.dark,
     required this.opacity,
+    this.backgroundColor,
   });
 
   final int index;
   final int lightArgb;
   final bool dark;
   final int opacity;
+  final int? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
+    final containerBg = _previewBgColor(backgroundColor, dark);
+    final darkSurface = containerBg.computeLuminance() < 0.35;
     final pair = TimetableTheme.pairFromLightColor(
       Color(lightArgb),
-      dark: dark,
+      dark: darkSurface,
     );
-    final bg = TimetableTheme.blendCellBg(pair.bg, opacity, dark: dark);
-    final fg = TimetableTheme.readableCellText(bg, pair.fg);
+    final useAlpha = opacity < 100 || backgroundColor != null;
+    final bg = useAlpha
+        ? pair.bg.withValues(alpha: opacity.clamp(30, 100) / 100.0)
+        : TimetableTheme.blendCellBg(pair.bg, opacity, dark: darkSurface);
+    final composited = useAlpha ? Color.alphaBlend(bg, containerBg) : bg;
+    final fg = TimetableTheme.readableCellText(composited, pair.fg);
     return Container(
       width: 64,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -485,6 +556,7 @@ class _PaletteImportDialogBodyState extends State<_PaletteImportDialogBody> {
         id: '',
         name: name,
         colors: List.unmodifiable(previewColors),
+        backgroundColor: _parsed?.backgroundColor,
       );
       final saved = await withTimetablePersistenceFeedback(
         context,
@@ -596,9 +668,10 @@ class _PaletteImportDialogBodyState extends State<_PaletteImportDialogBody> {
                 width: double.infinity,
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
-                  color: _previewDark
-                      ? TimetableTheme.pageBgDark
-                      : TimetableTheme.pageBg,
+                  color: _previewBgColor(
+                    _parsed!.backgroundColor,
+                    _previewDark,
+                  ),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Wrap(
@@ -611,6 +684,7 @@ class _PaletteImportDialogBodyState extends State<_PaletteImportDialogBody> {
                         lightArgb: previewColors[i],
                         dark: _previewDark,
                         opacity: widget.controller.settings.cellOpacity,
+                        backgroundColor: _parsed!.backgroundColor,
                       ),
                   ],
                 ),
@@ -699,20 +773,53 @@ class PaletteSwatchStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shown = palette.colors.take(maxCount).toList();
+    final hasBackground = palette.backgroundColor != null;
+    final colorCount = hasBackground ? math.max(0, maxCount - 1) : maxCount;
+    final shown = palette.colors.take(colorCount).toList();
+    final divider = TimetableTheme.colorsOf(context).divider;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final argb in shown)
+        if (hasBackground)
           Container(
             width: 14,
             height: 14,
-            margin: const EdgeInsets.only(left: 3),
             decoration: BoxDecoration(
-              color: TimetableTheme.pairFromLightColor(
-                Color(argb),
-                dark: dark,
-              ).bg,
+              gradient: palette.backgroundGradientEndColor != null && !dark
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(palette.backgroundColor!),
+                        Color(palette.backgroundGradientEndColor!),
+                      ],
+                    )
+                  : null,
+              color: palette.backgroundGradientEndColor == null || dark
+                  ? (dark
+                        ? (palette.darkBackgroundColor != null
+                              ? Color(palette.darkBackgroundColor!)
+                              : TimetableTheme.autoDarkBackgroundColor(
+                                  Color(palette.backgroundColor!),
+                                ))
+                        : Color(palette.backgroundColor!))
+                  : null,
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: divider, width: 1),
+            ),
+          ),
+        for (var i = 0; i < shown.length; i++)
+          Container(
+            width: 14,
+            height: 14,
+            margin: EdgeInsets.only(left: (!hasBackground && i == 0) ? 0 : 3),
+            decoration: BoxDecoration(
+              color: palette.useWakeupStyle
+                  ? Color(shown[i])
+                  : TimetableTheme.pairFromLightColor(
+                      Color(shown[i]),
+                      dark: dark,
+                    ).bg,
               borderRadius: BorderRadius.circular(3),
             ),
           ),
