@@ -7,6 +7,7 @@ import 'timetable_color_picker.dart';
 import 'timetable_colors.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
+import 'timetable_palette_editor_page.dart';
 import 'timetable_persistence_feedback.dart';
 import 'timetable_theme.dart';
 import 'timetable_settings_widgets.dart';
@@ -300,6 +301,18 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                               key: const Key('tt_appearance_group'),
                               title: '外观',
                               children: [
+                                TimetableSettingsRow(
+                                  key: const Key('tt_settings_palette_entry'),
+                                  title: '配色方案',
+                                  value: c.activePalette.name,
+                                  showChevron: true,
+                                  onTap: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          TimetablePalettePage(controller: c),
+                                    ),
+                                  ),
+                                ),
                                 TimetableSettingsChoiceRow<CellTextColorMode>(
                                   key: const Key(
                                     'tt_appearance_text_color_row',
@@ -622,63 +635,99 @@ class _ApSliderRow extends StatelessWidget {
   }
 }
 
-/// 配色方案二级页（A/B/C）。暂时从外观页入口隐藏；类与 storage 保留以便恢复。
+/// 配色方案二级页：展示内置预设、用户自定义色卡（新建/编辑/导入/导出/删除）与单课覆盖清理。
 class TimetablePalettePage extends StatelessWidget {
   const TimetablePalettePage({super.key, this.controller});
 
   final TimetableController? controller;
+
+  Future<void> _selectPalette(
+    BuildContext context,
+    TimetableController c,
+    String id,
+  ) async {
+    if (c.settings.paletteScheme == id) return;
+    await withTimetablePersistenceFeedback(
+      context,
+      () => c.updateSettings(c.settingsForEditing.copyWith(paletteScheme: id)),
+    );
+  }
+
+  Future<void> _confirmDeleteCustom(
+    BuildContext context,
+    TimetableController c,
+    CoursePaletteDefinition palette,
+  ) async {
+    final confirmed = await showMiuixConfirmDialog(
+      context,
+      title: '删除自定义色卡',
+      message: '确定删除「${palette.name}」吗？若当前正在使用，将自动切换回默认「晴空清透」。',
+      confirmLabel: '删除',
+      destructive: true,
+    );
+    if (!confirmed || !context.mounted) return;
+    await withTimetablePersistenceFeedback(
+      context,
+      () => c.deleteCustomPalette(palette.id),
+    );
+  }
+
+  Future<void> _confirmClearUserColors(
+    BuildContext context,
+    TimetableController c,
+  ) async {
+    final confirmed = await showMiuixConfirmDialog(
+      context,
+      title: '清空单课自定义颜色',
+      message: '将清除当前课表中所有手动指定的单门课颜色，统一恢复为当前色卡自动分配。确定继续？',
+      confirmLabel: '清空',
+      destructive: true,
+    );
+    if (!confirmed || !context.mounted) return;
+    await withTimetablePersistenceFeedback(
+      context,
+      () => c.clearAllUserCourseColors(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = controller ?? TimetableController.instance;
     return Scaffold(
       backgroundColor: TimetableTheme.colorsOf(context).pageBg,
-      appBar: AppBar(title: const Text('配色')),
+      appBar: AppBar(title: const Text('配色方案')),
       body: ListenableBuilder(
         listenable: c,
         builder: (context, _) {
-          final current = coursePaletteSchemeOf(c.settings.paletteScheme);
+          final currentId = c.activePalette.id;
           final colors = TimetableTheme.colorsOf(context);
+          final custom = c.customPalettes;
           return ListView(
+            padding: const EdgeInsets.only(bottom: 24),
             children: [
               TimetableSettingsGroup(
-                title: '方案',
+                title: '内置预设',
                 children: [
-                  for (final scheme in CoursePaletteScheme.values)
+                  for (final preset in kBuiltinCoursePalettes)
                     TimetableSettingsRow(
-                      key: Key('tt_palette_${coursePaletteSchemeKey(scheme)}'),
-                      title: coursePaletteSchemeLabel(scheme),
-                      onTap: () {
-                        final key = coursePaletteSchemeKey(scheme);
-                        if (c.settings.paletteScheme == key) return;
-                        withTimetablePersistenceFeedback(
-                          context,
-                          () => c.updateSettings(
-                            c.settingsForEditing.copyWith(paletteScheme: key),
-                          ),
-                        );
-                      },
+                      key: Key('tt_palette_${preset.id}'),
+                      title: preset.name,
+                      subtitle: preset.description,
+                      onTap: () => _selectPalette(context, c, preset.id),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          for (final pair in TimetableTheme.pairsOf(
-                            scheme,
-                          ).take(8))
-                            Container(
-                              width: 14,
-                              height: 14,
-                              margin: const EdgeInsets.only(left: 3),
-                              decoration: BoxDecoration(
-                                color: pair.bg,
-                                borderRadius: BorderRadius.circular(3),
-                              ),
-                            ),
+                          PaletteSwatchStrip(
+                            palette: preset,
+                            dark: colors.isDark,
+                            maxCount: 6,
+                          ),
                           const SizedBox(width: 8),
                           Icon(
-                            scheme == current
+                            preset.id == currentId
                                 ? Icons.radio_button_checked
                                 : Icons.radio_button_unchecked,
-                            color: scheme == current
+                            color: preset.id == currentId
                                 ? colors.accent
                                 : colors.hint,
                             size: 20,
@@ -688,6 +737,114 @@ class TimetablePalettePage extends StatelessWidget {
                     ),
                 ],
               ),
+              TimetableSettingsGroup(
+                title: '自定义色卡',
+                children: [
+                  for (final item in custom)
+                    TimetableSettingsRow(
+                      key: Key('tt_palette_${item.id}'),
+                      title: item.name,
+                      subtitle: '${item.length} 色',
+                      onTap: () => _selectPalette(context, c, item.id),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PaletteSwatchStrip(
+                            palette: item,
+                            dark: colors.isDark,
+                            maxCount: 5,
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            item.id == currentId
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            color: item.id == currentId
+                                ? colors.accent
+                                : colors.hint,
+                            size: 20,
+                          ),
+                          PopupMenuButton<String>(
+                            icon: Icon(
+                              Icons.more_vert,
+                              size: 18,
+                              color: colors.hint,
+                            ),
+                            onSelected: (action) async {
+                              switch (action) {
+                                case 'edit':
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          TimetablePaletteEditorPage(
+                                            controller: c,
+                                            initial: item,
+                                          ),
+                                    ),
+                                  );
+                                case 'copy':
+                                  await copyTimetablePaletteShareCode(
+                                    context,
+                                    item,
+                                  );
+                                case 'export':
+                                  await shareTimetablePaletteJson(
+                                    context,
+                                    item,
+                                  );
+                                case 'delete':
+                                  await _confirmDeleteCustom(context, c, item);
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'edit', child: Text('编辑色卡')),
+                              PopupMenuItem(
+                                value: 'copy',
+                                child: Text('复制分享口令'),
+                              ),
+                              PopupMenuItem(
+                                value: 'export',
+                                child: Text('导出 JSON 文件'),
+                              ),
+                              PopupMenuItem(value: 'delete', child: Text('删除')),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  TimetableSettingsRow(
+                    key: const Key('tt_palette_create_custom'),
+                    title: '新建自定义色卡',
+                    subtitle: '逐槽自选 4–24 种浅色底色，深色自动换算',
+                    showChevron: true,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            TimetablePaletteEditorPage(controller: c),
+                      ),
+                    ),
+                  ),
+                  TimetableSettingsRow(
+                    key: const Key('tt_palette_import_custom'),
+                    title: '导入色卡组合',
+                    subtitle: '支持口令、JSON、Coolors / ColorHunt 链接与 Hex 列表',
+                    showChevron: true,
+                    onTap: () => showTimetablePaletteImportDialog(context, c),
+                  ),
+                ],
+              ),
+              if (c.hasAnyUserCourseColors)
+                TimetableSettingsGroup(
+                  title: '单课覆盖',
+                  children: [
+                    TimetableSettingsRow(
+                      key: const Key('tt_palette_clear_user_colors'),
+                      title: '清空所有单课自定义颜色',
+                      subtitle: '切换全局色卡时默认保留单课手动改色；点此可统一恢复自动配色',
+                      onTap: () => _confirmClearUserColors(context, c),
+                    ),
+                  ],
+                ),
             ],
           );
         },

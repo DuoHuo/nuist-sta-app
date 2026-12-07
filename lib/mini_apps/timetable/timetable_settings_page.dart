@@ -1340,8 +1340,9 @@ class _WeekWidgetPreviewGrid extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final primary = block.primary;
-    final pair = TimetableTheme.autoCoursePair(
+    final pair = TimetableTheme.resolveCoursePair(
       _previewColorIndex(primary.name),
+      TimetableController.instance.activePalette,
       dark: colors.isDark,
     );
     final isExam = primary.kind == WidgetItemKind.exam;

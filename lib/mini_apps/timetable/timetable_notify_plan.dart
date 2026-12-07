@@ -26,6 +26,8 @@ class NotifyClass {
     this.endNode = 0,
     this.barColor = 0xFF2196F3,
     this.barColorDark = 0xFF2196F3,
+    this.textColor = 0,
+    this.textColorDark = 0,
     this.kind = WidgetItemKind.course,
     this.origin,
     this.weekTag = '',
@@ -44,9 +46,13 @@ class NotifyClass {
   final int startNode;
   final int endNode;
 
-  /// 竖条色（ARGB），来自 coursePairFor 底色，浅 / 深各一份。
+  /// 竖条/底色（ARGB），来自当前激活色卡或自选色，浅 / 深各一份。
   final int barColor;
   final int barColorDark;
+
+  /// 配套文字色（ARGB），浅 / 深各一份；0 表示旧数据未携带，由渲染端实时推导。
+  final int textColor;
+  final int textColorDark;
 
   /// 原生端据此显示“考试 / 日程”标识；旧 payload 缺失时按课程处理。
   final WidgetItemKind kind;

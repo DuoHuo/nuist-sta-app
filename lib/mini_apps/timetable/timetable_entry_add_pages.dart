@@ -232,7 +232,7 @@ class _TimetableAddCoursePageState extends State<TimetableAddCoursePage> {
     try {
       final previewName = _name.text.trim().isEmpty ? '新课程' : _name.text.trim();
       final idx = courseColorIndexForName(previewName);
-      final defaultBg = TimetableTheme.autoCoursePair(idx).bg;
+      final defaultBg = Color(widget.controller.activePalette.argbAt(idx));
       final initialColor = _userArgb == null ? defaultBg : Color(_userArgb!);
       final picked = await showTimetableColorPicker(
         context,
@@ -346,8 +346,9 @@ class _TimetableAddCoursePageState extends State<TimetableAddCoursePage> {
       previewName,
     );
     final swatch = _userArgb == null
-        ? TimetableTheme.autoCoursePair(
+        ? TimetableTheme.resolveCoursePair(
             courseColorIndexForName(previewName.isEmpty ? '课程' : previewName),
+            widget.controller.activePalette,
             dark: colors.isDark,
           ).bg
         : TimetableTheme.userCoursePair(

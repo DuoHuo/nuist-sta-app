@@ -1,6 +1,6 @@
 import '../../core/logging/diagnostic_error.dart';
 import 'timetable_controller.dart';
-import 'timetable_course_color.dart';
+import 'timetable_colors.dart';
 import 'timetable_date_edits.dart';
 import 'timetable_models.dart';
 import 'timetable_schedule_event_layout.dart';
@@ -140,7 +140,10 @@ class TimetableExportSnapshot {
             'teacher': cell.slot.teacher,
             'note': combineCourseNotes(cell.course.note, cell.slot.note),
             'credit': cell.course.credit ?? 0,
-            'color': hexColor(coursePairFor(c, cell.course).bg.toARGB32()),
+            // 导出至 WakeUp 时全部课程强制使用 WakeUp 9 色轮询色卡。
+            'color': hexColor(
+              kWakeupCoursePalette.argbAt(c.colorIndexOf(cell.course)),
+            ),
           });
         }
       }
@@ -166,7 +169,11 @@ class TimetableExportSnapshot {
         'endTime': event.end.format(),
         'location': event.location,
         'note': event.note,
-        'color': hexColor(scheduleCellBg(c, event).toARGB32()),
+        'color': hexColor(
+          event.isExam
+              ? c.settings.examColor
+              : kWakeupCoursePalette.argbAt(c.otherColorIndexOf(event)),
+        ),
       });
       if (event.isExam) {
         exams++;

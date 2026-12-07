@@ -244,7 +244,7 @@ void main() {
   test('换配色方案：重算并写 course_colors.json（方案名 + 新表）', () async {
     await seed();
     expect(colorsJson()['scheme'], 'soft');
-    await c.updateSettings(c.settings.copyWith(paletteScheme: 'B'));
+    await c.updateSettings(c.settings.copyWith(paletteScheme: 'minimal'));
     final raw = colorsJson();
     expect(raw['schemaVersion'], TimetableStore.courseColorsSchemaVersion);
     expect(raw['scheme'], 'macaron');
@@ -498,10 +498,10 @@ void main() {
   group('UC 自选颜色、局部颜色与最近颜色表', () {
     test('UC01 userColors 往返；与配色表互不覆盖；损坏或 user=false 跳过', () async {
       expect(await TimetableStore.readUserCourseColors(), isEmpty);
-      await TimetableStore.saveCourseColors(CoursePaletteScheme.soft, {'x': 3});
+      await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, {'x': 3});
       await TimetableStore.saveUserCourseColors({'a': 0xFF3366CC});
       expect(await TimetableStore.readUserCourseColors(), {'a': 0xFF3366CC});
-      await TimetableStore.saveCourseColors(CoursePaletteScheme.soft, {'x': 5});
+      await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, {'x': 5});
       expect(await TimetableStore.readUserCourseColors(), {'a': 0xFF3366CC});
       expect((await TimetableStore.readCourseColors())!.map, {'x': 5});
       final raw = colorsJson();

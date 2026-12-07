@@ -619,7 +619,7 @@ void main() {
         ],
       );
       Map<String, int>? first;
-      for (final k in ['A', 'B', 'C', 'A']) {
+      for (final k in ['A', 'minimal', 'cvd', 'A']) {
         await ctl.updateSettings(ctl.settings.copyWith(paletteScheme: k));
         final m = {
           for (final x in ctl.manualCourses) x.id: ctl.colorIndexOf(x),
@@ -667,10 +667,71 @@ void main() {
         final light = TimetableTheme.userCoursePair(raw);
         final dark = TimetableTheme.userCoursePair(raw, dark: true);
         expect(light.bg, raw);
-        expect(dark.bg, raw);
-        expect(dark.fg, light.fg);
+        expect(dark.bg.computeLuminance(), lessThan(0.15));
+        expect(dark.fg.computeLuminance(), greaterThan(0.35));
       }
       expect(coursePresetIndexForName('高数'), inInclusiveRange(0, 11));
+    });
+  });
+
+  group('多预设色卡与自定义色卡编解码', () {
+    test('内置 4 套预设合法且历史 B/C 回退默认晴空清透', () {
+      expect(kBuiltinCoursePalettes.map((p) => p.id), [
+        'A',
+        'wakeup',
+        'minimal',
+        'cvd',
+      ]);
+      expect(kWakeupCoursePalette.length, 9);
+      expect(TimetableSettings.parsePaletteScheme('B'), 'A');
+      expect(TimetableSettings.parsePaletteScheme('C'), 'A');
+      expect(TimetableSettings.parsePaletteScheme('wakeup'), 'wakeup');
+      expect(TimetableSettings.parsePaletteScheme('custom:abc'), 'custom:abc');
+      expect(resolveCoursePalette('B').id, 'A');
+    });
+
+    test('分享口令、JSON、Coolors、ColorHunt 与纯 Hex 文本往返解析', () {
+      const sample = CoursePaletteDefinition(
+        id: 'custom:demo',
+        name: '测试色卡',
+        colors: [0xFFDCEBFF, 0xFFFFE4D6, 0xFFD7F5E6, 0xFFECE3FF, 0xFFFFF0C7],
+      );
+      final code = CoursePaletteCodec.encodeShareCode(sample);
+      expect(code, startsWith(kPaletteSharePrefix));
+      final fromCode = CoursePaletteCodec.parseInput(code);
+      expect(fromCode.name, '测试色卡');
+      expect(fromCode.colors, sample.colors);
+
+      final fromJson = CoursePaletteCodec.parseInput(
+        CoursePaletteCodec.encodeJson(sample),
+      );
+      expect(fromJson.name, '测试色卡');
+      expect(fromJson.colors, sample.colors);
+
+      final fromCoolors = CoursePaletteCodec.parseInput(
+        'https://coolors.co/palette/ff4444-ffae4d-ffff60-50ff50-3939fa',
+      );
+      expect(fromCoolors.source, 'coolors');
+      expect(fromCoolors.colors, hasLength(5));
+
+      final fromHunt = CoursePaletteCodec.parseInput(
+        'https://colorhunt.co/palette/b5c0d0ccd3caf5e8ddeed3d9',
+      );
+      expect(fromHunt.source, 'colorhunt');
+      expect(fromHunt.colors, hasLength(4));
+
+      final expanded = CoursePaletteCodec.expandPaletteColors(
+        fromHunt.colors,
+        targetCount: 12,
+      );
+      expect(expanded, hasLength(12));
+      expect(expanded.toSet(), hasLength(12));
+
+      final fromHex = CoursePaletteCodec.parseInput(
+        '#DCEBFF, #FFE4D6\n#D7F5E6 #ECE3FF',
+      );
+      expect(fromHex.source, 'hex_text');
+      expect(fromHex.colors, hasLength(4));
     });
   });
 }

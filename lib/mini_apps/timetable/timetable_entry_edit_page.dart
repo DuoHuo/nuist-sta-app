@@ -425,7 +425,7 @@ class _TimetableCourseEditPageState extends State<TimetableCourseEditPage> {
           ? _initialName
           : _name.text.trim();
       final idx = widget.controller.colorIndexOf(_group.primary);
-      final defaultBg = TimetableTheme.autoCoursePair(idx).bg;
+      final defaultBg = Color(widget.controller.activePalette.argbAt(idx));
       final initialColor = _userArgb == null ? defaultBg : Color(_userArgb!);
       final picked = await showTimetableColorPicker(
         context,
@@ -493,8 +493,9 @@ class _TimetableCourseEditPageState extends State<TimetableCourseEditPage> {
         ? '各时段任课教师不同：${distinctTeachers.join('、')}（留空各自保留）'
         : null;
     final swatch = _userArgb == null
-        ? TimetableTheme.autoCoursePair(
+        ? TimetableTheme.resolveCoursePair(
             widget.controller.colorIndexOf(_group.primary),
+            widget.controller.activePalette,
             dark: colors.isDark,
           ).bg
         : TimetableTheme.userCoursePair(

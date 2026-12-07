@@ -116,115 +116,22 @@ abstract final class TimetableTheme {
   static const Color inactiveCellBgDark = Color(0xFF2A2C32);
   static const Color inactiveCellFgDark = Color(0xFF8A8F99);
 
-  /// 各配色方案的 16 色（底色 + 文字色），下标即 0-based 色号。
-  /// A 柔和（spec §13.5，默认）、B 马卡龙、C 莫兰迪（§13.7）。
-  static const Map<CoursePaletteScheme, List<CourseColorPair>> coursePalettes =
-      {
-        CoursePaletteScheme.soft: _paletteSoft,
-        CoursePaletteScheme.macaron: _paletteMacaron,
-        CoursePaletteScheme.morandi: _paletteMorandi,
-      };
+  /// 内置配色方案（底层只保存浅色底色，浅色文字与深色色对均实时计算）。
+  static Map<CoursePaletteScheme, List<CourseColorPair>> get coursePalettes => {
+    for (final scheme in CoursePaletteScheme.values) scheme: pairsOf(scheme),
+  };
 
-  /// A 晴空清透（默认方案）：等明度浅底配同色系深字，对比度 ≥ 5.45。
-  static const List<CourseColorPair> _paletteSoft = [
-    CourseColorPair(Color(0xFFDCEBFF), Color(0xFF154F96)), // 0 晴空蓝
-    CourseColorPair(Color(0xFFFFE4D6), Color(0xFFA33A14)), // 1 珊瑚橙
-    CourseColorPair(Color(0xFFD7F5E6), Color(0xFF116341)), // 2 薄荷绿
-    CourseColorPair(Color(0xFFECE3FF), Color(0xFF5730A8)), // 3 薰衣紫
-    CourseColorPair(Color(0xFFFFF0C7), Color(0xFF804E00)), // 4 蜜柚黄
-    CourseColorPair(Color(0xFFD4F2FA), Color(0xFF0C5B6E)), // 5 冰川青
-    CourseColorPair(Color(0xFFFFE0EC), Color(0xFF9E204E)), // 6 蔷薇粉
-    CourseColorPair(Color(0xFFE9F7CC), Color(0xFF41630D)), // 7 青柠绿
-    CourseColorPair(Color(0xFFE0E4FF), Color(0xFF303EA6)), // 8 矢车菊
-    CourseColorPair(Color(0xFFFFEBD4), Color(0xFF8F470A)), // 9 蜜桃杏
-    CourseColorPair(Color(0xFFD1F2EE), Color(0xFF0E6158)), // 10 翡翠青
-    CourseColorPair(Color(0xFFF7E3FC), Color(0xFF78248F)), // 11 丁香紫
-    CourseColorPair(Color(0xFFFFDEDE), Color(0xFFA62126)), // 12 莓果红
-    CourseColorPair(Color(0xFFE2F2DB), Color(0xFF276322)), // 13 森林绿
-    CourseColorPair(Color(0xFFE3EBF2), Color(0xFF354B6E)), // 14 雾霾蓝
-    CourseColorPair(Color(0xFFF5E8D7), Color(0xFF6E4A1E)), // 15 焦糖沙
-  ];
-
-  /// A 晴空清透深色方案：低明度微饱和暗底 + 柔和浅字，对比度 ≥ 7.30。
-  static const List<CourseColorPair> _paletteSoftDark = [
-    CourseColorPair(Color(0xFF1A2D47), Color(0xFF96C5FF)), // 0 晴空蓝
-    CourseColorPair(Color(0xFF3D2219), Color(0xFFFFB394)), // 1 珊瑚橙
-    CourseColorPair(Color(0xFF163327), Color(0xFF85E0B8)), // 2 薄荷绿
-    CourseColorPair(Color(0xFF2B2142), Color(0xFFC4ADFF)), // 3 薰衣紫
-    CourseColorPair(Color(0xFF382B14), Color(0xFFF7CA74)), // 4 蜜柚黄
-    CourseColorPair(Color(0xFF153038), Color(0xFF80DBED)), // 5 冰川青
-    CourseColorPair(Color(0xFF3D1C28), Color(0xFFFFA3C4)), // 6 蔷薇粉
-    CourseColorPair(Color(0xFF253314), Color(0xFFBBE075)), // 7 青柠绿
-    CourseColorPair(Color(0xFF202445), Color(0xFFA3B0FF)), // 8 矢车菊
-    CourseColorPair(Color(0xFF3B2614), Color(0xFFFFBC7D)), // 9 蜜桃杏
-    CourseColorPair(Color(0xFF153330), Color(0xFF7EDCD2)), // 10 翡翠青
-    CourseColorPair(Color(0xFF341D3B), Color(0xFFDFA3F0)), // 11 丁香紫
-    CourseColorPair(Color(0xFF3D1D1E), Color(0xFFFFA3A6)), // 12 莓果红
-    CourseColorPair(Color(0xFF1D321B), Color(0xFF9AD993)), // 13 森林绿
-    CourseColorPair(Color(0xFF202836), Color(0xFFA3B9DB)), // 14 雾霾蓝
-    CourseColorPair(Color(0xFF33281B), Color(0xFFE0BE94)), // 15 焦糖沙
-  ];
-
-  /// B 马卡龙（§13.7）所有色号共用的文字色。
-  static const Color _macaronText = Color(0xFF1F2430);
-
-  /// C 莫兰迪（§13.7）所有色号共用的文字色。
-  static const Color _morandiText = Color(0xFF2A2E35);
-
-  /// B 马卡龙（spec §13.7）：浅底 + 共用深字 #1F2430。
-  static const List<CourseColorPair> _paletteMacaron = [
-    CourseColorPair(Color(0xFFA8D8FF), _macaronText), // 0
-    CourseColorPair(Color(0xFFFFC2A8), _macaronText), // 1
-    CourseColorPair(Color(0xFFB5E5B9), _macaronText), // 2
-    CourseColorPair(Color(0xFFD5C2FF), _macaronText), // 3
-    CourseColorPair(Color(0xFFFFE29A), _macaronText), // 4
-    CourseColorPair(Color(0xFF9FE3DD), _macaronText), // 5
-    CourseColorPair(Color(0xFFFFB8D1), _macaronText), // 6
-    CourseColorPair(Color(0xFFC9D3E6), _macaronText), // 7
-    CourseColorPair(Color(0xFFB3BEFF), _macaronText), // 8
-    CourseColorPair(Color(0xFFD6EBA0), _macaronText), // 9
-    CourseColorPair(Color(0xFFFFB3B3), _macaronText), // 10
-    CourseColorPair(Color(0xFFA3E6CF), _macaronText), // 11
-    CourseColorPair(Color(0xFFF2CFA8), _macaronText), // 12
-    CourseColorPair(Color(0xFFE8BFF2), _macaronText), // 13
-    CourseColorPair(Color(0xFFFFBDE6), _macaronText), // 14
-    CourseColorPair(Color(0xFFAEE0F5), _macaronText), // 15
-  ];
-
-  /// C 莫兰迪（spec §13.7）：浅底 + 共用深字 #2A2E35。
-  static const List<CourseColorPair> _paletteMorandi = [
-    CourseColorPair(Color(0xFFB7C9D6), _morandiText), // 0
-    CourseColorPair(Color(0xFFD8B9A8), _morandiText), // 1
-    CourseColorPair(Color(0xFFB9C8B0), _morandiText), // 2
-    CourseColorPair(Color(0xFFC6B8D0), _morandiText), // 3
-    CourseColorPair(Color(0xFFD9CBA6), _morandiText), // 4
-    CourseColorPair(Color(0xFFA9C6C1), _morandiText), // 5
-    CourseColorPair(Color(0xFFD4AFB9), _morandiText), // 6
-    CourseColorPair(Color(0xFFC2C2BA), _morandiText), // 7
-    CourseColorPair(Color(0xFFB3B8D3), _morandiText), // 8
-    CourseColorPair(Color(0xFFC8CDA6), _morandiText), // 9
-    CourseColorPair(Color(0xFFD6ADA8), _morandiText), // 10
-    CourseColorPair(Color(0xFFA8C4B4), _morandiText), // 11
-    CourseColorPair(Color(0xFFD2BFA6), _morandiText), // 12
-    CourseColorPair(Color(0xFFCDB4C9), _morandiText), // 13
-    CourseColorPair(Color(0xFFD9B3C3), _morandiText), // 14
-    CourseColorPair(Color(0xFFADC3D3), _morandiText), // 15
-  ];
-
-  /// 默认方案（不传 scheme 时用）。实际方案来自设置 `paletteScheme`，
-  /// 调用方用 [coursePaletteSchemeOf] 转换后传给 [courseColor]/[courseTextColor]。
+  /// 默认方案（不传 scheme 时用）。
   static const CoursePaletteScheme currentScheme = kDefaultCoursePaletteScheme;
 
-  /// [scheme] 方案的 16 个 (底色, 文字色)。
-  static List<CourseColorPair> pairsOf(CoursePaletteScheme scheme) =>
-      coursePalettes[scheme] ?? coursePalettes[kDefaultCoursePaletteScheme]!;
+  /// [scheme] 方案的浅色 (底色, 文字色) 列表（由浅色底色实时计算）。
+  static List<CourseColorPair> pairsOf(CoursePaletteScheme scheme) {
+    final colors = kPaletteLightBgArgb[scheme] ?? kSoftPaletteColors;
+    return [for (final argb in colors) lightCoursePair(Color(argb))];
+  }
 
   /// 底色按不透明度 [opacity]（30–100）往页面底色 [pageBg] 混合（spec §13.4/§13.6），
   /// 结果不透明。文字、角标、冲突圆点不走这里。
-  ///
-  /// 浅色往浅色 [pageBg] 混合（「浅底 + 深字」，往浅色混只会拉大对比度）；
-  /// 深色（[dark] 为 true，spec-next item 12）往 [darkCellMixBase] #121316 混合：
-  /// 深色下格子是「深底浅字」（[coursePair]），往深色混同样只会拉大对比度。
   static Color blendCellBg(Color bg, int opacity, {bool dark = false}) {
     final t = (opacity.clamp(30, 100)) / 100.0;
     if (t >= 1) return bg;
@@ -234,36 +141,90 @@ abstract final class TimetableTheme {
   /// 深色下课程格 / 考试格换算的混合目标（= 深色页面底 #121316）。
   static const Color darkCellMixBase = pageBgDark;
 
-  /// 深色课程格底色：色板深字色往 #121316 混的比例。
-  static const double darkCellFgMix = 0.45;
-
   /// 深色考试格底色：考试色往 #121316 混的比例。
   static const double darkExamMix = 0.25;
 
-  /// 一个色板色号在深色下的（底色, 文字色）：底 = 浅色的深字色 fg 往 #121316 混 45%，
-  /// 字 = 浅色的浅底色 bg（同色相「深底浅字」）。显示时换算，不存。
-  static CourseColorPair darkCoursePair(CourseColorPair light) =>
-      CourseColorPair(
-        Color.lerp(light.fg, darkCellMixBase, darkCellFgMix)!,
-        light.bg,
+  /// 从任意浅色底色实时计算浅色模式（底色, 文字色）：
+  /// - 浅色/粉彩底（相对亮度 > 0.50）：保留原底色，生成同色系深字（对比度 ≥ 5.2）；
+  /// - 中深/高饱和实底（如 WakeUp 9 色，相对亮度 ≤ 0.50）：保留原底色配纯白字。
+  static CourseColorPair lightCoursePair(Color lightBg) {
+    final bg = lightBg.withValues(alpha: 1);
+    final lum = bg.computeLuminance();
+    if (lum > 0.50) {
+      final hsl = HSLColor.fromColor(bg);
+      final candidate = hsl.saturation < 0.08
+          ? const Color(0xFF2A2E35)
+          : HSLColor.fromAHSL(
+              1.0,
+              hsl.hue,
+              (hsl.saturation * 0.85).clamp(0.32, 0.82),
+              0.28,
+            ).toColor();
+      return CourseColorPair(
+        bg,
+        readableCellText(bg, candidate, minContrast: 5.2),
       );
+    }
+    return CourseColorPair(bg, forcedWhiteText);
+  }
 
-  /// 色号 → 当前明暗下的（底色, 文字色）。
-  /// 默认方案 [CoursePaletteScheme.soft] 在深色下使用精调的 [_paletteSoftDark]；
-  /// 其余方案见 [darkCoursePair]。
+  /// 从任意浅色底色实时计算深色模式（底色, 文字色）：
+  /// 保留原色相，按色相感知明度补偿压暗为低明度暗底，配同色系高明度浅字（对比度 ≥ 7.0）。
+  static CourseColorPair darkCoursePairFromLight(Color lightBg) {
+    final opaque = lightBg.withValues(alpha: 1);
+    final hsl = HSLColor.fromColor(opaque);
+    final hue = hsl.hue;
+    final sat = hsl.saturation;
+    final double darkL;
+    if (hue >= 40 && hue <= 175) {
+      darkL = 0.165;
+    } else if (hue >= 205 && hue <= 295) {
+      darkL = 0.215;
+    } else {
+      darkL = 0.185;
+    }
+    final darkS = sat < 0.08 ? sat : (sat * 0.52).clamp(0.24, 0.48);
+    final darkBg = HSLColor.fromAHSL(1.0, hue, darkS, darkL).toColor();
+    final candidateFg = sat < 0.08
+        ? const Color(0xFFDDE1E8)
+        : HSLColor.fromAHSL(
+            1.0,
+            hue,
+            (sat * 0.85).clamp(0.45, 0.90),
+            0.80,
+          ).toColor();
+    return CourseColorPair(
+      darkBg,
+      readableCellText(darkBg, candidateFg, minContrast: 7.0),
+    );
+  }
+
+  /// 兼容旧签名：从浅色 [CourseColorPair] 实时换算深色色对。
+  static CourseColorPair darkCoursePair(CourseColorPair light) =>
+      darkCoursePairFromLight(light.bg);
+
+  /// 任意浅色底色 → 当前明暗下的（底色, 文字色）。
+  static CourseColorPair pairFromLightColor(
+    Color lightBg, {
+    bool dark = false,
+  }) => dark ? darkCoursePairFromLight(lightBg) : lightCoursePair(lightBg);
+
+  /// 指定色卡定义 + 色号 → 当前明暗下的（底色, 文字色）。
+  static CourseColorPair resolveCoursePair(
+    int index,
+    CoursePaletteDefinition palette, {
+    bool dark = false,
+  }) => pairFromLightColor(Color(palette.argbAt(index)), dark: dark);
+
+  /// 内置方案色号 → 当前明暗下的（底色, 文字色），均由浅色底色实时计算。
   static CourseColorPair coursePair(
     int index, {
     CoursePaletteScheme scheme = currentScheme,
     bool dark = false,
   }) {
-    if (dark && scheme == CoursePaletteScheme.soft) {
-      return index < 0
-          ? _paletteSoftDark[0]
-          : _paletteSoftDark[index % _paletteSoftDark.length];
-    }
-    final list = pairsOf(scheme);
-    final p = index < 0 ? list[0] : list[index % list.length];
-    return dark ? darkCoursePair(p) : p;
+    final colors = kPaletteLightBgArgb[scheme] ?? kSoftPaletteColors;
+    final safe = index < 0 ? 0 : index % colors.length;
+    return pairFromLightColor(Color(colors[safe]), dark: dark);
   }
 
   /// 课程 / 考试共用的 12 个预设（PM 1020 终稿 + 设计给定棕）。
@@ -414,17 +375,9 @@ abstract final class TimetableTheme {
     bool dark = false,
   }) => autoCoursePair(courseColorIndexForName(name), dark: dark);
 
-  /// 自选颜色原样显示，明暗主题都不改变所选色值；自动文字取对比度更高的黑或白。
-  static CourseColorPair userCoursePair(Color c, {bool dark = false}) {
-    final luminance = c.computeLuminance();
-    final whiteContrast = 1.05 / (luminance + 0.05);
-    final blackContrast =
-        (luminance + 0.05) / (forcedBlackText.computeLuminance() + 0.05);
-    return CourseColorPair(
-      c,
-      whiteContrast >= blackContrast ? forcedWhiteText : forcedBlackText,
-    );
-  }
+  /// 用户自选颜色：浅色与深色均统一走实时换算（深色自动转为同色相暗底浅字）。
+  static CourseColorPair userCoursePair(Color c, {bool dark = false}) =>
+      pairFromLightColor(c, dark: dark);
 
   /// item 14「文字颜色」强制白字 / 黑字（明暗都一样）。
   static const Color forcedWhiteText = Color(0xFFFFFFFF);
@@ -441,7 +394,11 @@ abstract final class TimetableTheme {
   /// 根据已混合的实际格子背景保证自动文字的对比度至少为 4.5，文字始终不透明。
   /// 已可读时保留原色，否则向对比度更高的黑或白调整，尽量保留原有色相。
   /// 强制黑字或白字的用户设置仍由 [cellTextFor] 在此计算之后应用。
-  static Color readableCellText(Color background, Color preferred) {
+  static Color readableCellText(
+    Color background,
+    Color preferred, {
+    double minContrast = 4.5,
+  }) {
     final bgLuminance = background.computeLuminance();
     double contrast(Color color) {
       final luminance = color.computeLuminance();
@@ -451,7 +408,13 @@ abstract final class TimetableTheme {
     }
 
     final opaque = preferred.withValues(alpha: 1);
-    if (contrast(opaque) >= 4.5) return opaque;
+    // 实底白字卡片（如 WakeUp 风格）在底色仍偏深/饱和时保留纯白字；
+    // 仅当不透明度调得很低导致底色泛白（亮度 > 0.45）时才自动切深字保底。
+    if (opaque.toARGB32() == forcedWhiteText.toARGB32() &&
+        bgLuminance <= 0.45) {
+      return forcedWhiteText;
+    }
+    if (contrast(opaque) >= minContrast) return opaque;
     const black = Color(0xFF000000);
     final target = contrast(black) >= contrast(forcedWhiteText)
         ? black
@@ -462,7 +425,7 @@ abstract final class TimetableTheme {
     for (var i = 0; i < 12; i++) {
       final amount = (lower + upper) / 2;
       final candidate = Color.lerp(opaque, target, amount)!;
-      if (contrast(candidate) >= 4.5) {
+      if (contrast(candidate) >= minContrast) {
         upper = amount;
         result = candidate;
       } else {

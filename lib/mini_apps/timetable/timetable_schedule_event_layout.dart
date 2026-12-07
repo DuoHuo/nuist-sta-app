@@ -268,7 +268,11 @@ Color scheduleCellBg(
     return TimetableTheme.examCellBg(Color(c.settings.examColor), dark: dark);
   }
   return TimetableTheme.blendCellBg(
-    TimetableTheme.autoCoursePair(scheduleOtherColorIndex(c, e), dark: dark).bg,
+    TimetableTheme.resolveCoursePair(
+      scheduleOtherColorIndex(c, e),
+      c.activePalette,
+      dark: dark,
+    ).bg,
     c.settings.cellOpacity,
     dark: dark,
   );
@@ -286,8 +290,9 @@ Color scheduleCellFg(
     return dark ? TimetableTheme.offWeekTextDark : TimetableTheme.offWeekText;
   }
   if (e.isExam) return TimetableTheme.examText;
-  return TimetableTheme.autoCoursePair(
+  return TimetableTheme.resolveCoursePair(
     scheduleOtherColorIndex(c, e),
+    c.activePalette,
     dark: dark,
   ).fg;
 }

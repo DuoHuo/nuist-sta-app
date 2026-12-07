@@ -190,12 +190,7 @@ class CourseCell extends StatelessWidget {
     // item 14：白字 / 黑字强制；非本周格仍用 offWeekText。
     final fg = active
         ? TimetableTheme.cellTextFor(
-            TimetableTheme.readableCellText(
-              bg,
-              ctl.userColorOf(cell.course) == null
-                  ? pair.fg
-                  : TimetableTheme.userCoursePair(bg).fg,
-            ),
+            TimetableTheme.readableCellText(bg, pair.fg),
             settings.cellTextColor,
           )
         : colors.offWeekText;

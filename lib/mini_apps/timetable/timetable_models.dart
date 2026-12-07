@@ -734,7 +734,7 @@ class TimetableSettings {
   /// 每周第一天是周日（设置 9；只影响列顺序）。存储键仍是 `weekStartsOnMonday`。
   bool get weekStartsSunday => !weekStartsOnMonday;
 
-  static const paletteSchemes = ['A', 'B', 'C'];
+  static const paletteSchemes = ['A', 'wakeup', 'minimal', 'cvd'];
   static const reminderLeadOptions = [5, 10, 15, 30];
 
   TimetableSettings copyWith({
@@ -979,9 +979,14 @@ class TimetableSettings {
     return CellFontScale.standard;
   }
 
-  /// 配色方案：'A'/'B'/'C'；其他 → 'A'。
-  static String parsePaletteScheme(Object? raw) =>
-      raw is String && paletteSchemes.contains(raw) ? raw : 'A';
+  /// 配色方案：内置 ID（'A'/'wakeup'/'minimal'/'cvd'）或自定义前缀 `'custom:<id>'`；
+  /// 已移除的 'B'/'C' 及非法值一律回退默认 'A'。
+  static String parsePaletteScheme(Object? raw) {
+    if (raw is! String) return 'A';
+    if (paletteSchemes.contains(raw)) return raw;
+    if (raw.startsWith('custom:') && raw.length > 'custom:'.length) return raw;
+    return 'A';
+  }
 
   /// 读取时把格子高度钳到 52..90；非数字/非有限值 → 64。只影响读，不回写。
   static double _parsePeriodHeight(Object? raw) {
@@ -1654,7 +1659,7 @@ int coursePresetIndexForCourse(Course course, {String? colorName}) {
 
 int? _asColorIndex(Object? v) {
   final i = _asInt(v);
-  return i != null && i >= 0 && i < kCoursePaletteSize ? i : null;
+  return i != null && i >= 0 && i < 24 ? i : null;
 }
 
 String _text(Map<String, dynamic> row, List<String> keys) {

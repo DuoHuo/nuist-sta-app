@@ -148,8 +148,7 @@ void main() {
     '清除学期键': TimetableStore.removeTermSettingKeys,
     '手动课': () => TimetableStore.saveManualCourses([]),
     '课程覆盖': () => TimetableStore.saveOverrides([]),
-    '自动配色': () =>
-        TimetableStore.saveCourseColors(CoursePaletteScheme.values.first, {}),
+    '自动配色': () => TimetableStore.saveCourseColors(kDefaultCoursePaletteId, {}),
     '用户配色': () => TimetableStore.saveUserCourseColors({}),
     '最近配色': () => TimetableStore.pushRecentCustomColor(0xFF336699),
     '日程': () => ScheduleStore.saveEvents([]),
@@ -396,10 +395,9 @@ void main() {
         note: '测试备注',
       );
       await TimetableStore.writeBatch(() async {
-        await TimetableStore.saveCourseColors(
-          CoursePaletteScheme.values.first,
-          {'测试课程': 1},
-        );
+        await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, {
+          '测试课程': 1,
+        });
         await TimetableStore.saveUserCourseColors({'j1': 0xFF336699});
         await TimetableStore.pushRecentCustomColor(0xFF336699);
         await ScheduleStore.saveCourseEdits({
@@ -737,7 +735,7 @@ void main() {
             toEnd: 2,
           ),
         ]);
-        await TimetableStore.saveCourseColors(CoursePaletteScheme.soft, const {
+        await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, const {
           '高等数学': 1,
         });
         await TimetableStore.saveUserCourseColors(const {'j1': 0xFF336699});
@@ -885,10 +883,9 @@ void main() {
       await Future.wait([
         TimetableStore.saveUserCourseColors(const {'j1': 0xFF112233}),
         TimetableStore.writeBatch(() async {
-          await TimetableStore.saveCourseColors(
-            CoursePaletteScheme.soft,
-            const {'高等数学': 5},
-          );
+          await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, const {
+            '高等数学': 5,
+          });
         }),
       ]);
 
@@ -898,7 +895,7 @@ void main() {
       final stageReady = Completer<void>();
       final stageContinue = Completer<void>();
       final batchFuture = TimetableStore.writeBatch(() async {
-        await TimetableStore.saveCourseColors(CoursePaletteScheme.soft, const {
+        await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, const {
           '高等数学': 9,
         });
         stageReady.complete();
@@ -1467,7 +1464,7 @@ void main() {
         if (index == 3) throw const FileSystemException('合成末段失败');
       };
       await expectLater(
-        c.updateSettings(c.settings.copyWith(paletteScheme: 'B')),
+        c.updateSettings(c.settings.copyWith(paletteScheme: 'minimal')),
         throwsA(isA<TimetablePersistenceException>()),
       );
       expect(savedFiles(), before);
@@ -1576,7 +1573,7 @@ void main() {
       await seedPf();
       const stableColors = {'教务测试课': 10, '手动测试课': 12};
       await TimetableStore.saveCourseColors(
-        coursePaletteSchemeOf('A'),
+        kDefaultCoursePaletteId,
         stableColors,
       );
       await restart();
@@ -1585,9 +1582,9 @@ void main() {
         throw const FileSystemException('合成方案保存失败');
       };
       final failed = c.updateSettings(
-        c.settingsForEditing.copyWith(paletteScheme: 'B'),
+        c.settingsForEditing.copyWith(paletteScheme: 'minimal'),
       );
-      expect(c.settingsForEditing.paletteScheme, 'B');
+      expect(c.settingsForEditing.paletteScheme, 'minimal');
       expect(c.settings.paletteScheme, 'A');
       expect(c.courseColorMap, stableColors);
       await expectLater(failed, throwsA(isA<TimetablePersistenceException>()));

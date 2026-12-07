@@ -528,7 +528,7 @@ void main() {
       await c.updateSettings(
         c.settingsForEditing.copyWith(
           showSaturday: false,
-          paletteScheme: 'B',
+          paletteScheme: 'minimal',
           scheduleName: '新课表名',
         ),
       );
@@ -546,7 +546,7 @@ void main() {
       (await TimetableStore.readSnapshot())!.settings,
     ]) {
       expect(settings.showSaturday, isFalse);
-      expect(settings.paletteScheme, 'B');
+      expect(settings.paletteScheme, 'minimal');
       expect(settings.scheduleName, '新课表名');
       expect(settings.nodesPerDay, 12);
     }

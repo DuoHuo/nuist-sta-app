@@ -587,25 +587,16 @@ Map<String, Object?> _weekItem(NotifyClass item, WeekWidgetPrefs prefs) {
       CourseColorPair(dark, TimetableTheme.examText),
     );
   }
-  // 共用条目只携带原始色。按成对色值找回 App 的文字色，不改旧组件数据。
-  for (var index = 0; index < kCoursePaletteSize; index++) {
-    final source = item.kind == WidgetItemKind.course
-        ? TimetableTheme.autoCoursePair(index)
-        : TimetableTheme.coursePair(index, scheme: scheme);
-    final sourceDark = item.kind == WidgetItemKind.course
-        ? TimetableTheme.autoCoursePair(index, dark: true)
-        : TimetableTheme.coursePair(index, scheme: scheme, dark: true);
-    if (source.bg.toARGB32() == item.barColor &&
-        sourceDark.bg.toARGB32() == item.barColorDark) {
-      return (
-        TimetableTheme.autoCoursePair(index),
-        TimetableTheme.autoCoursePair(index, dark: true),
-      );
-    }
+  if (item.textColor != 0 && item.textColorDark != 0) {
+    return (
+      CourseColorPair(light, Color(item.textColor)),
+      CourseColorPair(dark, Color(item.textColorDark)),
+    );
   }
+  // 兼容未携带文字色的旧 NotifyClass：直接由浅色底色实时推导。
   return (
-    TimetableTheme.userCoursePair(light),
-    TimetableTheme.userCoursePair(dark, dark: true),
+    TimetableTheme.lightCoursePair(light),
+    TimetableTheme.darkCoursePairFromLight(light),
   );
 }
 

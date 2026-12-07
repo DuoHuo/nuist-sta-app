@@ -152,10 +152,13 @@ class TimetableStore {
   static const _schedulesFolder = 'schedules';
 
   /// 全局文件（不随课表作用域切分，始终存放在 `timetable/` 根目录）。
+  static const customPalettesFile = 'custom_palettes.json';
+
   static const Set<String> _globalFiles = {
     _settingsFile,
     _reminderIntroFile,
     _schedulesIndexFile,
+    customPalettesFile,
     'sync_state.json',
   };
 
@@ -812,10 +815,9 @@ class TimetableStore {
   /// 只在重算配色（教务同步、手动课增删、换配色方案）后写；重启直接读，避免惰性
   /// 重建时因调课/编辑改了相邻关系而换色。同步/解绑/清教务缓存都不删它。
   static const courseColorsFile = 'course_colors.json';
-  static const int courseColorsSchemaVersion = 2;
+  static const int courseColorsSchemaVersion = 3;
 
-  /// 读配色表。文件不存在、JSON 坏、版本/方案名不认识、map 不是 {String: 0..15}
-  /// 任一情况 → null（调用方重建并落盘）。不抛异常。
+  /// 读配色表。文件不存在、JSON 坏、版本/方案 ID 不合法、map 值越界任一情况 → null。
   static Future<StoredCourseColors?> readCourseColors() async {
     final file = await _file(courseColorsFile);
     if (file == null) return null;
@@ -825,35 +827,69 @@ class TimetableStore {
   /// 从已解码 JSON 解析全学期配色表。
   static StoredCourseColors? parseCourseColors(Map<String, dynamic> raw) {
     if (raw['schemaVersion'] != courseColorsSchemaVersion) return null;
-    final schemeName = raw['scheme'];
-    CoursePaletteScheme? scheme;
-    for (final s in CoursePaletteScheme.values) {
-      if (s.name == schemeName) scheme = s;
+    final rawPaletteId = raw['paletteId'] ?? raw['scheme'];
+    if (rawPaletteId is! String || !isValidCoursePaletteId(rawPaletteId)) {
+      return null;
     }
-    if (scheme == null) return null;
     final map = raw['map'];
     if (map is! Map) return null;
     final out = <String, int>{};
     for (final e in map.entries) {
       final v = e.value;
-      if (e.key is! String || v is! int || v < 0 || v >= kCoursePaletteSize) {
+      if (e.key is! String ||
+          v is! int ||
+          v < 0 ||
+          v >= kMaxCustomPaletteSize) {
         return null;
       }
       out[e.key as String] = v;
     }
-    return StoredCourseColors(scheme, out);
+    return StoredCourseColors(rawPaletteId, out);
   }
 
   /// 合并写：保留文件里的未知顶层键（含 [userColorsKey]），替换 schemaVersion /
-  /// scheme / map。原子写（临时文件 + rename）。
+  /// paletteId / map。原子写（临时文件 + rename）。
   static Future<void> saveCourseColors(
-    CoursePaletteScheme scheme,
+    String paletteId,
     Map<String, int> map,
   ) => modifyNamedJsonFile(courseColorsFile, (raw) {
     raw['schemaVersion'] = courseColorsSchemaVersion;
-    raw['scheme'] = scheme.name;
+    raw['paletteId'] = paletteId;
+    raw['scheme'] = paletteId;
     raw['map'] = Map<String, int>.of(map);
     return true;
+  });
+
+  /// 读用户自定义色卡列表（全局文件 `custom_palettes.json`）。坏项跳过，不抛异常。
+  static Future<List<CoursePaletteDefinition>> readCustomPalettes() async {
+    final file = await _file(customPalettesFile);
+    if (file == null) return const [];
+    return parseCustomPalettes(_readRawSync(file));
+  }
+
+  /// 从已解码 JSON 解析用户自定义色卡列表。
+  static List<CoursePaletteDefinition> parseCustomPalettes(
+    Map<String, dynamic> raw,
+  ) {
+    final list = raw['palettes'];
+    if (list is! List) return const [];
+    final seenIds = <String>{};
+    final out = <CoursePaletteDefinition>[];
+    for (final item in list) {
+      final parsed = CoursePaletteDefinition.fromJson(item);
+      if (parsed == null) continue;
+      if (!parsed.id.startsWith(kCustomPaletteIdPrefix)) continue;
+      if (seenIds.add(parsed.id)) out.add(parsed);
+    }
+    return List.unmodifiable(out);
+  }
+
+  /// 原子保存用户自定义色卡列表（全局文件）。
+  static Future<void> saveCustomPalettes(
+    List<CoursePaletteDefinition> palettes,
+  ) => _writeJson(customPalettesFile, {
+    'schemaVersion': 1,
+    'palettes': [for (final p in palettes) p.toJson()],
   });
 
   /// item 9：用户自选课程色，存在 course_colors.json 的顶层键
@@ -1023,6 +1059,7 @@ class TimetableStore {
       );
       return await withScheduleScope(resolvedId, () async {
         final fSettings = await _file(_settingsFile);
+        final fCustomPalettes = await _file(customPalettesFile);
         final fSyncState = await _file('sync_state.json');
         final fSnapshot = await _file(_snapshotFile);
         final fManual = await _file(_manualFile);
@@ -1039,6 +1076,7 @@ class TimetableStore {
         final readFiles = <String>[
           if (readSchedulesIndex) _schedulesIndexFile,
           _settingsFile,
+          customPalettesFile,
           'sync_state.json',
           _snapshotFile,
           _manualFile,
@@ -1056,6 +1094,9 @@ class TimetableStore {
           resolvedScheduleId: resolvedId,
           schedulesIndex: idxRaw,
           settings: fSettings == null ? {} : readJsonFile(fSettings),
+          customPalettes: fCustomPalettes == null
+              ? {}
+              : readJsonFile(fCustomPalettes),
           syncState: fSyncState == null ? {} : readJsonFile(fSyncState),
           snapshot: fSnapshot == null ? {} : await _readJson(_snapshotFile),
           manualCourses: fManual == null ? {} : await _readJson(_manualFile),
@@ -1617,6 +1658,7 @@ class TimetableScopeBundle {
     required this.resolvedScheduleId,
     required this.schedulesIndex,
     required this.settings,
+    this.customPalettes = const {},
     required this.syncState,
     required this.snapshot,
     required this.manualCourses,
@@ -1652,6 +1694,7 @@ class TimetableScopeBundle {
   final String resolvedScheduleId;
   final Map<String, dynamic> schedulesIndex;
   final Map<String, dynamic> settings;
+  final Map<String, dynamic> customPalettes;
   final Map<String, dynamic> syncState;
   final Map<String, dynamic> snapshot;
   final Map<String, dynamic> manualCourses;
@@ -1760,6 +1803,11 @@ _readScopeBundleSync({
       : '$rootPath${sep}schedules$sep$resolvedId';
 
   final settings = readOne(rootPath, 'settings.json', backupOnCorrupt: false);
+  final customPalettes = readOne(
+    rootPath,
+    'custom_palettes.json',
+    backupOnCorrupt: true,
+  );
   final syncState = readOne(rootPath, 'sync_state.json', backupOnCorrupt: true);
   final snapshot = readOne(scopeDir, 'snapshot.json', backupOnCorrupt: false);
   final manualCourses = readOne(
@@ -1799,6 +1847,7 @@ _readScopeBundleSync({
       resolvedScheduleId: resolvedId,
       schedulesIndex: idxRaw,
       settings: settings,
+      customPalettes: customPalettes,
       syncState: syncState,
       snapshot: snapshot,
       manualCourses: manualCourses,
@@ -1836,7 +1885,8 @@ class TimetablePersistenceException implements Exception, DiagnosticError {
 
 /// [TimetableStore.readCourseColors] 的结果。
 class StoredCourseColors {
-  const StoredCourseColors(this.scheme, this.map);
-  final CoursePaletteScheme scheme;
+  const StoredCourseColors(this.paletteId, this.map);
+  final String paletteId;
   final Map<String, int> map;
+  CoursePaletteScheme get scheme => coursePaletteSchemeOf(paletteId);
 }

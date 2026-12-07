@@ -698,6 +698,24 @@ class TimetableController extends ChangeNotifier {
 
   /// item 9：用户自选课程色（课程 id → 原始 ARGB），见 [TimetableStore.readUserCourseColors]。
   Map<String, int> _userColors = const {};
+  List<CoursePaletteDefinition> _customPalettes = const [];
+
+  /// 用户已保存的自定义色卡（由主控制器统一持有，全局共享）。
+  List<CoursePaletteDefinition> get customPalettes =>
+      (_manager ?? this)._customPalettes;
+
+  /// 全部可选色卡（内置预设在前，用户自定义色卡在后）。
+  List<CoursePaletteDefinition> get allPalettes => [
+    ...kBuiltinCoursePalettes,
+    ...customPalettes,
+  ];
+
+  /// 当前生效的课表色卡（内置预设或用户自定义色卡；缺失时回退默认晴空清透）。
+  CoursePaletteDefinition get activePalette =>
+      resolveCoursePalette(settings.paletteScheme, customPalettes);
+
+  /// 当前课表是否存在用户手动覆盖的单门课颜色。
+  bool get hasAnyUserCourseColors => _userColors.isNotEmpty;
   Future<void> _appearanceWrites = Future.value();
   TimetableSettings? _pendingSettings;
   int _settingsWriteRevision = 0;
@@ -830,7 +848,7 @@ class TimetableController extends ChangeNotifier {
   /// 自动配色跳过用户自选色的课（不占色号）。
   bool _autoColored(Course c) => !_userColors.containsKey(c.id);
   List<Course>? _colorMapJwxt;
-  CoursePaletteScheme? _colorMapScheme;
+  String? _colorMapPaletteId;
 
   /// 全学期配色表（按课名，见 [assignCourseColors]），持久化在
   /// `timetable/course_colors.json`（[TimetableStore.saveCourseColors]）。
@@ -841,13 +859,13 @@ class TimetableController extends ChangeNotifier {
   /// 启动时直接读盘上的表（方案一致时），不重建。只有表缺失/损坏/方案不符，或测试
   /// 直接注入快照时才惰性重建（[_buildFallbackColorMap]）。
   Map<String, int> get courseColorMap {
-    final scheme = coursePaletteSchemeOf(settings.paletteScheme);
+    final palette = activePalette;
     if (_colorMap == null ||
         !identical(_colorMapJwxt, _snapshot.courses) ||
-        _colorMapScheme != scheme) {
+        _colorMapPaletteId != palette.id) {
       _colorMapJwxt = _snapshot.courses;
-      _colorMapScheme = scheme;
-      _colorMap = _buildFallbackColorMap(scheme);
+      _colorMapPaletteId = palette.id;
+      _colorMap = _buildFallbackColorMap(palette);
     }
     return _colorMap!;
   }
@@ -863,7 +881,7 @@ class TimetableController extends ChangeNotifier {
   /// [Course.assignedColorIndex] 当固定色参与、不重新顺延。手动课与教务课同名时
   /// 不拿手动课的 assignedColorIndex 去固定该课名（否则改名成教务课名的手动课
   /// 会抢走教务课的颜色），只参与相邻判断。
-  Map<String, int> _buildFallbackColorMap(CoursePaletteScheme scheme) {
+  Map<String, int> _buildFallbackColorMap(CoursePaletteDefinition palette) {
     final jwxtNames = {
       for (final c in _snapshot.courses) normalizeCourseName(c.name),
     };
@@ -877,7 +895,7 @@ class TimetableController extends ChangeNotifier {
               ? c.copyWith(colorIndex: c.assignedColorIndex)
               : c,
       ],
-      scheme: scheme,
+      paletteColors: palette.colors,
       userColors: _userColors,
       userOccupiedCourses: _userOccupiedCourses(),
     );
@@ -886,9 +904,8 @@ class TimetableController extends ChangeNotifier {
   /// 全量重算配色（手动课只固定用户自选色号），把结果写回手动课的
   /// [Course.assignedColorIndex]（仅内存；调用方负责落盘 manual_courses.json），
   /// 并总是写 course_colors.json。返回手动课是否有变化。
-  /// 只有四处调用：换配色方案、同步成功、增手动课、删手动课。
   Future<bool> _recomputeColors() async {
-    final scheme = coursePaletteSchemeOf(settings.paletteScheme);
+    final palette = activePalette;
     final map = assignCourseColors(
       [
         // 教务原始位置，不套调课记录；用户自选色的课作为占用参考，不写进 map（item 9）。
@@ -896,15 +913,15 @@ class TimetableController extends ChangeNotifier {
         for (final c in _manualCourses.where(_autoColored))
           c.copyWith(clearAssignedColor: true),
       ],
-      scheme: scheme,
+      paletteColors: palette.colors,
       userColors: _userColors,
       userOccupiedCourses: _userOccupiedCourses(),
     );
     _colorMap = map;
     _colorMapJwxt = _snapshot.courses;
-    _colorMapScheme = scheme;
+    _colorMapPaletteId = palette.id;
     final changed = _writeAssigned(map, onlyMissing: false);
-    await _inScope(() => TimetableStore.saveCourseColors(scheme, map));
+    await _inScope(() => TimetableStore.saveCourseColors(palette.id, map));
     return changed;
   }
 
@@ -933,7 +950,7 @@ class TimetableController extends ChangeNotifier {
   /// 手动课固定在 colorIndex ?? assignedColorIndex（都没有时用当前显示色），
   /// [target] 不带任何色号参与顺延。不改配色表、不改任何其他课。
   int _colorForOne(Course target) {
-    final scheme = coursePaletteSchemeOf(settings.paletteScheme);
+    final palette = activePalette;
     final map = assignCourseColors(
       [
         for (final c in _snapshot.courses)
@@ -946,14 +963,15 @@ class TimetableController extends ChangeNotifier {
             ),
         target.copyWith(clearColor: true, clearAssignedColor: true),
       ],
-      scheme: scheme,
+      paletteColors: palette.colors,
       userColors: _userColors,
       userOccupiedCourses: [
         for (final c in _userOccupiedCourses())
           if (c.id != target.id) c,
       ],
     );
-    return map[normalizeCourseName(target.name)] ?? target.resolvedColorIndex;
+    return map[normalizeCourseName(target.name)] ??
+        (target.resolvedColorIndex % palette.length);
   }
 
   /// 旧数据（缺 [Course.assignedColorIndex]）：已存的当固定色，缺的从已加载的配色表
@@ -1431,6 +1449,11 @@ class TimetableController extends ChangeNotifier {
 
     final cached = TimetableStore.parseSnapshot(bundle.snapshot);
     final storedSettings = TimetableStore.parseSettings(bundle.settings);
+    if (_manager == null) {
+      _customPalettes = TimetableStore.parseCustomPalettes(
+        bundle.customPalettes,
+      );
+    }
     if (cached != null) {
       if (isImportedSchedule) {
         // 旧版曾把导入时间存入 syncedAt，不能当作教务同步时间。
@@ -1498,7 +1521,7 @@ class TimetableController extends ChangeNotifier {
   /// 启动时读 course_colors.json：方案与当前一致就直接用；缺失/损坏/方案不符/
   /// 类型不对 → 重建一次（[_buildFallbackColorMap]）并落盘。
   Future<void> _loadColorMap() async {
-    final scheme = coursePaletteSchemeOf(settings.paletteScheme);
+    final palette = activePalette;
     final preloaded = _preloadedCourseColorsRaw;
     _preloadedCourseColorsRaw = null;
     StoredCourseColors? stored;
@@ -1519,17 +1542,15 @@ class TimetableController extends ChangeNotifier {
         }
       }
       _colorMapJwxt = _snapshot.courses;
-      _colorMapScheme = scheme;
-      if (stored case final loaded? when loaded.scheme == scheme) {
+      _colorMapPaletteId = palette.id;
+      if (stored case final loaded? when loaded.paletteId == palette.id) {
         _colorMap = loaded.map;
         return;
       }
-      _colorMap = _buildFallbackColorMap(scheme);
+      _colorMap = _buildFallbackColorMap(palette);
       try {
-        await TimetableStore.saveCourseColors(scheme, _colorMap!);
-      } on TimetablePersistenceException {
-        // 配色表是派生缓存；保存失败仍使用本次计算结果。
-      }
+        await TimetableStore.saveCourseColors(palette.id, _colorMap!);
+      } catch (_) {}
     });
   }
 
@@ -1634,20 +1655,29 @@ class TimetableController extends ChangeNotifier {
           }
         }
         final applied = TimetableSettings.fromJson(raw);
-        // 未单独设置周末时，外观变化也可能改变桌面小组件的列。
+        // 未单独设置周末或切换配色方案时，需要同步刷新桌面小组件。
         shouldFireScheduleChanged =
             !isPureAppearance ||
-            previous.widgetWeekShowWeekend != applied.widgetWeekShowWeekend;
+            previous.widgetWeekShowWeekend != applied.widgetWeekShowWeekend ||
+            previous.paletteScheme != applied.paletteScheme;
         final snapshot = _snapshot.copyWith(settings: applied);
-        final scheme = coursePaletteSchemeOf(applied.paletteScheme);
+        final palette = resolveCoursePalette(
+          applied.paletteScheme,
+          customPalettes,
+        );
         Map<String, int>? colors;
         List<Course>? manual;
         if (previous.paletteScheme != applied.paletteScheme) {
-          colors = assignCourseColors([
-            ...snapshot.courses.where(_autoColored),
-            for (final course in _manualCourses.where(_autoColored))
-              course.copyWith(clearAssignedColor: true),
-          ], scheme: scheme);
+          colors = assignCourseColors(
+            [
+              ...snapshot.courses.where(_autoColored),
+              for (final course in _manualCourses.where(_autoColored))
+                course.copyWith(clearAssignedColor: true),
+            ],
+            paletteColors: palette.colors,
+            userColors: _userColors,
+            userOccupiedCourses: _userOccupiedCourses(),
+          );
           manual = [
             for (final course in _manualCourses)
               if (colors[normalizeCourseName(course.name)] case final index?
@@ -1660,7 +1690,7 @@ class TimetableController extends ChangeNotifier {
         await _inScope(
           () => TimetableStore.writeBatch(() async {
             if (colors != null) {
-              await TimetableStore.saveCourseColors(scheme, colors);
+              await TimetableStore.saveCourseColors(palette.id, colors);
             }
             if (manual != null) await TimetableStore.saveManualCourses(manual);
             // 未改动的原始值和未知键仍由 Store 保留；非默认课表只把外观偏好合入全局 settings.json。
@@ -1682,7 +1712,7 @@ class TimetableController extends ChangeNotifier {
         if (colors != null) {
           _colorMap = colors;
           _colorMapJwxt = snapshot.courses;
-          _colorMapScheme = scheme;
+          _colorMapPaletteId = palette.id;
         }
         _syncDisplayPrefsAcrossControllers(
           applied,
@@ -1724,6 +1754,236 @@ class TimetableController extends ChangeNotifier {
       scoped.notifyListeners();
     }
   }
+
+  Future<T> _runSerializedWrite<T>(Future<T> Function() action) {
+    final prev = _appearanceWrites.catchError((Object _) {});
+    final result = prev.then((_) => action());
+    _appearanceWrites = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// 新建或更新用户自定义色卡；[activate] 为 true 时同时切换为当前方案。
+  Future<CoursePaletteDefinition> saveCustomPalette(
+    CoursePaletteDefinition palette, {
+    bool activate = false,
+  }) => _runSerializedWrite(() async {
+    final trimmedName = palette.name.trim().isEmpty
+        ? '自定义色卡'
+        : palette.name.trim();
+    if (palette.colors.length < kMinCustomPaletteSize ||
+        palette.colors.length > kMaxCustomPaletteSize) {
+      throw const FormatException('色卡颜色数量需在 4 到 24 个之间');
+    }
+    final host = _manager ?? this;
+    final id = palette.id.startsWith(kCustomPaletteIdPrefix)
+        ? palette.id
+        : '$kCustomPaletteIdPrefix${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}';
+    final normalized = CoursePaletteDefinition(
+      id: id,
+      name: trimmedName,
+      colors: List.unmodifiable([
+        for (final c in palette.colors) c | 0xFF000000,
+      ]),
+      isBuiltin: false,
+    );
+    final existing = host._customPalettes;
+    final idx = existing.indexWhere((p) => p.id == id);
+    final nextList = List<CoursePaletteDefinition>.of(existing);
+    if (idx >= 0) {
+      nextList[idx] = normalized;
+    } else {
+      nextList.add(normalized);
+    }
+    final unmodifiable = List<CoursePaletteDefinition>.unmodifiable(nextList);
+
+    final shouldRecompute = activate || settings.paletteScheme == id;
+    final previous = settings;
+    final applied = activate ? previous.copyWith(paletteScheme: id) : previous;
+    Map<String, int>? colors;
+    List<Course>? manual;
+    if (shouldRecompute) {
+      colors = assignCourseColors(
+        [
+          ..._snapshot.courses.where(_autoColored),
+          for (final course in _manualCourses.where(_autoColored))
+            course.copyWith(clearAssignedColor: true),
+        ],
+        paletteColors: normalized.colors,
+        userColors: _userColors,
+        userOccupiedCourses: _userOccupiedCourses(),
+      );
+      manual = [
+        for (final course in _manualCourses)
+          if (colors[normalizeCourseName(course.name)] case final i?
+              when course.colorIndex == null)
+            course.copyWith(assignedColorIndex: i)
+          else
+            course,
+      ];
+    }
+
+    await _inScope(
+      () => TimetableStore.writeBatch(() async {
+        await TimetableStore.saveCustomPalettes(unmodifiable);
+        if (colors != null) {
+          await TimetableStore.saveCourseColors(normalized.id, colors);
+        }
+        if (manual != null) {
+          await TimetableStore.saveManualCourses(manual);
+        }
+        if (activate && previous.paletteScheme != applied.paletteScheme) {
+          await TimetableStore.mergeSettingsChanges(
+            previous,
+            previous.withDisplayPrefsFrom(applied),
+          );
+          if (activeStorageId != kDefaultScheduleId) {
+            await TimetableStore.saveSnapshot(
+              _snapshot.copyWith(settings: applied),
+            );
+          }
+        }
+      }),
+    );
+
+    host._customPalettes = unmodifiable;
+    if (activate) {
+      _snapshot = _snapshot.copyWith(settings: applied);
+    }
+    if (manual != null) _manualCourses = manual;
+    if (colors != null) {
+      _colorMap = colors;
+      _colorMapJwxt = _snapshot.courses;
+      _colorMapPaletteId = normalized.id;
+    }
+    _syncDisplayPrefsAcrossControllers(
+      applied,
+      fireScheduleChanged: shouldRecompute,
+    );
+    host.notifyListeners();
+    if (!identical(host, this)) notifyListeners();
+    if (shouldRecompute) {
+      _fireScheduleChanged(ScheduleChangeReason.settings);
+    }
+    return normalized;
+  });
+
+  /// 删除指定自定义色卡；若当前正在使用，则在同一事务内自动回退默认晴空清透并重算配色。
+  Future<void> deleteCustomPalette(String paletteId) => _runSerializedWrite(
+    () async {
+      final host = _manager ?? this;
+      final nextList = List<CoursePaletteDefinition>.unmodifiable([
+        for (final p in host._customPalettes)
+          if (p.id != paletteId) p,
+      ]);
+      if (nextList.length == host._customPalettes.length) return;
+
+      final wasActive = settings.paletteScheme == paletteId;
+      final previous = settings;
+      final applied = wasActive
+          ? previous.copyWith(paletteScheme: kDefaultCoursePaletteId)
+          : previous;
+      Map<String, int>? colors;
+      List<Course>? manual;
+      if (wasActive) {
+        colors = assignCourseColors(
+          [
+            ..._snapshot.courses.where(_autoColored),
+            for (final course in _manualCourses.where(_autoColored))
+              course.copyWith(clearAssignedColor: true),
+          ],
+          paletteColors: kDefaultCoursePalette.colors,
+          userColors: _userColors,
+          userOccupiedCourses: _userOccupiedCourses(),
+        );
+        manual = [
+          for (final course in _manualCourses)
+            if (colors[normalizeCourseName(course.name)] case final i?
+                when course.colorIndex == null)
+              course.copyWith(assignedColorIndex: i)
+            else
+              course,
+        ];
+      }
+
+      await _inScope(
+        () => TimetableStore.writeBatch(() async {
+          await TimetableStore.saveCustomPalettes(nextList);
+          if (colors != null) {
+            await TimetableStore.saveCourseColors(
+              kDefaultCoursePaletteId,
+              colors,
+            );
+          }
+          if (manual != null) {
+            await TimetableStore.saveManualCourses(manual);
+          }
+          if (wasActive) {
+            await TimetableStore.mergeSettingsChanges(
+              previous,
+              previous.withDisplayPrefsFrom(applied),
+            );
+            if (activeStorageId != kDefaultScheduleId) {
+              await TimetableStore.saveSnapshot(
+                _snapshot.copyWith(settings: applied),
+              );
+            }
+          }
+        }),
+      );
+
+      host._customPalettes = nextList;
+      if (wasActive) {
+        _snapshot = _snapshot.copyWith(settings: applied);
+        if (manual != null) _manualCourses = manual;
+        if (colors != null) {
+          _colorMap = colors;
+          _colorMapJwxt = _snapshot.courses;
+          _colorMapPaletteId = kDefaultCoursePaletteId;
+        }
+        _syncDisplayPrefsAcrossControllers(applied, fireScheduleChanged: true);
+      }
+      host.notifyListeners();
+      if (!identical(host, this)) notifyListeners();
+      if (wasActive) {
+        _fireScheduleChanged(ScheduleChangeReason.settings);
+      }
+    },
+  );
+
+  /// 清空当前课表所有单门课手动自定义颜色，恢复全局自动色卡分配。
+  Future<void> clearAllUserCourseColors() => _runSerializedWrite(() async {
+    if (_userColors.isEmpty) return;
+    final palette = activePalette;
+    final nextMap = assignCourseColors([
+      ..._snapshot.courses,
+      for (final c in _manualCourses) c.copyWith(clearAssignedColor: true),
+    ], paletteColors: palette.colors);
+    final nextManual = [
+      for (final c in _manualCourses)
+        if (nextMap[normalizeCourseName(c.name)] case final idx?
+            when c.colorIndex == null)
+          c.copyWith(assignedColorIndex: idx)
+        else
+          c,
+    ];
+    await _inScope(
+      () => TimetableStore.writeBatch(() async {
+        await TimetableStore.saveUserCourseColors(const {});
+        await TimetableStore.saveCourseColors(palette.id, nextMap);
+        if (nextManual.isNotEmpty) {
+          await TimetableStore.saveManualCourses(nextManual);
+        }
+      }),
+    );
+    _userColors = const {};
+    _colorMap = nextMap;
+    _colorMapJwxt = _snapshot.courses;
+    _colorMapPaletteId = palette.id;
+    _manualCourses = nextManual;
+    _scheduleVersion++;
+    notifyListeners();
+    _fireScheduleChanged(ScheduleChangeReason.courseEdit);
+  });
 
   /// 缓存为空、尚未建立教务考试基线或非今日同步 → 需要同步。
   bool get needsSync {
@@ -2461,6 +2721,8 @@ class TimetableController extends ChangeNotifier {
     _scheduleEvents = const [];
     _otherColors = const {};
     _userColors = const {};
+    _customPalettes = const [];
+    _colorMapPaletteId = null;
     _courseEdits = const {};
     _dateEdits = const [];
     _daySwaps = const [];
@@ -2472,7 +2734,7 @@ class TimetableController extends ChangeNotifier {
     _portalSessionExpired = false;
     _colorMap = null;
     _colorMapJwxt = null;
-    _colorMapScheme = null;
+    _colorMapPaletteId = null;
     _appearanceWrites = Future.value();
     _pendingSettings = null;
     _settingsWriteRevision = 0;
@@ -3009,12 +3271,15 @@ class TimetableController extends ChangeNotifier {
       settings: snapSettings,
       clearSyncedAt: true,
     );
-    final scheme = coursePaletteSchemeOf(host.settings.paletteScheme);
+    final palette = host.activePalette;
     final adaptedCourses = <Course>[
       for (final c in snapshot.courses)
         if (result.userColors[c.id] case final rawArgb?)
           c.copyWith(
-            colorIndex: adaptedPaletteIndexForArgb(rawArgb, scheme: scheme),
+            colorIndex: adaptedPaletteIndexForArgb(
+              rawArgb,
+              paletteColors: palette.colors,
+            ),
           )
         else
           c,
@@ -3022,12 +3287,15 @@ class TimetableController extends ChangeNotifier {
     final adaptedSnapshot = snapshot.copyWith(
       courses: List.unmodifiable(adaptedCourses),
     );
-    final colorMap = assignCourseColors(adaptedCourses, scheme: scheme);
+    final colorMap = assignCourseColors(
+      adaptedCourses,
+      paletteColors: palette.colors,
+    );
 
     await TimetableStore.withScheduleScope(id, () async {
       await TimetableStore.writeBatch(() async {
         await TimetableStore.saveSnapshot(adaptedSnapshot);
-        await TimetableStore.saveCourseColors(scheme, colorMap);
+        await TimetableStore.saveCourseColors(palette.id, colorMap);
         if (result.exams.isNotEmpty) {
           await ScheduleStore.saveEvents(result.exams);
         }
@@ -3216,12 +3484,15 @@ class TimetableController extends ChangeNotifier {
       syncedAt: DateTime.now(),
       clearError: true,
     );
-    final scheme = coursePaletteSchemeOf(host.settings.paletteScheme);
-    final colorMap = assignCourseColors(snapshot.courses, scheme: scheme);
+    final palette = host.activePalette;
+    final colorMap = assignCourseColors(
+      snapshot.courses,
+      paletteColors: palette.colors,
+    );
     await TimetableStore.withScheduleScope(id, () async {
       await TimetableStore.writeBatch(() async {
         await TimetableStore.saveSnapshot(snapshot);
-        await TimetableStore.saveCourseColors(scheme, colorMap);
+        await TimetableStore.saveCourseColors(palette.id, colorMap);
       });
     });
     if (prevHistHasCourseBaseline) {
@@ -3413,12 +3684,15 @@ class TimetableController extends ChangeNotifier {
           syncedAt: DateTime.now(),
           clearError: true,
         );
-        final scheme = coursePaletteSchemeOf(host.settings.paletteScheme);
-        final colorMap = assignCourseColors(prepared.courses, scheme: scheme);
+        final palette = host.activePalette;
+        final colorMap = assignCourseColors(
+          prepared.courses,
+          paletteColors: palette.colors,
+        );
         await TimetableStore.withScheduleScope(id, () async {
           await TimetableStore.writeBatch(() async {
             await TimetableStore.saveSnapshot(prepared);
-            await TimetableStore.saveCourseColors(scheme, colorMap);
+            await TimetableStore.saveCourseColors(palette.id, colorMap);
             await ScheduleStore.saveJwxtExamsBaselinePending(true);
           });
         });
@@ -3456,7 +3730,7 @@ class TimetableController extends ChangeNotifier {
       _manualCourses = previous;
       _colorMap = null;
       _colorMapJwxt = null;
-      _colorMapScheme = null;
+      _colorMapPaletteId = null;
       notifyListeners();
       rethrow;
     }
@@ -5033,14 +5307,15 @@ class TimetableController extends ChangeNotifier {
   /// 「没有课程使用」的，都没有（课程占满色板）→ 名称哈希。从名称哈希位起顺序找，
   /// 结果确定。只读课程颜色（[colorIndexOf]），不写 course_colors.json、不触发重算。
   int _pickOtherColor(String name) {
-    final hash = courseColorIndexForName(name);
+    final size = activePalette.length;
+    final hash = courseColorIndexForName(name) % size;
     final byCourses = <int>{
-      for (final c in combinedCourses) colorIndexOf(c) % kCoursePaletteSize,
+      for (final c in combinedCourses) colorIndexOf(c) % size,
     };
-    final byNames = _otherColors.values.toSet();
+    final byNames = {for (final v in _otherColors.values) v % size};
     for (final avoidNames in [true, false]) {
-      for (var i = 0; i < kCoursePaletteSize; i++) {
-        final idx = (hash + i) % kCoursePaletteSize;
+      for (var i = 0; i < size; i++) {
+        final idx = (hash + i) % size;
         if (byCourses.contains(idx)) continue;
         if (avoidNames && byNames.contains(idx)) continue;
         return idx;

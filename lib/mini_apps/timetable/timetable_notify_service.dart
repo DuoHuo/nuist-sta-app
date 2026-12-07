@@ -290,6 +290,8 @@ class TimetableNotifyService {
       },
       barColor: coursePairFor(_ctl, item.course).bg.toARGB32(),
       barColorDark: coursePairFor(_ctl, item.course, dark: true).bg.toARGB32(),
+      textColor: coursePairFor(_ctl, item.course).fg.toARGB32(),
+      textColorDark: coursePairFor(_ctl, item.course, dark: true).fg.toARGB32(),
       origin: _isJwxtCourse(item.course)
           ? WidgetItemOrigin.jwxt
           : WidgetItemOrigin.local,
@@ -304,14 +306,25 @@ class TimetableNotifyService {
 
   NotifyClass _widgetEvent(DateTime date, ScheduleEvent event) {
     final range = scheduleNodeRange(_ctl.periods, event.start, event.end);
-    final light = _eventColor(event);
-    final dark = event.isExam
-        ? TimetableTheme.examCellBg(light, dark: true)
-        : TimetableTheme.coursePair(
+    final lightPair = event.isExam
+        ? CourseColorPair(
+            Color(_ctl.settings.examColor),
+            TimetableTheme.examText,
+          )
+        : TimetableTheme.resolveCoursePair(
             _ctl.otherColorIndexOf(event),
-            scheme: coursePaletteSchemeFor(_ctl),
+            _ctl.activePalette,
+          );
+    final darkPair = event.isExam
+        ? CourseColorPair(
+            TimetableTheme.examCellBg(lightPair.bg, dark: true),
+            TimetableTheme.examText,
+          )
+        : TimetableTheme.resolveCoursePair(
+            _ctl.otherColorIndexOf(event),
+            _ctl.activePalette,
             dark: true,
-          ).bg;
+          );
     return NotifyClass(
       name: event.title,
       location: event.location,
@@ -332,21 +345,16 @@ class TimetableNotifyService {
       courseId: event.id,
       startNode: range?.startNode ?? 0,
       endNode: range?.endNode ?? 0,
-      barColor: light.toARGB32(),
-      barColorDark: dark.toARGB32(),
+      barColor: lightPair.bg.toARGB32(),
+      barColorDark: darkPair.bg.toARGB32(),
+      textColor: lightPair.fg.toARGB32(),
+      textColorDark: darkPair.fg.toARGB32(),
       kind: event.isExam ? WidgetItemKind.exam : WidgetItemKind.schedule,
       origin: _isJwxtEvent(event)
           ? WidgetItemOrigin.jwxt
           : WidgetItemOrigin.local,
     );
   }
-
-  Color _eventColor(ScheduleEvent event) => event.isExam
-      ? Color(_ctl.settings.examColor)
-      : TimetableTheme.coursePair(
-          _ctl.otherColorIndexOf(event),
-          scheme: coursePaletteSchemeFor(_ctl),
-        ).bg;
 
   static DateTime? _at(DateTime day, String? hhmm) {
     if (hhmm == null) return null;

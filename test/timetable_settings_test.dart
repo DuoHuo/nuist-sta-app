@@ -47,13 +47,13 @@ void main() {
 
       final ok = TimetableSettings.fromJson({
         'fontScale': 'large',
-        'paletteScheme': 'C',
+        'paletteScheme': 'cvd',
         'showTeacher': true,
         'weekStartsOnMonday': false,
         'reminderLeadMinutes': 30,
       });
       expect(ok.fontScale, CellFontScale.large);
-      expect(ok.paletteScheme, 'C');
+      expect(ok.paletteScheme, 'cvd');
       expect(ok.showTeacher, isTrue);
       expect(ok.weekStartsSunday, isTrue);
       expect(ok.reminderLeadMinutes, 30);
@@ -420,14 +420,14 @@ void main() {
       settingsFile().writeAsStringSync(
         jsonEncode({
           'showTomorrowOnHome': false,
-          'paletteScheme': 'B',
+          'paletteScheme': 'minimal',
           'cellOpacity': 60,
           'weekStartsOnMonday': false,
         }),
       );
       await c.ensureStarted();
       expect(c.settings.showTomorrowOnHome, isFalse);
-      expect(c.settings.paletteScheme, 'B');
+      expect(c.settings.paletteScheme, 'minimal');
       expect(c.settings.cellOpacity, 60);
       expect(c.settings.weekStartsSunday, isTrue);
       expect(c.settings.termCode, '2026-2027-1');
