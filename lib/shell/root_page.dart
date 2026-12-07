@@ -89,9 +89,13 @@ class _RootPageState extends State<RootPage> {
         builder: (context, _) => LayoutBuilder(
           builder: (context, constraints) {
             final palette = AppPalette.of(context);
-            final media = MediaQuery.of(context)
-                .copyWith(size: constraints.biggest);
-            final layout = AppPaneLayout.resolve(media);
+            final size = constraints.biggest;
+            final textScaler = MediaQuery.textScalerOf(context);
+            final layout = AppPaneLayout.resolveGeometry(
+              size: size,
+              viewPadding: MediaQuery.viewPaddingOf(context),
+              displayFeatures: MediaQuery.displayFeaturesOf(context),
+            );
             final navigation = widget.navigation;
             final current = navigation.updateLayout(wide: layout.wide);
             final combined = layout.wide && current != 2;
@@ -111,7 +115,7 @@ class _RootPageState extends State<RootPage> {
                 : layout.singleRegion;
             final barHeight = showBar
                 ? math
-                      .max(56.0, 30 + media.textScaler.scale(10))
+                      .max(56.0, 30 + textScaler.scale(10))
                       .clamp(0.0, region.height)
                 : 0.0;
             Rect contentRect(Rect rect) => Rect.fromLTRB(
@@ -128,13 +132,10 @@ class _RootPageState extends State<RootPage> {
                 current: contentRect(region),
             };
             // 面板背景延伸到系统栏下方，内容避让交给面板内的系统内边距。
-            final singleRect = layout.toWindowEdges(
-              contentRect(region),
-              media.size,
-            );
+            final singleRect = layout.toWindowEdges(contentRect(region), size);
             final rects = <int, Rect>{
               for (final entry in safeRects.entries)
-                entry.key: layout.toWindowEdges(entry.value, media.size),
+                entry.key: layout.toWindowEdges(entry.value, size),
             };
             _lastRects.addAll(rects);
             // 底栏背景同样延伸到导航栏和两侧系统栏下方，按钮留在安全区内。
@@ -142,9 +143,9 @@ class _RootPageState extends State<RootPage> {
                 ? 0.0
                 : region.left;
             final barRight = region.right >= layout.windowRegion.right
-                ? media.size.width
+                ? size.width
                 : region.right;
-            final barSlotHeight = media.size.height - region.bottom + barHeight;
+            final barSlotHeight = size.height - region.bottom + barHeight;
             final barFillHeight = region.bottom >= layout.windowRegion.bottom
                 ? barSlotHeight
                 : barHeight;
@@ -157,7 +158,7 @@ class _RootPageState extends State<RootPage> {
                     _pane(
                       index,
                       rects[index] ?? _lastRects[index] ?? singleRect,
-                      media,
+                      size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
                     ),
@@ -256,7 +257,7 @@ class _RootPageState extends State<RootPage> {
   Widget _pane(
     int index,
     Rect rect,
-    MediaQueryData media, {
+    Size windowSize, {
     required bool visible,
     required bool wide,
   }) => Positioned.fromRect(
@@ -280,8 +281,9 @@ class _RootPageState extends State<RootPage> {
             child: Listener(
               behavior: HitTestBehavior.translucent,
               onPointerDown: (_) => widget.navigation.interact(index),
-              child: MediaQuery(
-                data: AppPaneLayout.mediaForRect(media, rect),
+              child: _PaneMediaQuery(
+                rect: rect,
+                windowSize: windowSize,
                 child: ClipRect(
                   child: NotificationListener<NavigationNotification>(
                     // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
@@ -295,6 +297,28 @@ class _RootPageState extends State<RootPage> {
         ),
       ),
     ),
+  );
+}
+
+/// 完整窗口配置的订阅留在面板内，键盘变化不触发根壳几何重算。
+class _PaneMediaQuery extends StatelessWidget {
+  const _PaneMediaQuery({
+    required this.rect,
+    required this.windowSize,
+    required this.child,
+  });
+
+  final Rect rect;
+  final Size windowSize;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery(
+    data: AppPaneLayout.mediaForRect(
+      MediaQuery.of(context).copyWith(size: windowSize),
+      rect,
+    ),
+    child: child,
   );
 }
 

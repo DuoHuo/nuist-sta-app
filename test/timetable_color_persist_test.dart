@@ -243,14 +243,17 @@ void main() {
 
   test('换配色方案：重算并写 course_colors.json（方案名 + 新表）', () async {
     await seed();
-    expect(colorsJson()['scheme'], 'soft');
-    await c.updateSettings(c.settings.copyWith(paletteScheme: 'minimal'));
+    expect(colorsJson()['scheme'], kDefaultCoursePaletteId);
+    await c.updateSettings(
+      c.settings.copyWith(paletteScheme: kMinimalCoursePaletteId),
+    );
     final raw = colorsJson();
     expect(raw['schemaVersion'], TimetableStore.courseColorsSchemaVersion);
-    expect(raw['scheme'], 'macaron');
+    expect(raw['scheme'], kMinimalCoursePaletteId);
     expect(Map<String, int>.from(raw['map'] as Map), c.courseColorMap);
     final after = colours();
     await restart();
+    expect(c.settings.paletteScheme, kMinimalCoursePaletteId);
     expect(colours(), after);
   });
 
@@ -287,7 +290,7 @@ void main() {
       '其他配色方案': (f) => f.writeAsStringSync(
         jsonEncode({
           'schemaVersion': TimetableStore.courseColorsSchemaVersion,
-          'scheme': 'macaron',
+          'scheme': kMinimalCoursePaletteId,
           'map': {_j: 3, _a: 3},
         }),
       ),
@@ -301,28 +304,28 @@ void main() {
       '版本不对': (f) => f.writeAsStringSync(
         jsonEncode({
           'schemaVersion': 99,
-          'scheme': 'soft',
+          'scheme': kDefaultCoursePaletteId,
           'map': {_j: 3},
         }),
       ),
       'map 值类型不对': (f) => f.writeAsStringSync(
         jsonEncode({
           'schemaVersion': TimetableStore.courseColorsSchemaVersion,
-          'scheme': 'soft',
+          'scheme': kDefaultCoursePaletteId,
           'map': {_j: '3'},
         }),
       ),
       'map 色号越界': (f) => f.writeAsStringSync(
         jsonEncode({
           'schemaVersion': TimetableStore.courseColorsSchemaVersion,
-          'scheme': 'soft',
+          'scheme': kDefaultCoursePaletteId,
           'map': {_j: 99},
         }),
       ),
       'map 不是对象': (f) => f.writeAsStringSync(
         jsonEncode({
           'schemaVersion': TimetableStore.courseColorsSchemaVersion,
-          'scheme': 'soft',
+          'scheme': kDefaultCoursePaletteId,
           'map': [3],
         }),
       ),
@@ -338,7 +341,7 @@ void main() {
         TimetableStore.courseColorsSchemaVersion,
         reason: entry.key,
       );
-      expect(raw['scheme'], 'soft', reason: entry.key);
+      expect(raw['scheme'], kDefaultCoursePaletteId, reason: entry.key);
       expect(
         (raw['map'] as Map)[normalizeCourseName(_j)],
         before['J1'],

@@ -5,6 +5,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/layout/app_pane_layout.dart';
 
 void main() {
+  test('面板换算保留键盘与无障碍配置，根几何不受键盘避让影响', () {
+    final media = MediaQueryData(
+      size: const Size(800, 900),
+      viewPadding: const EdgeInsets.only(top: 24, bottom: 20),
+      padding: const EdgeInsets.only(top: 24),
+      viewInsets: const EdgeInsets.only(bottom: 300),
+      textScaler: TextScaler.linear(1.5),
+      accessibleNavigation: true,
+      disableAnimations: true,
+      boldText: true,
+    );
+    final layout = AppPaneLayout.resolveGeometry(
+      size: media.size,
+      viewPadding: media.viewPadding,
+      displayFeatures: media.displayFeatures,
+    );
+    expect(layout.windowRegion, AppPaneLayout.resolve(media).windowRegion);
+    expect(
+      layout.windowRegion,
+      AppPaneLayout.resolve(media.copyWith(viewInsets: EdgeInsets.zero))
+          .windowRegion,
+    );
+    final pane = AppPaneLayout.mediaForRect(
+      media,
+      const Rect.fromLTWH(408, 0, 392, 824),
+    );
+    expect(pane.viewInsets.bottom, 224);
+    expect(pane.textScaler, media.textScaler);
+    expect(pane.accessibleNavigation, isTrue);
+    expect(pane.disableAnimations, isTrue);
+    expect(pane.boldText, isTrue);
+  });
+
   test('阈值扣除安全区，竖向铰链填满两侧，横向铰链使用最大安全区域', () {
     AppPaneLayout layout(
       double width, {

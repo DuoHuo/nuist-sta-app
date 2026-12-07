@@ -52,15 +52,29 @@ class AppPaneLayout {
       math.max(media.padding.right, media.viewPadding.right),
       math.max(media.padding.bottom, media.viewPadding.bottom),
     );
+    return resolveGeometry(
+      size: media.size,
+      viewPadding: padding,
+      displayFeatures: media.displayFeatures,
+    );
+  }
+
+  /// 仅根据窗口尺寸、系统安全区与显示特征计算几何，不订阅键盘或无障碍配置。
+  static AppPaneLayout resolveGeometry({
+    required Size size,
+    required EdgeInsets viewPadding,
+    required List<DisplayFeature> displayFeatures,
+  }) {
+    final padding = viewPadding;
     final windowRegion = Rect.fromLTRB(
       padding.left,
       padding.top,
-      math.max(padding.left, media.size.width - padding.right),
-      math.max(padding.top, media.size.height - padding.bottom),
+      math.max(padding.left, size.width - padding.right),
+      math.max(padding.top, size.height - padding.bottom),
     );
     var region = windowRegion;
     Rect? verticalHinge;
-    for (final feature in media.displayFeatures) {
+    for (final feature in displayFeatures) {
       // 展平的柔性屏折痕不阻挡绘制；旋转为横向后也不能截掉半屏。
       // 只有物理铰链或半开状态的折痕需要划分连续可用区域。
       if (feature.type != DisplayFeatureType.hinge &&

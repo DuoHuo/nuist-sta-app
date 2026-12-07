@@ -34,6 +34,91 @@ import 'package:nuist_sta_app/shell/deferred_while_hidden.dart';
 
 void main() {
   group('学习页懒加载与状态恢复', () {
+    testWidgets('根壳键盘与无障碍更新透传隐藏分支，切到双栏保留输入', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 900);
+      addTearDown(tester.view.reset);
+      final observed = <String, MediaQueryData>{};
+      Widget probe(String branch) => Builder(
+        builder: (context) {
+          observed[branch] = MediaQuery.of(context);
+          return branch == 'home'
+              ? const TextField(key: Key('pane-input'))
+              : const Text('学习配置探针');
+        },
+      );
+      final navigation = AppNavigationController();
+      final announcements = AnnouncementController.test(
+        fetch: ({etag, lastModified}) async =>
+            const AnnouncementFetchResult(notModified: false, items: []),
+      );
+      final router = buildRouter(
+        navigation: navigation,
+        announcementController: announcements,
+        ignorePlatformInitialRoute: true,
+        registry: AppRegistry([
+          AppManifest(
+            id: 'pane-probe',
+            label: '面板测试',
+            color: Colors.blue,
+            showInHomeGrid: false,
+            entry: (_) => const SizedBox.shrink(),
+            homeCard: (_) => probe('home'),
+            studyCard: StudyCardContribution(
+              builder: (_) => probe('study'),
+              order: 0,
+            ),
+          ),
+        ]),
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        navigation.dispose();
+        router.dispose();
+        announcements.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp.router(
+          theme: appLightTheme(),
+          routerConfig: router,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(1.5),
+              accessibleNavigation: true,
+              disableAnimations: true,
+            ),
+            child: child!,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('pane-input')), '保留输入');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      // Scaffold 会消耗键盘边距；在真实分支导航器处验证面板收到完整配置。
+      expect(
+        MediaQuery.viewInsetsOf(
+          navigation.branchNavigatorKeys[0].currentContext!,
+        ).bottom,
+        greaterThan(0),
+      );
+      expect(
+        MediaQuery.viewInsetsOf(
+          navigation.branchNavigatorKeys[1].currentContext!,
+        ).bottom,
+        greaterThan(0),
+      );
+      expect(observed['study']!.accessibleNavigation, isTrue);
+      expect(observed['study']!.disableAnimations, isTrue);
+      expect(observed['study']!.textScaler.scale(10), 15);
+      tester.view.physicalSize = const Size(800, 900);
+      await tester.pumpAndSettle();
+      expect(find.text('学习配置探针'), findsOneWidget);
+      expect(find.text('保留输入'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('窄屏冷启动停留在首页仅预挂载学习缓存且 0 次远端请求，切到学习页签后触发 5 路刷新', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 1800);

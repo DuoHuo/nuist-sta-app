@@ -961,14 +961,37 @@ abstract final class TimetableTheme {
     double paddingH = 5,
     double minimumHeight = 0,
   }) {
+    return measureCellBadgeSize(
+      text,
+      baseStyle: DefaultTextStyle.of(context).style,
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      maxWidth: maxWidth,
+      fontSize: fontSize,
+      paddingH: paddingH,
+      minimumHeight: minimumHeight,
+    );
+  }
+
+  /// 按显式文字环境测量胶囊，供格子渲染与整周首选高度测算共用。
+  static Size measureCellBadgeSize(
+    String text, {
+    required TextStyle baseStyle,
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+    required double maxWidth,
+    double fontSize = badgeSize,
+    double paddingH = 5,
+    double minimumHeight = 0,
+  }) {
     final textWidth = maxWidth - paddingH * 2 - 2;
     final painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: DefaultTextStyle.of(context).style.copyWith(fontSize: fontSize),
+        style: baseStyle.copyWith(fontSize: fontSize),
       ),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: textDirection,
+      textScaler: textScaler,
     )..layout(maxWidth: textWidth > 0 ? textWidth : 1);
     final width = painter.width + paddingH * 2 + 2;
     final height = painter.height + 2;

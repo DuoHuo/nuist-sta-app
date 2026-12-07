@@ -75,73 +75,18 @@ class CourseCell extends StatelessWidget {
   TimetableController get _ctl => controller ?? TimetableController.instance;
 
   /// 当前格宽下完整显示课名、地点、教师和标签所需的高度，不含格外边距。
-  double preferredHeight(BuildContext context) {
-    final ctl = _ctl;
-    final settings = settingsOverride ?? ctl.settings;
-    final scaler = MediaQuery.textScalerOf(context);
-    final direction = Directionality.of(context);
-    final base = DefaultTextStyle.of(context).style;
-    final contentWidth = math.max(1.0, (fontReferenceWidth ?? width) - 8);
-    final sizes = TimetableTheme.cellTextSizesForWidth(
-      maxWidth: math.max(1.0, (fontReferenceWidth ?? width) - 8),
-      nameStyle: base.merge(TimetableTheme.cellStyle()),
-      factor: settings.fontScale.factor,
-      textScaler: scaler,
-      textDirection: direction,
-    );
-    final nameStyle = base
-        .merge(TimetableTheme.cellStyle())
-        .copyWith(fontSize: sizes.nameSize);
-    final subStyle = base
-        .merge(TimetableTheme.cellSubStyle())
-        .copyWith(fontSize: sizes.subSize);
-    final locationStyle = base
-        .merge(TimetableTheme.cellLocationStyle())
-        .copyWith(fontSize: sizes.subSize);
-    double textHeight(String text, TextStyle style) {
-      if (text.isEmpty) return 0;
-      return TimetableTheme.measureText(
-        text,
-        style,
-        maxWidth: contentWidth,
-        scaler: scaler,
-        direction: direction,
-      ).height;
-    }
-
-    final name = layoutCellCourseName(
-      courseDisplayName(course: cell.course, slot: cell.slot),
-      style: nameStyle,
-      maxWidth: contentWidth,
-      textScaler: scaler,
-      textDirection: direction,
-    );
-    final location = settings.showLocation && cell.slot.location.isNotEmpty
-        ? cellLocationText(cell.slot.location)
-        : '';
-    final teacher = settings.showTeacher
-        ? cellTeacherText(cell.slot.teacher)
-        : '';
-    final (:showParity, :parity) = _effectiveParity();
-    final stacked = stackCount > 1;
-    final showOffWeek = !cell.activeThisWeek;
-    final showLab = !stacked && _showsLabLabel && _effectiveSpan > 1;
-    final badgeHeight = showLab || showParity || stacked || showOffWeek
-        ? _badgeReserveFor(
-            context,
-            showLab: showLab,
-            stacked: stacked,
-            showOffWeek: showOffWeek,
-            parity: showParity ? parity : WeekParity.all,
-          )
-        : 0.0;
-    return 8 +
-        badgeHeight +
-        textHeight(name, nameStyle) +
-        textHeight(location, locationStyle) +
-        (teacher.isNotEmpty ? textHeight('课', subStyle) : 0) +
-        textHeight(teacher, subStyle);
-  }
+  double preferredHeight(BuildContext context) => preferredCourseCellHeight(
+    cell: cell,
+    settings: settingsOverride ?? _ctl.settings,
+    width: width,
+    fontReferenceWidth: fontReferenceWidth,
+    baseStyle: DefaultTextStyle.of(context).style,
+    textScaler: MediaQuery.textScalerOf(context),
+    textDirection: Directionality.of(context),
+    stackCount: stackCount,
+    stackLabel: stackLabel,
+    displaySpan: _effectiveSpan,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -639,8 +584,6 @@ class CourseCell extends StatelessWidget {
   /// 「实验」与同行下一个胶囊的间距（dp）。
   static const double labPillGap = 4;
 
-  static int _weekCount(String weeks) => '1'.allMatches(weeks).length;
-
   /// 底部胶囊预留高度（胶囊 + bottom 3 - 内边距 4 + 余量）。
   static const double badgeReserve = 14;
 
@@ -665,39 +608,18 @@ class CourseCell extends StatelessWidget {
     required bool stacked,
     required bool showOffWeek,
     required WeekParity parity,
-  }) {
-    final badgeMaxWidth = maxWidth ?? width;
-    if (stacked) {
-      final size = TimetableTheme.cellBadgeSize(
-        context,
-        stackLabel ?? '$stackCount 门',
-        maxWidth: badgeMaxWidth,
-      );
-      return math.max(badgeReserve, size.height + 2);
-    }
-    var reserve = 0.0;
-    if (showLab) {
-      final effectiveLabHeight =
-          labHeight ?? _labPillHeight(context, maxWidth: badgeMaxWidth);
-      reserve = math.max(labBadgeReserve, effectiveLabHeight + 2);
-    }
-    if (showOffWeek) {
-      final size = TimetableTheme.cellBadgeSize(
-        context,
-        offWeekLabel,
-        maxWidth: badgeMaxWidth,
-      );
-      reserve = math.max(reserve, math.max(badgeReserve, size.height + 2));
-    } else if (parity != WeekParity.all) {
-      final size = TimetableTheme.cellBadgeSize(
-        context,
-        parity == WeekParity.odd ? '单周' : '双周',
-        maxWidth: badgeMaxWidth,
-      );
-      reserve = math.max(reserve, math.max(badgeReserve, size.height + 2));
-    }
-    return reserve;
-  }
+  }) => _cellBadgeReserve(
+    baseStyle: DefaultTextStyle.of(context).style,
+    textScaler: MediaQuery.textScalerOf(context),
+    textDirection: Directionality.of(context),
+    maxWidth: maxWidth ?? width,
+    stackLabel: stackLabel ?? '$stackCount 门',
+    showLab: showLab,
+    labHeight: labHeight,
+    stacked: stacked,
+    showOffWeek: showOffWeek,
+    parity: parity,
+  );
 
   /// Micro 胶囊（单/双周、「非本周」、「N 门」与「实验」共用样式）：
   /// 文字与描边都用该课文字色 [fg]，无填充。
@@ -783,22 +705,8 @@ class CourseCell extends StatelessWidget {
   /// - 单日挪课（「只改这一天」改了日期/节次）属于孤立一次安排，不标单/双周；
   /// - 拖动拆周回溯原时段周次，但主动编辑改过周次（[SlotOrigin.weeksEdited]）按新周次判；
   /// - 须满足规律单/双周（[CourseSlot.displayParity]），避免孤立零散周误标。
-  ({bool showParity, WeekParity parity}) _effectiveParity() {
-    if (!cell.activeThisWeek) {
-      return (showParity: false, parity: WeekParity.all);
-    }
-    final edit = cell.dateEdit;
-    if (edit != null && edit.scope == DateEditScope.oneDay && edit.movesTime) {
-      return (showParity: false, parity: WeekParity.all);
-    }
-    final origin = slotOriginOf(cell.slot);
-    final source = origin != null && !origin.weeksEdited
-        ? origin.original
-        : cell.slot;
-    final parity = source.displayParity;
-    final show = parity != WeekParity.all && _weekCount(cell.slot.weeks) > 1;
-    return (showParity: show, parity: show ? parity : WeekParity.all);
-  }
+  ({bool showParity, WeekParity parity}) _effectiveParity() =>
+      _effectiveCellParity(cell);
 
   bool get _showsLabLabel =>
       courseKindOf(course: cell.course, slot: cell.slot) == CourseKind.lab;
@@ -818,6 +726,175 @@ class CourseCell extends StatelessWidget {
     ];
     return parts.join('，');
   }
+}
+
+/// 仅根据课程、设置与文字环境测算首选高度，不创建 Widget 或读取 Controller。
+double preferredCourseCellHeight({
+  required GridCell cell,
+  required TimetableSettings settings,
+  required double width,
+  required TextStyle baseStyle,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+  required int displaySpan,
+  double? fontReferenceWidth,
+  int stackCount = 1,
+  String? stackLabel,
+}) {
+  final base = baseStyle;
+  final scaler = textScaler;
+  final direction = textDirection;
+  final contentWidth = math.max(1.0, (fontReferenceWidth ?? width) - 8);
+  final sizes = TimetableTheme.cellTextSizesForWidth(
+    maxWidth: contentWidth,
+    nameStyle: base.merge(TimetableTheme.cellStyle()),
+    factor: settings.fontScale.factor,
+    textScaler: scaler,
+    textDirection: direction,
+  );
+  final nameStyle = base
+      .merge(TimetableTheme.cellStyle())
+      .copyWith(fontSize: sizes.nameSize);
+  final subStyle = base
+      .merge(TimetableTheme.cellSubStyle())
+      .copyWith(fontSize: sizes.subSize);
+  final locationStyle = base
+      .merge(TimetableTheme.cellLocationStyle())
+      .copyWith(fontSize: sizes.subSize);
+  double textHeight(String text, TextStyle style) {
+    if (text.isEmpty) return 0;
+    return TimetableTheme.measureText(
+      text,
+      style,
+      maxWidth: contentWidth,
+      scaler: scaler,
+      direction: direction,
+    ).height;
+  }
+
+  final name = layoutCellCourseName(
+    courseDisplayName(course: cell.course, slot: cell.slot),
+    style: nameStyle,
+    maxWidth: contentWidth,
+    textScaler: scaler,
+    textDirection: direction,
+  );
+  final location = settings.showLocation && cell.slot.location.isNotEmpty
+      ? cellLocationText(cell.slot.location)
+      : '';
+  final teacher = settings.showTeacher
+      ? cellTeacherText(cell.slot.teacher)
+      : '';
+  final (:showParity, :parity) = _effectiveCellParity(cell);
+  final stacked = stackCount > 1;
+  final showOffWeek = !cell.activeThisWeek;
+  final showLab =
+      !stacked &&
+      courseKindOf(course: cell.course, slot: cell.slot) == CourseKind.lab &&
+      displaySpan > 1;
+  final badgeHeight = showLab || showParity || stacked || showOffWeek
+      ? _cellBadgeReserve(
+          baseStyle: base,
+          textScaler: scaler,
+          textDirection: direction,
+          maxWidth: width,
+          stackLabel: stackLabel ?? '$stackCount 门',
+          showLab: showLab,
+          stacked: stacked,
+          showOffWeek: showOffWeek,
+          parity: showParity ? parity : WeekParity.all,
+        )
+      : 0.0;
+  return 8 +
+      badgeHeight +
+      textHeight(name, nameStyle) +
+      textHeight(location, locationStyle) +
+      (teacher.isNotEmpty ? textHeight('课', subStyle) : 0) +
+      textHeight(teacher, subStyle);
+}
+
+({bool showParity, WeekParity parity}) _effectiveCellParity(GridCell cell) {
+  if (!cell.activeThisWeek) {
+    return (showParity: false, parity: WeekParity.all);
+  }
+  final edit = cell.dateEdit;
+  if (edit != null && edit.scope == DateEditScope.oneDay && edit.movesTime) {
+    return (showParity: false, parity: WeekParity.all);
+  }
+  final origin = slotOriginOf(cell.slot);
+  final source = origin != null && !origin.weeksEdited
+      ? origin.original
+      : cell.slot;
+  final parity = source.displayParity;
+  final show =
+      parity != WeekParity.all && '1'.allMatches(cell.slot.weeks).length > 1;
+  return (showParity: show, parity: show ? parity : WeekParity.all);
+}
+
+double _cellBadgeReserve({
+  required TextStyle baseStyle,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+  required double maxWidth,
+  required String stackLabel,
+  required bool showLab,
+  double? labHeight,
+  required bool stacked,
+  required bool showOffWeek,
+  required WeekParity parity,
+}) {
+  if (stacked) {
+    final size = TimetableTheme.measureCellBadgeSize(
+      stackLabel,
+      baseStyle: baseStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+      maxWidth: maxWidth,
+    );
+    return math.max(CourseCell.badgeReserve, size.height + 2);
+  }
+  var reserve = 0.0;
+  if (showLab) {
+    final effectiveLabHeight =
+        labHeight ??
+        TimetableTheme.measureCellBadgeSize(
+          CourseCell.labPillLabel,
+          baseStyle: baseStyle,
+          textScaler: textScaler,
+          textDirection: textDirection,
+          maxWidth: maxWidth,
+          fontSize: CourseCell.labPillFontSize,
+          paddingH: CourseCell.labPillPaddingH,
+          minimumHeight: CourseCell.labPillHeight,
+        ).height;
+    reserve = math.max(CourseCell.labBadgeReserve, effectiveLabHeight + 2);
+  }
+  if (showOffWeek) {
+    final size = TimetableTheme.measureCellBadgeSize(
+      CourseCell.offWeekLabel,
+      baseStyle: baseStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+      maxWidth: maxWidth,
+    );
+    reserve = math.max(
+      reserve,
+      math.max(CourseCell.badgeReserve, size.height + 2),
+    );
+  } else if (parity != WeekParity.all) {
+    final size = TimetableTheme.measureCellBadgeSize(
+      parity == WeekParity.odd ? '单周' : '双周',
+      baseStyle: baseStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+      maxWidth: maxWidth,
+    );
+    reserve = math.max(
+      reserve,
+      math.max(CourseCell.badgeReserve, size.height + 2),
+    );
+  }
+  return reserve;
 }
 
 /// 格内排版结果（[planCellContent]）。
@@ -991,6 +1068,12 @@ CellContentPlan _planCellContent({
     final lSt = (locationStyle ?? subStyle).copyWith(fontSize: ss);
     final nameH = heightOf('课', nSt);
     final subH = heightOf('课', sSt);
+    final locH = location.isEmpty ? 0.0 : heightOf(location, lSt);
+    final teacherH = hasTeacher ? heightOf(teacher, sSt) : 0.0;
+    final teacherGap = hasTeacher ? math.min(subH, maxTeacherGap) : 0.0;
+    final secondaryH = locH + teacherH + teacherGap;
+    final atMinimum = ns <= minimum + 1e-6 && ss <= minimum + 1e-6;
+    if (!fit(nameH + secondaryH) && !atMinimum) continue;
     final laid = layoutCellCourseName(
       name,
       style: nSt,
@@ -999,10 +1082,6 @@ CellContentPlan _planCellContent({
       textDirection: textDirection,
     );
     final needed = linesOf(laid, nSt);
-    final locH = location.isEmpty ? 0.0 : heightOf(location, lSt);
-    final teacherH = hasTeacher ? heightOf(teacher, sSt) : 0.0;
-    final teacherGap = hasTeacher ? math.min(subH, maxTeacherGap) : 0.0;
-    final secondaryH = locH + teacherH + teacherGap;
     final full = needed * nameH;
     CellContentPlan plan(int lines, {bool fits = true}) => CellContentPlan(
       nameSize: ns,
@@ -1025,7 +1104,7 @@ CellContentPlan _planCellContent({
       return plan(lines);
     }
     // ② 字号再小一级；到 10sp 仍放不下：地点和教师完整排版、课名 1 行。
-    if (ns <= minimum + 1e-6 && ss <= minimum + 1e-6) {
+    if (atMinimum) {
       return plan(1, fits: false);
     }
   }

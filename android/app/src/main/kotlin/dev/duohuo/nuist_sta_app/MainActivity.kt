@@ -10,6 +10,7 @@ import android.content.pm.ShortcutManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 
 class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
@@ -62,8 +63,14 @@ class MainActivity : FlutterActivity() {
         // 旧版 WidgetPin 动态快捷方式覆盖安装后会残留（id=add_timetable_widget，文案「添加小组件」）。
         clearLegacyShortcuts()
         super.configureFlutterEngine(flutterEngine)
-        // 只接收 Dart 日志层已清洗的摘要，保留 logcat 原生严重程度。
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nuist/diagnostic_logging")
+        // 串行后台队列只接收 Dart 已清洗的摘要，避免 Logcat 切片输出占用 UI 线程。
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(
+            messenger,
+            "nuist/diagnostic_logging",
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue(),
+        )
             .setMethodCallHandler { call, result ->
                 val method = call.method
                 if (method in setOf("readNativeDiagnostics", "acknowledgeNativeDiagnostics", "clearNativeDiagnostics")) {

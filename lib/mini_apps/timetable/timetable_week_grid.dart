@@ -704,6 +704,10 @@ class _WeekGridState extends State<WeekGrid> {
     required int nodes,
     required double dpr,
   }) {
+    final settings = widget.settingsOverride ?? controller.settings;
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
     var result = basePeriodH;
     // 格子上下边分别对齐物理像素，预留一个物理像素避免取整后差一点高度。
     final pixelAllowance = dpr.isFinite && dpr > 0 ? 1 / dpr : 1.0;
@@ -734,18 +738,17 @@ class _WeekGridState extends State<WeekGrid> {
                     cell.slot.startNode.clamp(1, nodes) +
                     1;
           take(
-            CourseCell(
-              controller: controller,
-              settingsOverride: widget.settingsOverride,
+            preferredCourseCellHeight(
               cell: cell,
+              settings: settings,
               width: width,
-              fontReferenceWidth: _fontReferenceWidth,
-              height: 0,
-              radius: radius,
+              baseStyle: baseStyle,
+              textScaler: textScaler,
+              textDirection: textDirection,
               stackCount: block.stackCount,
               stackLabel: block.stackLabel,
               displaySpan: span,
-            ).preferredHeight(context),
+            ),
             span,
           );
         }

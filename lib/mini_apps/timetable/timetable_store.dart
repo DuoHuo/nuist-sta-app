@@ -811,7 +811,7 @@ class TimetableStore {
       });
 
   /// 全学期配色表（[TimetableController.courseColorMap]）：
-  /// `{schemaVersion: 1, scheme: <方案名，如 soft>, map: {规范化课名: 色号}}`。
+  /// `{schemaVersion: 3, scheme: <色卡 ID，如 A 或 minimal>, map: {规范化课名: 色号}}`。
   /// 只在重算配色（教务同步、手动课增删、换配色方案）后写；重启直接读，避免惰性
   /// 重建时因调课/编辑改了相邻关系而换色。同步/解绑/清教务缓存都不删它。
   static const courseColorsFile = 'course_colors.json';

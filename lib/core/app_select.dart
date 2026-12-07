@@ -501,13 +501,15 @@ class _AdaptiveDialogBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
+    final size = MediaQuery.sizeOf(context);
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    final padding = MediaQuery.paddingOf(context);
     // 对话框在内容外有上下内边距（共 32），面板自身底部还有 12 的内边距；
     // 这里没有标题。保底值必须小于真实剩余空间，否则横屏键盘下会比对话框
     // 还高而溢出，空间不足时由面板自己进入整体滚动（compact）。
     final available = math.max(
       48.0,
-      media.size.height - media.viewInsets.bottom - media.padding.vertical - 44,
+      size.height - viewInsets.bottom - padding.vertical - 44,
     );
     // 不强制固定高度：短列表贴合内容，长列表在 maxHeight 内滚动。
     return ConstrainedBox(
