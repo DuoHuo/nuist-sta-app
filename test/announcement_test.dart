@@ -639,6 +639,40 @@ void main() {
   });
 
   group('AnnouncementOverlay UI 门禁', () {
+    testWidgets('关闭的开屏公告下次启动再弹，确认已读后只弹新公告', (tester) async {
+      final popup = a('p', remind: AnnouncementRemind.popup);
+      var readIds = <String>{};
+
+      Future<void> launch(List<Announcement> items) async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final controller = AnnouncementController.test(
+          fetch: ({etag, lastModified}) async =>
+              AnnouncementFetchResult(notModified: false, items: items),
+          readReadIds: () async => readIds,
+          saveReadIds: (ids) async => readIds = ids,
+        );
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(_overlayApp(controller));
+        await tester.pumpAndSettle();
+      }
+
+      await launch([popup]);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      expect(find.text('标题p'), findsNothing);
+      expect(readIds, isEmpty);
+
+      await launch([popup]);
+      expect(find.text('标题p'), findsOneWidget);
+      await tester.tap(find.text('我知道了'));
+      await tester.pumpAndSettle();
+      expect(readIds, {'p'});
+
+      await launch([popup, a('new', remind: AnnouncementRemind.popup)]);
+      expect(find.text('标题p'), findsNothing);
+      expect(find.text('标题new'), findsOneWidget);
+    });
+
     testWidgets('PrivacyConsent.dialogPending 为 true 时推迟公告弹出与悬浮条，复位后正常展示', (
       tester,
     ) async {

@@ -65,6 +65,7 @@ class AnnouncementController extends ChangeNotifier {
   bool _disposed = false;
   AnnouncementCache? _cache;
   Set<String> _readIds = <String>{};
+  final _shownPopupIds = <String>{};
   bool _bannerShown = false;
 
   static String? _cacheContext(ClientMetadata metadata) {
@@ -109,9 +110,9 @@ class AnnouncementController extends ChangeNotifier {
           stackTrace: stackTrace,
         );
       }
+      AnnouncementCache? stored;
       try {
-        final stored = await _readCache();
-        if (stored != null && stored.matches(cacheKey)) _cache = stored;
+        stored = await _readCache();
       } catch (error, stackTrace) {
         _log.warning('cache.read_failed', error: error, stackTrace: stackTrace);
       }
@@ -139,6 +140,7 @@ class AnnouncementController extends ChangeNotifier {
           );
         }
       }
+      if (stored != null && stored.matches(cacheKey)) _cache = stored;
       _notify();
       final api = _fetcher == null ? AnnouncementApi() : null;
       final fetch = _fetcher ?? api!.fetch;
@@ -228,6 +230,10 @@ class AnnouncementController extends ChangeNotifier {
 
   /// 不可关闭的公告，不受已读影响，过期即释放。
   List<Announcement> get blocking => visible.where((a) => a.blocking).toList();
+
+  /// 取出本次启动尚未弹过的未读公告，避免关闭后回到首页时再次弹出。
+  List<Announcement> takePendingPopups() =>
+      unreadPopup.where((item) => _shownPopupIds.add(item.id)).toList();
 
   /// 本次进程是否已弹过悬浮条。
   bool get bannerShownThisLaunch => _bannerShown;
