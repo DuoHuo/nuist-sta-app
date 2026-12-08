@@ -96,7 +96,7 @@ Future<void> openAnnouncements(
   );
   final shownAnnouncementIds = <String>{for (final item in c.visible) item.id};
   // 对话框持续订阅，更新撤回后同步移除对应条目。
-  final dialog = showDialog<void>(
+  final dialog = showDialog<bool>(
     context: dialogContext,
     useRootNavigator: true,
     builder: (_) => ListenableBuilder(
@@ -304,11 +304,14 @@ class _AnnouncementOverlayState extends State<AnnouncementOverlay> {
         if (_c.blocking.any((a) => a.id == blocking.first.id)) break;
       }
       if (!_onTop || _c.blocking.isNotEmpty) return;
-      // 2. 自动弹出：关闭即标为已读。
-      final popup = _c.unreadPopup;
+      // 2. 自动弹出：本次启动只展示一次，明确确认后才保存已读状态。
+      final popup = _c.takePendingPopups();
       if (popup.isNotEmpty && mounted) {
-        await showAnnouncementDialog(context, popup);
-        await _c.markRead(popup.map((a) => a.id));
+        final controller = _c;
+        final acknowledged = await showAnnouncementDialog(context, popup);
+        if (acknowledged == true) {
+          await controller.markRead(popup.map((a) => a.id));
+        }
       }
       if (!_onTop) return;
       // 公告检查结束且没有其他弹窗时，才展示自动更新提示。

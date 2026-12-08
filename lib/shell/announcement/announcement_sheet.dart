@@ -9,7 +9,7 @@ import 'announcement_models.dart';
 import 'announcement_web_page.dart';
 
 /// 弹出居中的公告对话框，铃铛与自动弹出共用。
-Future<void> showAnnouncementDialog(
+Future<bool?> showAnnouncementDialog(
   BuildContext context,
   List<Announcement> items, {
   Map<String, AnnouncementLocalAction> localActions = const {},
@@ -19,7 +19,7 @@ Future<void> showAnnouncementDialog(
   final rootNavigator =
       scope?.navigation.rootNavigatorKey.currentState ??
       Navigator.of(context, rootNavigator: true);
-  return showDialog<void>(
+  return showDialog<bool>(
     context: rootNavigator.context,
     useRootNavigator: true,
     builder: (_) =>
@@ -204,7 +204,7 @@ class AnnouncementListPanel extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: () => Navigator.of(context).pop(true),
                   child: const Text('我知道了'),
                 ),
               ),
