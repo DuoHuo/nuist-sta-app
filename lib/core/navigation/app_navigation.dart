@@ -148,7 +148,8 @@ class AppNavigationController extends ChangeNotifier {
   void _setVisible(List<int> next) {
     final hidden = [
       for (final branch in _visible)
-        if (!next.contains(branch) && _branchObservers[branch].hasExitingDetails)
+        if (!next.contains(branch) &&
+            _branchObservers[branch].hasExitingDetails)
           branch,
     ];
     _visible = next;

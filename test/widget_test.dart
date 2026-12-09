@@ -343,14 +343,14 @@ void main() {
     await _pumpPhone(tester);
     await tester.pumpAndSettle();
 
-    ScaffoldMessenger.of(
+    final messenger = ScaffoldMessenger.of(
       tester.element(find.text('NUIST++')),
-    ).showSnackBar(const SnackBar(content: Text('已更新')));
+    );
+    messenger.showSnackBar(const SnackBar(content: Text('已更新')));
     await tester.pumpAndSettle();
 
-    expect(
-      tester.getBottomLeft(find.byType(SnackBar)).dy,
-      lessThanOrEqualTo(tester.getTopLeft(find.byType(ShellBottomBar)).dy),
-    );
+    final snackBottom = tester.getBottomLeft(find.byType(SnackBar)).dy;
+    final barTop = tester.getTopLeft(find.byType(ShellBottomBar)).dy;
+    expect(snackBottom, lessThanOrEqualTo(barTop));
   });
 }
