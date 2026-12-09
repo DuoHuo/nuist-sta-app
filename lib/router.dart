@@ -110,9 +110,6 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  // 窄屏根页签内置随 secondaryAnimation 联动的底栏动效，
-                  // 关闭根页快照避免与 PredictiveBackPageTransitionsBuilder 静态快照冲突引起闪烁。
-                  allowSnapshotting: false,
                   child: HomePage(
                     updates: updateController,
                     announcements: announcementController,
@@ -133,7 +130,6 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  allowSnapshotting: false,
                   child: StudyPage(registry: apps),
                 ),
                 routes: details(''),
@@ -149,7 +145,6 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  allowSnapshotting: false,
                   child: const ProfilePage(),
                 ),
                 routes: details(''),

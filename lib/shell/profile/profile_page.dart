@@ -6,7 +6,6 @@ import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/auth/student_id_mask.dart';
 import '../../core/colors.dart';
-import '../shell_bottom_bar.dart';
 import 'profile_list_tile.dart';
 import 'user_card.dart';
 
@@ -56,7 +55,6 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return Scaffold(
-      bottomNavigationBar: ShellBottomBar.maybeForRootTab(context),
       appBar: AppBar(title: const Text('我的')),
       body: ListView(
         padding: EdgeInsets.fromLTRB(

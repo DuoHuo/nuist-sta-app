@@ -8,7 +8,6 @@ import '../core/layout/app_pane_layout.dart';
 import '../core/navigation/app_navigation.dart';
 import 'announcement/announcement_controller.dart';
 import 'announcement/announcement_overlay.dart';
-import 'shell_bottom_bar.dart';
 import 'update/update_controller.dart';
 
 /// 按窗口宽度展示一个或两个分支，各导航器始终留在同一个 Stack 槽位。
@@ -71,6 +70,16 @@ class _RootPageState extends State<RootPage> {
     super.dispose();
   }
 
+  static const _phoneItems = <_TabItem>[
+    _TabItem(Icons.home_outlined, Icons.home, '首页', 0),
+    _TabItem(Icons.school_outlined, Icons.school, '学习', 1),
+    _TabItem(Icons.person_outline, Icons.person, '我的', 2),
+  ];
+  static const _wideItems = <_TabItem>[
+    _TabItem(Icons.dashboard_outlined, Icons.dashboard, '首页+学习', 0),
+    _TabItem(Icons.person_outline, Icons.person, '我的', 2),
+  ];
+
   @override
   Widget build(BuildContext context) {
     return BackButtonListener(
@@ -82,19 +91,16 @@ class _RootPageState extends State<RootPage> {
             final palette = AppPalette.of(context);
             final size = constraints.biggest;
             final textScaler = MediaQuery.textScalerOf(context);
-            final viewPadding = MediaQuery.viewPaddingOf(context);
             final layout = AppPaneLayout.resolveGeometry(
               size: size,
-              viewPadding: viewPadding,
+              viewPadding: MediaQuery.viewPaddingOf(context),
               displayFeatures: MediaQuery.displayFeaturesOf(context),
             );
             final navigation = widget.navigation;
             final current = navigation.updateLayout(wide: layout.wide);
             final combined = layout.wide && current != 2;
-            final showWideBar = layout.wide;
-            final reserveNarrowSnackBarSpace =
-                !layout.wide && !navigation.hasVisibleDetails(current);
-            Widget tabButton(ShellTabItem item) => ShellTabButton(
+            final showBar = layout.wide || !navigation.hasDetails(current);
+            Widget tabButton(_TabItem item) => _TabButton(
               item: item,
               selected: layout.wide
                   ? (item.branch == 2) == (current == 2)
@@ -106,15 +112,16 @@ class _RootPageState extends State<RootPage> {
                 : combined
                 ? layout.region
                 : layout.singleRegion;
-            final barHeight = (showWideBar || reserveNarrowSnackBarSpace)
-                ? shellBottomBarHeight(textScaler, region.height)
+            final barHeight = showBar
+                ? math
+                      .max(56.0, 30 + textScaler.scale(10))
+                      .clamp(0.0, region.height)
                 : 0.0;
-            final paneBarHeight = showWideBar ? barHeight : 0.0;
             Rect contentRect(Rect rect) => Rect.fromLTRB(
               rect.left,
               rect.top,
               rect.right,
-              math.max(rect.top, rect.bottom - paneBarHeight),
+              math.max(rect.top, rect.bottom - barHeight),
             );
             final safeRects = <int, Rect>{
               if (combined) ...{
@@ -142,7 +149,6 @@ class _RootPageState extends State<RootPage> {
                 ? barSlotHeight
                 : barHeight;
             final scaffold = Scaffold(
-              extendBody: !layout.wide,
               resizeToAvoidBottomInset: false,
               backgroundColor: palette.pageBg,
               body: Stack(
@@ -154,8 +160,6 @@ class _RootPageState extends State<RootPage> {
                       size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
-                      restoreBottomPadding: !layout.wide,
-                      windowViewPadding: viewPadding,
                     ),
                   if (combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
@@ -176,8 +180,8 @@ class _RootPageState extends State<RootPage> {
                     ),
                 ],
               ),
-              // 宽屏直接挂载真实底栏；窄屏无详情时保留透明占位让全局 SnackBar 悬浮在底栏上方。
-              bottomNavigationBar: showWideBar
+              // 真实底栏参与 Scaffold 几何，浮动提示显示在入口上方。
+              bottomNavigationBar: showBar
                   ? SizedBox(
                       height: barSlotHeight,
                       child: Stack(
@@ -210,9 +214,7 @@ class _RootPageState extends State<RootPage> {
                                               layout.separatedByHinge) ...[
                                             SizedBox(
                                               width: layout.home!.width,
-                                              child: tabButton(
-                                                kWideShellTabs[0],
-                                              ),
+                                              child: tabButton(_wideItems[0]),
                                             ),
                                             SizedBox(
                                               width:
@@ -221,12 +223,13 @@ class _RootPageState extends State<RootPage> {
                                             ),
                                             SizedBox(
                                               width: layout.study!.width,
-                                              child: tabButton(
-                                                kWideShellTabs[1],
-                                              ),
+                                              child: tabButton(_wideItems[1]),
                                             ),
                                           ] else
-                                            for (final item in kWideShellTabs)
+                                            for (final item
+                                                in layout.wide
+                                                    ? _wideItems
+                                                    : _phoneItems)
                                               Expanded(child: tabButton(item)),
                                         ],
                                       ),
@@ -239,8 +242,6 @@ class _RootPageState extends State<RootPage> {
                         ],
                       ),
                     )
-                  : reserveNarrowSnackBarSpace
-                  ? IgnorePointer(child: SizedBox(height: barSlotHeight))
                   : null,
             );
             // 面板切换只改变可见性，也要通知根路由更新系统返回登记。
@@ -258,8 +259,6 @@ class _RootPageState extends State<RootPage> {
     Size windowSize, {
     required bool visible,
     required bool wide,
-    required bool restoreBottomPadding,
-    required EdgeInsets windowViewPadding,
   }) => Positioned.fromRect(
     key: ValueKey('app-pane-$index'),
     rect: rect,
@@ -284,8 +283,6 @@ class _RootPageState extends State<RootPage> {
               child: _PaneMediaQuery(
                 rect: rect,
                 windowSize: windowSize,
-                restoreBottomPadding: restoreBottomPadding,
-                windowViewPadding: windowViewPadding,
                 child: ClipRect(
                   child: NotificationListener<NavigationNotification>(
                     // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
@@ -307,37 +304,63 @@ class _PaneMediaQuery extends StatelessWidget {
   const _PaneMediaQuery({
     required this.rect,
     required this.windowSize,
-    required this.restoreBottomPadding,
-    required this.windowViewPadding,
     required this.child,
   });
 
   final Rect rect;
   final Size windowSize;
-  final bool restoreBottomPadding;
-  final EdgeInsets windowViewPadding;
   final Widget child;
 
   @override
+  Widget build(BuildContext context) => MediaQuery(
+    data: AppPaneLayout.mediaForRect(
+      MediaQuery.of(context).copyWith(size: windowSize),
+      rect,
+    ),
+    child: child,
+  );
+}
+
+class _TabItem {
+  const _TabItem(this.icon, this.activeIcon, this.label, this.branch);
+
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final int branch;
+}
+
+class _TabButton extends StatelessWidget {
+  const _TabButton({
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _TabItem item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
   Widget build(BuildContext context) {
-    var media = MediaQuery.of(context).copyWith(size: windowSize);
-    if (restoreBottomPadding) {
-      // 窄屏根壳为全局 SnackBar 挂载底部占位时，Scaffold._addIfNonNull 会对 body
-      // 执行 removePadding(removeBottom: true)，连带扣掉 viewPadding.bottom。
-      // 用根壳外的真实窗口 viewPadding 还原底部安全区，确保底栏与详情页一致且不跳变。
-      final bottomViewPadding = windowViewPadding.bottom;
-      final bottomPadding = math.max(
-        0.0,
-        bottomViewPadding - media.viewInsets.bottom,
-      );
-      media = media.copyWith(
-        viewPadding: media.viewPadding.copyWith(bottom: bottomViewPadding),
-        padding: media.padding.copyWith(bottom: bottomPadding),
-      );
-    }
-    return MediaQuery(
-      data: AppPaneLayout.mediaForRect(media, rect),
-      child: child,
+    final palette = AppPalette.of(context);
+    final color = selected ? palette.accent : palette.tabInactive;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: item.label,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(selected ? item.activeIcon : item.icon, color: color),
+            const SizedBox(height: 2),
+            Text(item.label, style: TextStyle(color: color, fontSize: 10)),
+          ],
+        ),
+      ),
     );
   }
 }

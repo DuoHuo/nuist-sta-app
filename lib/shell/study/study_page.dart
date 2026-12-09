@@ -6,7 +6,6 @@ import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../mini_apps/registry.dart';
 import '../deferred_while_hidden.dart';
-import '../shell_bottom_bar.dart';
 
 /// 按注册表排列学习卡片，并在下拉时并发刷新这些卡片。
 /// 各卡自己负责启动及未绑定、加载、失败等状态的展示。
@@ -25,7 +24,6 @@ class StudyPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final apps = (registry ?? appRegistry).studyApps;
     return Scaffold(
-      bottomNavigationBar: ShellBottomBar.maybeForRootTab(context),
       appBar: AppBar(title: const Text('学习')),
       body: PullToRefresh(
         onRefresh: () => _refreshAll(apps),
