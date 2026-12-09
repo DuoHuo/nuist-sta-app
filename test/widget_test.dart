@@ -281,7 +281,8 @@ void main() {
         .height;
 
     await tester.binding.handlePopRoute();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('首页'), findsOneWidget);
     expect(
       tester.getSize(find.byKey(const ValueKey('app-pane-2'))).height,
@@ -308,7 +309,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.binding.handlePopRoute();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.text('学习'));
     await tester.pumpAndSettle();
     expect(find.text('本学期'), findsOneWidget);
@@ -331,7 +333,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.binding.handlePopRoute();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     final midExitTabY = tester.getTopLeft(find.text('首页')).dy;
 
     await tester.pumpAndSettle();
