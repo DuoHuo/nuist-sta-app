@@ -13,6 +13,7 @@ import '../../mini_apps/registry.dart';
 import '../announcement/announcement_overlay.dart';
 import '../announcement/announcement_controller.dart';
 import '../deferred_while_hidden.dart';
+import '../shell_bottom_bar.dart';
 import '../update/update_controller.dart';
 import 'app_grid_item.dart';
 
@@ -54,6 +55,7 @@ class HomePage extends StatelessWidget {
     final updateController = updates ?? UpdateController.instance;
     final wide = AppNavigationScope.maybeOf(context)?.wide ?? false;
     return Scaffold(
+      bottomNavigationBar: ShellBottomBar.maybeForRootTab(context),
       appBar: AppBar(
         title: const Text(kAppName),
         actions: [

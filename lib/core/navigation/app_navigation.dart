@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import 'app_page.dart';
+
 /// 为首页、学习和我的保留固定导航器，并协调窗口内的返回目标。
 class AppNavigationController extends ChangeNotifier {
   AppNavigationController() {
@@ -143,6 +145,25 @@ class AppNavigationController extends ChangeNotifier {
   /// 分支是否实际可见，用于首页公告等编排。
   bool isVisible(int index) => _visible.contains(index);
 
+  void _setVisible(List<int> next) {
+    final hidden = [
+      for (final branch in _visible)
+        if (!next.contains(branch) && _branchObservers[branch].hasExitingDetails)
+          branch,
+    ];
+    _visible = next;
+    if (hidden.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_disposed) return;
+        for (final branch in hidden) {
+          if (!_visible.contains(branch)) {
+            _branchObservers[branch].finishExitingAnimations();
+          }
+        }
+      });
+    }
+  }
+
   /// 更新布局，返回窄屏需要显示的分支；只变矩形，不替换导航器。
   int updateLayout({required bool wide}) {
     var index = _activeIndex;
@@ -153,7 +174,7 @@ class AppNavigationController extends ChangeNotifier {
       if (target >= 0) index = target;
       // 手势中可以调整矩形，但保留开始前的宽窄状态。
       // 结束后再应用收窄落点，避免学习详情退出后停留在学习根页。
-      _visible = wide && index != 2 ? [0, 1] : [index];
+      _setVisible(wide && index != 2 ? [0, 1] : [index]);
       return index;
     } else if (_wide == true && !wide && index != 2) {
       final detail = [
@@ -175,7 +196,7 @@ class AppNavigationController extends ChangeNotifier {
     }
     if (wide) _returnHomeAfterDetail = false;
     _wide = wide;
-    _visible = wide && index != 2 ? [0, 1] : [index];
+    _setVisible(wide && index != 2 ? [0, 1] : [index]);
     return index;
   }
 
@@ -271,7 +292,15 @@ class _PaneObserver extends NavigatorObserver {
 
   bool get hasDetails => _routes.skip(1).any((route) => route is PageRoute);
 
+  bool get hasExitingDetails => _exitingDetails.isNotEmpty;
+
   bool get hasVisibleDetails => hasDetails || _exitingDetails.isNotEmpty;
+
+  void finishExitingAnimations() {
+    for (final route in List<Route<dynamic>>.of(_exitingDetails)) {
+      finishExitingRouteAnimation(route);
+    }
+  }
 
   // go_router 在壳路由上注册的 PopScope 用于保护嵌套栈，并不是全局弹层。
   bool get hasRouteAboveRoot => _routes.length > 1;
