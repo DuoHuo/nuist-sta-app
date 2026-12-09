@@ -97,8 +97,9 @@ class ShellBottomBar extends StatelessWidget {
       size.height - viewPadding.top - viewPadding.bottom,
     );
     final barHeight = shellBottomBarHeight(textScaler, availableHeight);
+    final bottomInset = viewPadding.bottom;
 
-    final bar = Material(
+    final tabRow = Material(
       color: palette.surface,
       child: DecoratedBox(
         decoration: BoxDecoration(
@@ -108,7 +109,6 @@ class ShellBottomBar extends StatelessWidget {
           padding: EdgeInsets.only(
             left: viewPadding.left,
             right: viewPadding.right,
-            bottom: viewPadding.bottom,
           ),
           child: SizedBox(
             height: barHeight,
@@ -131,25 +131,49 @@ class ShellBottomBar extends StatelessWidget {
 
     final secondaryAnimation = ModalRoute.of(context)?.secondaryAnimation;
     if (disableAnimations || secondaryAnimation == null) {
-      return bar;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tabRow,
+          if (bottomInset > 0)
+            ColoredBox(
+              color: palette.surface,
+              child: SizedBox(width: double.infinity, height: bottomInset),
+            ),
+        ],
+      );
     }
 
-    // 仅以单一连续函数 easeInCubic(t) 映射位移比例：
-    // 返回时 (1 -> 0) 等价于 easeOutCubic 快速弹出并柔和落位，
-    // 手势中途取消或提交也不会因状态切换产生曲线跳变。
-    return ClipRect(
-      child: AnimatedBuilder(
-        animation: secondaryAnimation,
-        child: bar,
-        builder: (context, child) {
-          final t = secondaryAnimation.value.clamp(0.0, 1.0);
-          final dy = Curves.easeInCubic.transform(t);
-          return FractionalTranslation(
-            translation: Offset(0, dy),
-            child: child,
-          );
-        },
-      ),
+    // 页签内容严格裁切在系统底部安全区（小白条）上方，动效期间绝不滑入小白条区域；
+    // 安全区底色随弹出进度平滑过渡，避免接缝断层或跳变。
+    return AnimatedBuilder(
+      animation: secondaryAnimation,
+      child: tabRow,
+      builder: (context, child) {
+        final t = secondaryAnimation.value.clamp(0.0, 1.0);
+        final dy = Curves.easeInCubic.transform(t);
+        final surfaceOpacity = ((1.0 - dy) * 2.5).clamp(0.0, 1.0);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRect(
+              child: FractionalTranslation(
+                translation: Offset(0, dy),
+                child: child,
+              ),
+            ),
+            if (bottomInset > 0)
+              ColoredBox(
+                color: Color.lerp(
+                  palette.pageBg,
+                  palette.surface,
+                  surfaceOpacity,
+                )!,
+                child: SizedBox(width: double.infinity, height: bottomInset),
+              ),
+          ],
+        );
+      },
     );
   }
 }

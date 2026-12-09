@@ -356,4 +356,57 @@ void main() {
     final barTop = tester.getTopLeft(find.byType(ShellBottomBar)).dy;
     expect(snackBottom, lessThanOrEqualTo(barTop));
   });
+
+  testWidgets('全面屏小白条下底栏保持底部安全区不遮挡页签且退场高度不跳变', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(top: 43, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 43, bottom: 24);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+
+    final restBarRect = tester.getRect(find.byType(ShellBottomBar));
+    expect(restBarRect.height, greaterThanOrEqualTo(80));
+    expect(
+      tester.getBottomLeft(find.byType(ShellTabButton).first).dy,
+      lessThanOrEqualTo(844 - 24),
+    );
+
+    final messenger = ScaffoldMessenger.of(
+      tester.element(find.text('NUIST++')),
+    );
+    messenger.showSnackBar(const SnackBar(content: Text('已更新')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(find.byType(SnackBar)).dy,
+      lessThanOrEqualTo(restBarRect.top),
+    );
+    messenger.hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final midExitBarRect = tester.getRect(find.byType(ShellBottomBar));
+    final midExitTabY = tester.getTopLeft(find.text('首页')).dy;
+    expect(midExitBarRect.height, restBarRect.height);
+
+    await tester.pumpAndSettle();
+    final settledBarRect = tester.getRect(find.byType(ShellBottomBar));
+    final settledTabY = tester.getTopLeft(find.text('首页')).dy;
+    expect(settledBarRect.height, restBarRect.height);
+    expect(midExitTabY, greaterThan(settledTabY));
+    expect(
+      tester.getBottomLeft(find.byType(ShellTabButton).first).dy,
+      lessThanOrEqualTo(844 - 24),
+    );
+  });
 }

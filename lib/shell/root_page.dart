@@ -82,9 +82,10 @@ class _RootPageState extends State<RootPage> {
             final palette = AppPalette.of(context);
             final size = constraints.biggest;
             final textScaler = MediaQuery.textScalerOf(context);
+            final viewPadding = MediaQuery.viewPaddingOf(context);
             final layout = AppPaneLayout.resolveGeometry(
               size: size,
-              viewPadding: MediaQuery.viewPaddingOf(context),
+              viewPadding: viewPadding,
               displayFeatures: MediaQuery.displayFeaturesOf(context),
             );
             final navigation = widget.navigation;
@@ -154,6 +155,7 @@ class _RootPageState extends State<RootPage> {
                       visible: rects.containsKey(index),
                       wide: layout.wide,
                       restoreBottomPadding: !layout.wide,
+                      windowViewPadding: viewPadding,
                     ),
                   if (combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
@@ -257,6 +259,7 @@ class _RootPageState extends State<RootPage> {
     required bool visible,
     required bool wide,
     required bool restoreBottomPadding,
+    required EdgeInsets windowViewPadding,
   }) => Positioned.fromRect(
     key: ValueKey('app-pane-$index'),
     rect: rect,
@@ -282,6 +285,7 @@ class _RootPageState extends State<RootPage> {
                 rect: rect,
                 windowSize: windowSize,
                 restoreBottomPadding: restoreBottomPadding,
+                windowViewPadding: windowViewPadding,
                 child: ClipRect(
                   child: NotificationListener<NavigationNotification>(
                     // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
@@ -304,28 +308,32 @@ class _PaneMediaQuery extends StatelessWidget {
     required this.rect,
     required this.windowSize,
     required this.restoreBottomPadding,
+    required this.windowViewPadding,
     required this.child,
   });
 
   final Rect rect;
   final Size windowSize;
   final bool restoreBottomPadding;
+  final EdgeInsets windowViewPadding;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     var media = MediaQuery.of(context).copyWith(size: windowSize);
     if (restoreBottomPadding) {
-      // 窄屏根壳开启 extendBody 为全局 SnackBar 占位时，还原面板内的真实系统底部安全区。
-      final windowBottomPadding = math.max(
+      // 窄屏根壳为全局 SnackBar 挂载底部占位时，Scaffold._addIfNonNull 会对 body
+      // 执行 removePadding(removeBottom: true)，连带扣掉 viewPadding.bottom。
+      // 用根壳外的真实窗口 viewPadding 还原底部安全区，确保底栏与详情页一致且不跳变。
+      final bottomViewPadding = windowViewPadding.bottom;
+      final bottomPadding = math.max(
         0.0,
-        media.viewPadding.bottom - media.viewInsets.bottom,
+        bottomViewPadding - media.viewInsets.bottom,
       );
-      if (media.padding.bottom > windowBottomPadding) {
-        media = media.copyWith(
-          padding: media.padding.copyWith(bottom: windowBottomPadding),
-        );
-      }
+      media = media.copyWith(
+        viewPadding: media.viewPadding.copyWith(bottom: bottomViewPadding),
+        padding: media.padding.copyWith(bottom: bottomPadding),
+      );
     }
     return MediaQuery(
       data: AppPaneLayout.mediaForRect(media, rect),
