@@ -1335,7 +1335,9 @@ void main() {
       // 用户主动点「知道了」才消除
       await tester.runAsync(() async {
         await tester.tap(find.byKey(const Key('tt_change_alert_got_it')));
-        await Future<void>.delayed(const Duration(milliseconds: 30));
+        // 历史读取与确认写入共用队列，等待落盘完成后再检查未读状态。
+        final history = await c.readChangeHistoryNewestFirst();
+        expect(history.single.notified, isTrue);
       });
       await tester.pumpAndSettle();
       expect(c.pendingChangeAlerts, isEmpty);

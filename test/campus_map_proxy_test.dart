@@ -204,6 +204,26 @@ Future<({int status, Map<String, String> headers, Uint8List body})> _httpGet(
   }
 }, _DirectHttpOverrides());
 
+Future<void> _waitForDiskCache(
+  Directory directory,
+  int expectedEntries,
+  DateTime savedAt,
+) async {
+  final stopwatch = Stopwatch()..start();
+  while (stopwatch.elapsed < const Duration(seconds: 10)) {
+    // 元数据最后重命名；它出现时，对应的缓存正文已写完。
+    var entries = 0;
+    await for (final entry in directory.list()) {
+      if (entry is! File || !entry.path.endsWith('.meta.json')) continue;
+      final metadata = jsonDecode(await entry.readAsString()) as Map;
+      if (metadata['savedAtMs'] == savedAt.millisecondsSinceEpoch) entries++;
+    }
+    if (entries == expectedEntries) return;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  throw TimeoutException('等待 $expectedEntries 条地图缓存写盘超时');
+}
+
 void main() {
   final upstream = Uri.parse('https://map.duohuo.org.cn/');
   final proxyOrigin = Uri.parse('http://127.0.0.1:45678');
@@ -484,6 +504,7 @@ void main() {
 
       var glyphCalls = 0;
       var tileMode = 'initial';
+      var now = DateTime.utc(2026);
       final tileRequests = <RequestOptions>[];
       final adapter = _FakeAdapter((request) {
         if (request.uri.path.startsWith('/glyphs/')) {
@@ -529,6 +550,7 @@ void main() {
         dio: dio,
         upstreamOrigin: upstream,
         cacheDirectoryProvider: () async => tempDir,
+        now: () => now,
       );
       addTearDown(() async {
         await proxy.close();
@@ -541,8 +563,7 @@ void main() {
       final g1 = await _httpGet(origin.replace(path: '/glyphs/Noto/0-255.pbf'));
       expect(g1.status, 200);
       expect(utf8.decode(g1.body), 'glyph-data-1');
-      // Wait briefly for unawaited background disk write
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await _waitForDiskCache(tempDir, 1, now);
 
       final g2 = await _httpGet(origin.replace(path: '/glyphs/Noto/0-255.pbf'));
       expect(g2.status, 200);
@@ -553,14 +574,17 @@ void main() {
       final t1 = await _httpGet(origin.replace(path: '/martin/campus/14/9/9'));
       expect(t1.status, 200);
       expect(t1.body, equals(const [1, 2, 3, 4]));
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await _waitForDiskCache(tempDir, 2, now);
 
       // Second request sends If-None-Match and handles 304 by returning cached 200 bytes
       tileMode = '304';
+      now = now.add(const Duration(seconds: 1));
       final t2 = await _httpGet(origin.replace(path: '/martin/campus/14/9/9'));
       expect(t2.status, 200);
       expect(t2.body, equals(const [1, 2, 3, 4]));
       expect(tileRequests[1].headers['If-None-Match'], '"v1"');
+      // 等待 304 的后台刷新完成，避免清理目录时仍有写盘操作。
+      await _waitForDiskCache(tempDir, 1, now);
 
       // Third request: upstream fails -> falls back to stale cached bytes
       tileMode = 'offline';
