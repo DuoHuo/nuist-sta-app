@@ -151,12 +151,14 @@ void main() {
     await gesture('cancelBackGesture');
     expect(route.isCurrent, isTrue);
     expect(find.text('馆藏查询'), findsOneWidget);
+    expect(find.text('首页'), findsNothing);
 
     await gesture('startBackGesture');
     await gesture('updateBackGestureProgress', 0.4);
     await gesture('commitBackGesture');
     expect(find.text('馆藏查询'), findsNothing);
     expect(find.text('NUIST++'), findsOneWidget);
+    expect(find.text('首页'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('路由和直接推入的页面支持预测性返回及取消', (tester) async {
@@ -263,30 +265,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('窄屏详情退场动画中途底栏不抢占高度，动画结束后恢复底栏', (tester) async {
+  testWidgets('窄屏退场中途点击其他页签立即切换，切回原页签无残影', (tester) async {
     await _pumpPhone(tester);
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('首页'), findsNothing);
-    final duringHeight = tester
-        .getSize(find.byKey(const ValueKey('app-pane-2')))
-        .height;
 
     await tester.binding.handlePopRoute();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('首页'), findsNothing);
-    expect(
-      tester.getSize(find.byKey(const ValueKey('app-pane-2'))).height,
-      duringHeight,
-    );
-
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('首页'), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const ValueKey('app-pane-2'))).height,
-      lessThan(duringHeight),
+    await tester.tap(find.text('学习'));
+    await tester.pumpAndSettle();
+    expect(find.text('本学期'), findsOneWidget);
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    expect(find.text('统一门户'), findsOneWidget);
+    expect(find.text('深色模式'), findsNothing);
+  });
+
+  testWidgets('全面屏底栏避让系统安全区且全局 SnackBar 不遮挡页签', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(top: 43, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 43, bottom: 24);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+
+    final tabButton = find.ancestor(
+      of: find.text('首页'),
+      matching: find.byType(InkWell),
     );
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+    expect(tester.getBottomLeft(tabButton).dy, lessThanOrEqualTo(844 - 24));
+
+    final messenger = ScaffoldMessenger.of(
+      tester.element(find.text('NUIST++')),
+    );
+    messenger.showSnackBar(const SnackBar(content: Text('已更新')));
+    await tester.pumpAndSettle();
+    final scaffold = tester.widget<Scaffold>(
+      find.byWidgetPredicate(
+        (widget) => widget is Scaffold && widget.bottomNavigationBar != null,
+      ),
+    );
+    expect(
+      tester.getBottomLeft(find.byType(SnackBar)).dy,
+      lessThanOrEqualTo(
+        tester.getTopLeft(find.byWidget(scaffold.bottomNavigationBar!)).dy,
+      ),
+    );
+  });
 }

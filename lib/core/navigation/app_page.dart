@@ -105,8 +105,22 @@ class _AppPageBasedRoute<T> extends PageRoute<T>
   }
 }
 
+/// 将正在退场的协调路由动画推进至结束，避免分支切到后台后冻结半退场帧。
+void finishExitingRouteAnimation(Route<dynamic> route) {
+  if (route is _CoordinatedBack) {
+    route._finishExitingAnimation();
+  }
+}
+
 mixin _CoordinatedBack<T> on PageRoute<T> {
   AppNavigationController? get navigation;
+
+  void _finishExitingAnimation() {
+    final c = controller;
+    if (c != null && c.status == AnimationStatus.reverse) {
+      c.value = c.lowerBound;
+    }
+  }
 
   @override
   bool get popGestureEnabled =>
