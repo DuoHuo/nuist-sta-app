@@ -4,7 +4,6 @@ import 'bulletin/bulletin_manifest.dart';
 import 'campus_map/campus_map_manifest.dart';
 import 'chaoxing_work/chaoxing_work_manifest.dart';
 import 'electricity/electricity_manifest.dart';
-import 'fitness_calculator/fitness_calculator_manifest.dart';
 import 'free_classroom/free_classroom_manifest.dart';
 import 'innovation_credit/innovation_credit_manifest.dart';
 import 'labor_score/labor_score_manifest.dart';
@@ -37,7 +36,6 @@ final appRegistry = AppRegistry([
   sunshineRunManifest,
   chaoxingWorkManifest,
   physicalTestManifest,
-  fitnessCalculatorManifest,
   // H5 小程序示例：给 url 即可，由通用 WebView 页承载。
   // AppManifest(id: 'demo-web', label: '网页示例', color: Color(0xFF8B5CF6),
   //     glyph: '网', url: 'https://example.com'),

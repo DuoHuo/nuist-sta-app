@@ -4,24 +4,20 @@ import '../../core/auth/enrollment_year.dart';
 import '../../core/auth/passkey_store.dart';
 import '../../core/auth/student_academic_info.dart';
 import '../../core/logging/app_log.dart';
-import '../../core/time_format.dart';
-import 'student_info_controller.dart';
 import 'student_info_models.dart';
 import 'student_info_store.dart';
 
-/// 从已核对账号的学生资料获取跨模块所需的学期、学年和性别。
-class StudentInfoAcademicSource implements StudentAcademicProfileSource {
+/// 只从本地学生缓存及当前绑定提供学年信息，不启动学生信息模块。
+class StudentInfoAcademicSource implements StudentAcademicSource {
   StudentInfoAcademicSource._()
     : _readCache = StudentInfoStore.read,
-      _readBoundAccount = _currentBoundAccount,
-      _refresh = StudentInfoController.instance.refreshAcademicProfile;
+      _readBoundAccount = _currentBoundAccount;
 
   /// 测试注入缓存和绑定读取，不访问真实存储或学校接口。
   @visibleForTesting
   StudentInfoAcademicSource.forTesting({
     required this._readCache,
     required this._readBoundAccount,
-    this._refresh,
   });
 
   static final StudentInfoAcademicSource instance =
@@ -33,7 +29,6 @@ class StudentInfoAcademicSource implements StudentAcademicProfileSource {
 
   final Future<StudentInfo?> Function() _readCache;
   final Future<String?> Function() _readBoundAccount;
-  final Future<void> Function()? _refresh;
 
   static String? _account(String? value) {
     final trimmed = value?.trim();
@@ -61,15 +56,6 @@ class StudentInfoAcademicSource implements StudentAcademicProfileSource {
       final studentId = info?.user.studentId.trim();
       final matches =
           studentId == after && RegExp(r'^\d{12}$').hasMatch(studentId ?? '');
-      final semester = matches ? info?.semester : null;
-      final fetchedAt = matches ? info?.fetchedAt : null;
-      final today = DateTime.now();
-      final currentTerm =
-          semester != null &&
-              ((!semester.isBeforeStart(today) && !semester.isEnded(today)) ||
-                  (fetchedAt != null && isFetchedToday(fetchedAt)))
-          ? semester.label
-          : null;
       final undergraduate =
           info?.user.categoryName
               .split('/')
@@ -80,11 +66,9 @@ class StudentInfoAcademicSource implements StudentAcademicProfileSource {
         portalBound: true,
         identityMatches: matches,
         undergraduate: undergraduate,
-        academicYear: semester?.year,
-        currentTerm: currentTerm,
+        academicYear: matches ? info?.semester?.year : null,
         enrollmentYear: matches ? enrollmentYearFromStudentId(studentId) : null,
-        gender: matches ? info?.user.gender : null,
-        fetchedAt: fetchedAt,
+        fetchedAt: matches ? info?.fetchedAt : null,
         fromCache: true,
       );
     } catch (error, stackTrace) {
@@ -104,10 +88,4 @@ class StudentInfoAcademicSource implements StudentAcademicProfileSource {
       return const StudentAcademicInfo(fromCache: true, error: '本地学生信息暂不可用');
     }
   });
-
-  @override
-  Future<StudentAcademicInfo> refreshProfile() async {
-    await _refresh?.call();
-    return readLocal();
-  }
 }

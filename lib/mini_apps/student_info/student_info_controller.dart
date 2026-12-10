@@ -150,9 +150,6 @@ class StudentInfoController extends ChangeNotifier {
   /// 手动刷新合并在途请求；绑定变化会等待旧请求后另行刷新。
   Future<void> refresh() => _runRefresh(userInitiated: true);
 
-  /// 供打开需要当前学期资料的小程序按需静默刷新。
-  Future<void> refreshAcademicProfile() => _runRefresh();
-
   Future<void> _runRefresh({
     bool checkBinding = true,
     bool userInitiated = false,

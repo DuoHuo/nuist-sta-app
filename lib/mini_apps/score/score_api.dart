@@ -1,16 +1,18 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+
+import '../../core/auth/service_auth_spec.dart';
+import '../../core/auth/portal_http.dart' show portalLog;
+import '../../core/auth/session_executor.dart';
+
 import 'package:flutter/foundation.dart';
 
-import '../../core/auth/portal_http.dart' show portalLog;
 import '../../core/auth/portal_session.dart';
-import '../../core/auth/safe_message.dart';
-import '../../core/auth/service_auth_spec.dart';
-import '../../core/auth/session_executor.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/logging/diagnostic_error.dart';
 import 'score_models.dart';
+import '../../core/auth/safe_message.dart';
 
 /// 教务 EMAP「学生成绩」应用（cjcx）的接口。
 ///
@@ -25,9 +27,6 @@ class ScoreApi {
   static final Uri _queryUrl = Uri.parse(
     '$_base/jwapp/sys/cjcx/modules/cjcx/xscjcx.do',
   );
-  static final Uri _fitnessQueryUrl = Uri.parse(
-    '$_base/jwapp/sys/cjcx/modules/tccj/cxxstcpccj.do',
-  );
 
   static final _spec = JwxtAppSpec(
     appId: 'cjcx',
@@ -39,78 +38,27 @@ class ScoreApi {
   @visibleForTesting
   static SessionExecutor? debugExecutor;
 
-  /// 查询有效的课程成绩。
   static Future<ScoreReport> fetch() async {
-    final result = await _queryRows(
-      _queryUrl,
-      endpoint: 'score.query',
-      sectionName: 'xscjcx',
-      allowAlternateSection: true,
-      body: {
-        'querySetting': jsonEncode([
-          {
-            'name': 'SFYX',
-            'caption': '是否有效',
-            'builder': 'm_value_equal',
-            'linkOpt': 'AND',
-            'value': '1',
-          },
-        ]),
-        '*json': '1',
-        '*order': '-XNXQDM,-KCH,-KXH',
-        'pageSize': '1000',
-        'pageNumber': '1',
-      },
-    );
-    return ScoreReport(
-      records: result.rows
-          .whereType<Map<String, dynamic>>()
-          .map(ScoreRecord.fromRow)
-          .toList(),
-      fetchedAt: DateTime.now(),
-    );
+    final rows = await _send();
+    return ScoreReport(records: rows, fetchedAt: DateTime.now());
   }
 
-  /// 查询当前账号的全部体测批次总分。
-  static Future<List<FitnessScoreBatch>> fetchFitnessScores() async {
-    const endpoint = 'score.fitness';
-    final rows = <Map<String, dynamic>>[];
-    var received = 0;
-    for (var page = 1; ; page++) {
-      final result = await _queryRows(
-        _fitnessQueryUrl,
-        endpoint: endpoint,
-        sectionName: 'cxxstcpccj',
-        body: {
-          'querySetting': '[]',
-          '*json': '1',
-          'pageSize': '5000',
-          'pageNumber': '$page',
+  static Future<List<ScoreRecord>> _send() async {
+    final body = {
+      'querySetting': jsonEncode([
+        {
+          'name': 'SFYX',
+          'caption': '是否有效',
+          'builder': 'm_value_equal',
+          'linkOpt': 'AND',
+          'value': '1',
         },
-      );
-      rows.addAll(result.rows.whereType<Map<String, dynamic>>());
-      received += result.rows.length;
-      final totalSize = result.totalSize;
-      if (totalSize == null || received >= totalSize) break;
-      if (result.rows.isEmpty) {
-        throw const DiagnosticException(
-          '教务体测成绩分页不完整',
-          code: 'response_rows_incomplete',
-          stage: 'response.validate',
-          context: {'endpoint': endpoint, 'service': 'jwxt'},
-        );
-      }
-    }
-    return FitnessScoreBatch.fromRows(rows);
-  }
-
-  static Future<({List<dynamic> rows, int? totalSize})> _queryRows(
-    Uri url, {
-    required String endpoint,
-    required String sectionName,
-    required Map<String, String> body,
-    bool allowAlternateSection = false,
-  }) async {
+      ]),
+      '*json': '1',
+      '*order': '-XNXQDM,-KCH,-KXH',
+      'pageSize': '1000',
+      'pageNumber': '1',
+    };
     final encoded = body.entries
         .map((entry) => '${entry.key}=${Uri.encodeComponent(entry.value)}')
         .join('&');
@@ -118,7 +66,7 @@ class ScoreApi {
         .execute(
           _spec,
           () => RequestOptions(
-            path: url.toString(),
+            path: _queryUrl.toString(),
             method: 'POST',
             data: encoded,
             contentType: 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -131,18 +79,17 @@ class ScoreApi {
           ),
           idempotent: true,
         );
-    requireServiceSuccess(response, endpoint: endpoint, service: 'jwxt');
+    requireServiceSuccess(response, endpoint: 'score.query', service: 'jwxt');
     final raw = response.data;
-    final context = {'endpoint': endpoint, 'service': 'jwxt'};
 
     try {
       final decoded = raw is String ? jsonDecode(raw) : raw;
       if (decoded is! Map<String, dynamic>) {
-        throw DiagnosticException(
+        throw const DiagnosticException(
           '教务成绩响应不是对象',
           code: 'response_schema_mismatch',
           stage: 'response.validate',
-          context: context,
+          context: {'endpoint': 'score.query', 'service': 'jwxt'},
         );
       }
       final code = '${decoded['code'] ?? ''}';
@@ -159,26 +106,30 @@ class ScoreApi {
           ),
           code: 'service_rejected',
           stage: 'response.validate',
-          context: {...context, 'response_code': code},
+          context: {
+            'endpoint': 'score.query',
+            'service': 'jwxt',
+            'response_code': code,
+          },
         );
       }
       final datas = decoded['datas'];
       final section = datas is Map<String, dynamic>
-          ? datas[sectionName] ??
-                (allowAlternateSection ? _findRowsSection(datas) : null)
+          ? datas['xscjcx'] ?? _findRowsSection(datas)
           : null;
-      if (section is! Map<String, dynamic> || section['rows'] is! List) {
-        throw DiagnosticException(
+      final rows = section is Map<String, dynamic> ? section['rows'] : null;
+      if (rows is! List) {
+        throw const DiagnosticException(
           '教务成绩响应缺少成绩列表',
           code: 'response_rows_missing',
           stage: 'response.validate',
-          context: context,
+          context: {'endpoint': 'score.query', 'service': 'jwxt'},
         );
       }
-      return (
-        rows: section['rows'] as List,
-        totalSize: int.tryParse('${section['totalSize'] ?? ''}'),
-      );
+      return [
+        for (final row in rows)
+          if (row is Map<String, dynamic>) ScoreRecord.fromRow(row),
+      ];
     } on FormatException catch (error, stackTrace) {
       throw DiagnosticException(
         '教务成绩响应不是有效 JSON',
@@ -186,7 +137,7 @@ class ScoreApi {
         stage: 'response.decode',
         cause: error,
         causeStackTrace: stackTrace,
-        context: context,
+        context: {'endpoint': 'score.query', 'service': 'jwxt'},
       );
     }
   }

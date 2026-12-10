@@ -21,7 +21,6 @@ StudentInfo _info({
   String studentId = _studentId,
   String category = '学生/本科生',
   bool hasSemester = true,
-  StudentGender? gender,
   DateTime? fetchedAt,
 }) => StudentInfo(
   user: PortalUser(
@@ -29,7 +28,6 @@ StudentInfo _info({
     studentId: studentId,
     categoryName: category,
     deptName: '测试学院',
-    gender: gender,
   ),
   semester: hasSemester
       ? SemesterInfo(
@@ -178,35 +176,6 @@ void main() {
     expect(result.loading, isFalse);
     expect(cacheReads, 1);
     expect(accountReads, 2);
-  });
-
-  test('当前学期取自匹配的校历，过期的学期缓存不会当作当前学期', () async {
-    cached = _info(academicYear: 2021, fetchedAt: DateTime(2021, 9, 1));
-    expect((await source.readLocal()).currentTerm, isNull);
-
-    cached = _info(academicYear: 2026, fetchedAt: DateTime.now());
-    expect((await source.readLocal()).currentTerm, '2026-2027-1');
-    account = 'different-account';
-    expect((await source.readLocal()).currentTerm, isNull);
-  });
-
-  test('门户性别可随资料存取，账号不匹配时只返回未知', () async {
-    final dir = await localDirectory();
-    final student = PortalUser.fromJson({
-      'userAccount': _studentId,
-      'sexCode': 2,
-    });
-    expect(student.gender, StudentGender.female);
-    expect(PortalUser.fromJson({'sexCode': 1}).gender, StudentGender.male);
-    expect(PortalUser.fromJson({'sexCode': 0}).gender, isNull);
-    expect(PortalUser.fromJson({}).gender, isNull);
-    await StudentInfoStore.save(_info(gender: student.gender));
-    expect(await profileFile(dir).exists(), isTrue);
-    cached = await StudentInfoStore.read();
-
-    expect((await source.readLocal()).gender, StudentGender.female);
-    account = 'different-account';
-    expect((await source.readLocal()).gender, isNull);
   });
 
   test('缺失本地校历学年时不根据本机日期推测', () async {

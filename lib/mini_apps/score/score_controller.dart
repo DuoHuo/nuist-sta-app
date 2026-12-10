@@ -17,7 +17,6 @@ class ScoreController extends ChangeNotifier {
     : _readCache = ScoreStore.read,
       _saveCache = ScoreStore.save,
       _fetch = ScoreApi.fetch,
-      _fetchFitness = ScoreApi.fetchFitnessScores,
       _bindingCheck = _hasPortalBinding;
 
   /// 测试使用独立实例，避免请求学校接口或修改真实缓存。
@@ -27,9 +26,7 @@ class ScoreController extends ChangeNotifier {
     required this._saveCache,
     required this._fetch,
     required this._bindingCheck,
-    Future<List<FitnessScoreBatch>> Function()? fetchFitness,
-  }) : _fetchFitness =
-           fetchFitness ?? (() async => const <FitnessScoreBatch>[]);
+  });
 
   static Future<bool> _hasPortalBinding() async =>
       await PasskeyStore.read() != null;
@@ -37,7 +34,6 @@ class ScoreController extends ChangeNotifier {
   final Future<ScoreReport?> Function() _readCache;
   final Future<void> Function(ScoreReport) _saveCache;
   final Future<ScoreReport> Function() _fetch;
-  final Future<List<FitnessScoreBatch>> Function() _fetchFitness;
   final Future<bool> Function() _bindingCheck;
 
   static final ScoreController instance = ScoreController._();
@@ -53,9 +49,6 @@ class ScoreController extends ChangeNotifier {
   Future<void>? _starting;
   Future<void>? _refreshing;
   int _bindingGeneration = 0;
-  List<FitnessScoreBatch>? _fitnessBatches;
-  Future<void>? _fitnessRefreshing;
-  ({String message, bool needsBinding})? _fitnessError;
 
   ScoreReport? get report => _report;
   bool get loading => _loading;
@@ -66,15 +59,6 @@ class ScoreController extends ChangeNotifier {
   bool get manualRefreshing => _manualRefreshing;
   String? get error => _error;
   bool get portalBound => _portalBound;
-
-  /// 当前绑定账号已读取的体测批次。
-  List<FitnessScoreBatch>? get fitnessBatches => _fitnessBatches;
-
-  /// 体测查询拥有独立的加载状态。
-  bool get fitnessLoading => _fitnessRefreshing != null;
-
-  /// 当前体测查询的可展示提示，以及是否需要重新绑定。
-  ({String message, bool needsBinding})? get fitnessError => _fitnessError;
 
   /// 仅读取本地缓存并检查门户绑定状态，不发起远端网络请求；重复调用只会执行一次。
   Future<void> ensureCacheLoaded() {
@@ -104,7 +88,6 @@ class ScoreController extends ChangeNotifier {
     _started = false;
     _starting = null;
     _refreshing = null;
-    _clearFitnessScores();
   }
 
   Future<void> _readInitialCache(int generation) async {
@@ -138,7 +121,6 @@ class ScoreController extends ChangeNotifier {
   Future<void> onPortalBindingChanged(bool bound) async {
     final generation = ++_bindingGeneration;
     _portalBound = bound;
-    _clearFitnessScores();
     _error = null;
     _loading = bound;
     if (!_cacheLoaded) {
@@ -163,76 +145,6 @@ class ScoreController extends ChangeNotifier {
 
   /// 手动刷新合并在途请求；绑定变化会等待旧请求后另行刷新。
   Future<void> refresh() => _runRefresh(userInitiated: true);
-
-  /// 首次选择体测成绩时查询，同一次绑定内复用已取得的体测成绩。
-  Future<void> ensureFitnessLoaded() =>
-      _fitnessBatches == null ? _runFitnessRefresh() : Future.value();
-
-  /// 手动重查全部体测批次，合并同一账号的在途查询。
-  Future<void> refreshFitness() => _runFitnessRefresh(userInitiated: true);
-
-  void _clearFitnessScores() {
-    _fitnessBatches = null;
-    _fitnessRefreshing = null;
-    _fitnessError = null;
-  }
-
-  Future<void> _runFitnessRefresh({bool userInitiated = false}) {
-    if (_fitnessRefreshing case final current?) {
-      return SilentRefresh.join(current);
-    }
-    final generation = _bindingGeneration;
-    _fitnessError = null;
-    late final Future<void> task;
-    task = SilentRefresh.track(
-      () => _loadFitness(generation, userInitiated: userInitiated).whenComplete(
-        () {
-          if (!identical(_fitnessRefreshing, task)) return;
-          _fitnessRefreshing = null;
-          notifyListeners();
-        },
-      ),
-    );
-    _fitnessRefreshing = task;
-    notifyListeners();
-    return SilentRefresh.join(task);
-  }
-
-  Future<void> _loadFitness(
-    int generation, {
-    required bool userInitiated,
-  }) async {
-    var issue = (message: '体测成绩加载失败', needsBinding: false);
-    try {
-      await ensureCacheLoaded();
-      if (generation != _bindingGeneration || !_portalBound) {
-        SilentRefresh.skipCurrent();
-        return;
-      }
-      final succeeded = await SilentRefresh.run(
-        'score.fitness',
-        action: () async {
-          if (generation != _bindingGeneration) {
-            SilentRefresh.skipCurrent();
-            return;
-          }
-          final batches = await _fetchFitness();
-          if (generation != _bindingGeneration) {
-            SilentRefresh.skipCurrent();
-            return;
-          }
-          _fitnessBatches = batches;
-        },
-        userInitiated: userInitiated,
-      );
-      if (succeeded) return;
-    } on PortalCredentialError catch (error) {
-      issue = (message: error.message, needsBinding: true);
-    } catch (_) {
-      // 查询失败的原因由 SilentRefresh 写入诊断日志。
-    }
-    if (generation == _bindingGeneration) _fitnessError = issue;
-  }
 
   Future<void> _runRefresh({
     bool checkBinding = true,

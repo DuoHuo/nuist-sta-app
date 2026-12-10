@@ -1,6 +1,4 @@
-import '../../core/auth/student_academic_info.dart';
-
-/// 信息门户 `getLoginUserAndGuest` 里需要的身份字段。
+/// 信息门户 `getLoginUserAndGuest` 里值得展示的身份字段。
 ///
 /// 接口还会给证件号、手机、邮箱等脱敏残片，没有展示价值又有截图泄露风险，
 /// 一律不解析、不落盘。
@@ -10,7 +8,6 @@ class PortalUser {
     required this.studentId,
     required this.categoryName,
     required this.deptName,
-    this.gender,
   });
 
   /// 姓名（userName）。
@@ -24,9 +21,6 @@ class PortalUser {
 
   /// 组织路径，如「学生/本科生/长望学院/25国科大计科1班」（deptName）。
   final String deptName;
-
-  /// 性别代码（sexCode）换算后的体测选项。
-  final StudentGender? gender;
 
   /// 「长望学院 · 25国科大计科1班」：去掉与 [categoryName] 重复的前缀后，
   /// 把剩余层级用「·」连起来。
@@ -50,11 +44,6 @@ class PortalUser {
       studentId: s('userAccount'),
       categoryName: s('categoryName'),
       deptName: s('deptName'),
-      gender: switch (s('sexCode').toLowerCase()) {
-        '1' || '男' || 'male' => StudentGender.male,
-        '2' || '女' || 'female' => StudentGender.female,
-        _ => null,
-      },
     );
   }
 
@@ -63,8 +52,6 @@ class PortalUser {
     'userAccount': studentId,
     'categoryName': categoryName,
     'deptName': deptName,
-    if (gender case final value?)
-      'sexCode': value == StudentGender.male ? '1' : '2',
   };
 }
 
