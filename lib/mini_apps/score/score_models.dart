@@ -141,6 +141,59 @@ class ScoreRecord {
   };
 }
 
+/// 一个体测批次及该批次的总分记录，空分数表示教务尚未给出总分。
+class FitnessScoreBatch {
+  const FitnessScoreBatch({required this.title, required this.totals});
+
+  static final _cohortAndAttempt = RegExp(
+    r'(\d{4}|\d{2})\s*级[^\n]*?第\s*([\d〇零一二三四五六七八九十两百]+)\s*次',
+  );
+
+  final String title;
+  final List<String?> totals;
+
+  /// 提取入学届别与测试次数，完整原始名称仍用于区分批次。
+  String get displayTitle {
+    final match = _cohortAndAttempt.firstMatch(title);
+    if (match == null) return title;
+    return '${match[1]}级第${match[2]}次体测';
+  }
+
+  /// 体测总分以 60 分为及格线，未公布或无效总分没有及格状态。
+  static bool? passed(String? total) {
+    final number = double.tryParse(
+      total?.replaceFirst(RegExp(r'分\s*$'), '') ?? '',
+    );
+    return number == null || !number.isFinite || number < 0
+        ? null
+        : number >= 60;
+  }
+
+  /// 按教务返回的批次名称归组，保留批次和成绩首次出现的顺序。
+  static List<FitnessScoreBatch> fromRows(Iterable<Map<String, dynamic>> rows) {
+    final grouped = <String, List<String?>>{};
+    for (final row in rows) {
+      final name = row['PC'];
+      final batch = name is String ? name.trim() : '';
+      final total = switch (row['ZCJ']) {
+        final num value => value.toString(),
+        final String value => value.trim(),
+        _ => '',
+      };
+      if (batch.isEmpty && total.isEmpty) continue;
+      final title = batch.isEmpty ? '未命名体测' : batch;
+      (grouped[title] ??= []).add(total.isEmpty ? null : total);
+    }
+    return List.unmodifiable([
+      for (final entry in grouped.entries)
+        FitnessScoreBatch(
+          title: entry.key,
+          totals: List.unmodifiable(entry.value),
+        ),
+    ]);
+  }
+}
+
 class ScoreTermSummary {
   const ScoreTermSummary({
     required this.term,

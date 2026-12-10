@@ -208,6 +208,25 @@ void main() {
       expect(record.passed, isTrue);
       expect(record.numericScore, 95);
     });
+
+    test('体测标题提取入学届别和次数，60 分及格且未知分数不标红', () {
+      final batches = FitnessScoreBatch.fromRows([
+        {'PC': '2026年2025级第2次体测成绩', 'ZCJ': '59.9'},
+        {'PC': '2025年2025级第一次体测成绩', 'ZCJ': '60 分'},
+        {'PC': '未命名批次', 'ZCJ': null},
+      ]);
+      expect(batches.map((e) => e.displayTitle), [
+        '2025级第2次体测',
+        '2025级第一次体测',
+        '未命名批次',
+      ]);
+      expect(batches.map((e) => FitnessScoreBatch.passed(e.totals.single)), [
+        false,
+        true,
+        null,
+      ]);
+      expect(FitnessScoreBatch.passed('NaN'), isNull);
+    });
   });
 
   group('FreeClassroom models', () {
