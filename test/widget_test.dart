@@ -19,6 +19,14 @@ Future<void> _pumpPhone(WidgetTester tester) async {
   await tester.pumpWidget(const NuistApp());
 }
 
+Future<void> _pumpWide(WidgetTester tester) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1000, 800);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(const NuistApp());
+}
+
 void main() {
   test('小程序注册表 id 全局唯一且入口完整', () {
     final ids = appRegistry.apps.map((m) => m.id).toList();
@@ -58,6 +66,17 @@ void main() {
     for (final label in ['设置', '关于']) {
       expect(find.text(label), findsOneWidget);
     }
+  });
+
+  testWidgets('宽屏「我的」页保留公告入口', (WidgetTester tester) async {
+    await _pumpWide(tester);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+
+    // 宽屏「我的」独占整栏时首页被隐藏，公告入口只能由本页提供。
+    expect(find.byTooltip('公告'), findsOneWidget);
   });
 
   testWidgets('点击校园地图或空教室进入全屏小程序页（无底部页签）', (WidgetTester tester) async {
