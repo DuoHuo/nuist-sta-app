@@ -23,6 +23,8 @@ class AppManifest {
     this.entry,
     this.url,
     this.requiresPortal = false,
+    this.showAppBar = true,
+    this.backNavigatesWebHistory = true,
     this.homeCard,
     this.onHomeRefresh,
     this.showInHomeGrid = true,
@@ -35,6 +37,14 @@ class AppManifest {
        assert(
          !requiresPortal || url != null,
          '$id 的 requiresPortal 只对 H5 小程序有意义；原生小程序请直接用 PortalSession',
+       ),
+       assert(
+         showAppBar || url != null,
+         '$id 的 showAppBar 只对 H5 小程序有意义；原生小程序自己决定页面结构',
+       ),
+       assert(
+         backNavigatesWebHistory || url != null,
+         '$id 的 backNavigatesWebHistory 只对 H5 小程序有意义；原生小程序自己处理返回',
        );
 
   /// 声明只有学习卡片的模块，不提供全屏入口或首页宫格图标。
@@ -50,6 +60,8 @@ class AppManifest {
        entry = null,
        url = null,
        requiresPortal = false,
+       showAppBar = true,
+       backNavigatesWebHistory = true,
        homeCard = null,
        onHomeRefresh = null,
        showInHomeGrid = false;
@@ -91,6 +103,18 @@ class AppManifest {
   ///
   /// 原生小程序不需要这个开关，直接用 `PortalSession.instance` 取会话即可。
   final bool requiresPortal;
+
+  /// H5 承载页是否显示顶栏，默认显示。
+  ///
+  /// 为 false 时页面不显示标题栏，网页从状态栏下方开始铺满，只靠系统返回
+  /// 退出，返回方式由 [backNavigatesWebHistory] 决定。
+  final bool showAppBar;
+
+  /// H5 承载页的系统返回是否先回退网页历史，默认是。
+  ///
+  /// 为 true 时网页有历史记录就先后退，没有时才退出小程序；为 false 时
+  /// 返回直接退出小程序，不经过网页历史。
+  final bool backNavigatesWebHistory;
 
   /// 可选：在首页宫格上方额外展示的信息卡片（如电费余额）。
   ///

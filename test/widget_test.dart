@@ -43,7 +43,8 @@ void main() {
     expect(find.text('空教室'), findsOneWidget);
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
-    expect(find.byType(AppGridItem), findsNWidgets(8));
+    expect(find.text('学习通作业'), findsOneWidget);
+    expect(find.byType(AppGridItem), findsNWidgets(9));
 
     await tester.tap(find.text('学习'));
     await tester.pumpAndSettle();

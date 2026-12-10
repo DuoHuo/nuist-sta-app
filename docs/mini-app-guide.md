@@ -97,7 +97,7 @@ Store 的所有读写都要 `try/catch` 退化成没有存储，否则在没有�
 
 ## 方式三：H5 小程序
 
-目前注册表里还没有真实上线的 H5 实例，通用承载页（`lib/mini_apps/web/mini_web_view_page.dart`）代码已齐但缺少实测，遇到问题欢迎提 Issue。
+通用承载页是 `lib/mini_apps/web/mini_web_view_page.dart`，可参考已上线的 `lib/mini_apps/chaoxing_work/`（学习通作业）。遇到问题欢迎提 Issue。
 
 在 `AppManifest` 里把 `entry` 换成 `url` 即可：
 
@@ -112,7 +112,7 @@ const demoWebManifest = AppManifest(
 );
 ```
 
-目前只支持 `url`、`label` 和 `requiresPortal`，没有自定义 UA、JS 注入白名单或 Native Bridge。
+目前只支持 `url`、`label`、`requiresPortal` 和 `showAppBar`（设为 `false` 时不显示顶栏）和 `backNavigatesWebHistory`（默认系统返回先回退网页历史、再退出小程序；设为 `false` 时返回直接退出小程序），没有自定义 UA、JS 注入白名单或 Native Bridge。
 
 ## 方式四：学习页卡片
 
