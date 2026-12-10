@@ -211,32 +211,35 @@ class _AboutPageState extends State<AboutPage> {
           ),
           const SizedBox(height: 24),
           if (!_updates.disabled) ...[
-            ListenableBuilder(
-              listenable: _updates,
-              builder: (context, _) => ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                tileColor: palette.surface,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+            // 底色与水波纹画在卡片自己的 Material 上：tileColor 会画到 Scaffold 的
+            // Material，列表滚动时不重绘，白底停在原处不跟随。
+            Material(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: ListenableBuilder(
+                listenable: _updates,
+                builder: (context, _) => ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  leading: Icon(
+                    Icons.system_update_rounded,
+                    color: palette.accent,
+                  ),
+                  title: Text(_checkingUpdate ? '正在检查更新…' : '检查更新'),
+                  trailing: _checkingUpdate
+                      ? const SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : _updates.task.hasTask || _updates.available != null
+                      ? TextButton(
+                          onPressed: () =>
+                              showUpdateDetails(context, controller: _updates),
+                          child: Text(_updates.task.hasTask ? '下载进度' : '查看更新'),
+                        )
+                      : null,
+                  onTap: _checkingUpdate ? null : _checkUpdates,
                 ),
-                leading: Icon(
-                  Icons.system_update_rounded,
-                  color: palette.accent,
-                ),
-                title: Text(_checkingUpdate ? '正在检查更新…' : '检查更新'),
-                trailing: _checkingUpdate
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : _updates.task.hasTask || _updates.available != null
-                    ? TextButton(
-                        onPressed: () =>
-                            showUpdateDetails(context, controller: _updates),
-                        child: Text(_updates.task.hasTask ? '下载进度' : '查看更新'),
-                      )
-                    : null,
-                onTap: _checkingUpdate ? null : _checkUpdates,
               ),
             ),
             const SizedBox(height: 16),
