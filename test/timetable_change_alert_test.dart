@@ -1315,6 +1315,16 @@ void main() {
       expect(find.byKey(const Key('tt_change_alert_title')), findsOneWidget);
       expect(find.textContaining('计算机网络（考试）'), findsOneWidget);
 
+      // 等待后台 I/O 和页面帧分别推进，避免读取到热启动前的旧弹窗。
+      Future<void> pumpUntil(bool Function() ready) async {
+        const step = Duration(milliseconds: 20);
+        for (var i = 0; i < 100 && !ready(); i++) {
+          await tester.pump(step);
+          await tester.runAsync(() => Future<void>.delayed(step));
+        }
+        await tester.pumpAndSettle();
+      }
+
       // 2. 弹窗正开着时，用户切桌面点击小组件触发热启动 openRoute('/apps/timetable?focus=tomorrow')
       // 路由执行 _router.replace 前先以 defer 方式收起弹窗，不会把未读吞掉，并在新页面立即补弹！
       await tester.runAsync(() async {
@@ -1325,12 +1335,22 @@ void main() {
           ),
           (_) {},
         );
-        await Future<void>.delayed(const Duration(milliseconds: 30));
       });
-      await tester.pumpAndSettle();
+      final focusTomorrow = find.byWidgetPredicate(
+        (widget) => widget is TimetablePage && widget.focusTomorrow,
+      );
+      final alertTitle = find.byKey(const Key('tt_change_alert_title'));
+      await pumpUntil(
+        () =>
+            focusTomorrow.evaluate().isNotEmpty &&
+            alertTitle.evaluate().any(
+              (element) => ModalRoute.of(element)?.isCurrent == true,
+            ),
+      );
 
+      expect(focusTomorrow, findsOneWidget);
       expect(c.pendingChangeAlerts, hasLength(1));
-      expect(find.byKey(const Key('tt_change_alert_title')), findsOneWidget);
+      expect(alertTitle, findsOneWidget);
 
       // 用户主动点「知道了」才消除
       await tester.runAsync(() async {
@@ -1339,9 +1359,11 @@ void main() {
         final history = await c.readChangeHistoryNewestFirst();
         expect(history.single.notified, isTrue);
       });
-      await tester.pumpAndSettle();
+      await pumpUntil(
+        () => c.pendingChangeAlerts.isEmpty && alertTitle.evaluate().isEmpty,
+      );
       expect(c.pendingChangeAlerts, isEmpty);
-      expect(find.byKey(const Key('tt_change_alert_title')), findsNothing);
+      expect(alertTitle, findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

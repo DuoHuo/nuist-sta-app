@@ -3,7 +3,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
+import 'package:nuist_sta_app/core/app_select.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
+import 'package:nuist_sta_app/core/auth/student_academic_info.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_controller.dart';
@@ -294,6 +296,85 @@ void main() {
   });
 
   group('成绩与双创页面', () {
+    testWidgets('体测成绩空列表保留概览并去除各项成绩入口', (tester) async {
+      final score = _scoreController(
+        ScoreReport(records: const [], fetchedAt: DateTime.now()),
+      );
+      addTearDown(score.dispose);
+      await _pumpNarrowPage(tester, ScorePage(controller: score));
+      await tester.tap(find.byType(AppSelectField<Object>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('体测成绩'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂无体测成绩'), findsOneWidget);
+      expect(find.text('成绩概览'), findsOneWidget);
+      expect(find.text('当前学期'), findsOneWidget);
+      expect(find.text('各项成绩查询'), findsNothing);
+    });
+
+    testWidgets('从历史课程切换到体测时使用校历当前学期并逐批显示成绩', (tester) async {
+      final originalSource = StudentAcademics.source;
+      StudentAcademics.source = const _FixedAcademicTermSource();
+      addTearDown(() => StudentAcademics.source = originalSource);
+      final score = _scoreController(
+        ScoreReport(
+          records: [
+            ScoreRecord.fromRow({
+              'XNXQDM_DISPLAY': '2026-2027学年第一学期',
+              'KCM': '当期课程',
+              'ZCJ': '86',
+              'XF': '3',
+            }),
+            ScoreRecord.fromRow({
+              'XNXQDM_DISPLAY': '2025-2026-2学期',
+              'KCM': '历史课程',
+              'ZCJ': '49',
+              'XF': '1',
+            }),
+          ],
+          fetchedAt: DateTime.now(),
+        ),
+        batches: FitnessScoreBatch.fromRows([
+          {'PC': '2025年2025级第一次体测成绩', 'ZCJ': 60},
+          {'PC': '2026年2025级第二次体测成绩', 'ZCJ': 59.9},
+        ]),
+      );
+      addTearDown(score.dispose);
+      await _pumpNarrowPage(tester, ScorePage(controller: score));
+      final picker = find.byType(AppSelectField<Object>);
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2025-2026-2学期'));
+      await tester.pumpAndSettle();
+      expect(find.text('49.0'), findsOneWidget);
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('体测成绩'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('成绩概览'), findsOneWidget);
+      expect(find.text('2026-2027-1学期'), findsOneWidget);
+      expect(find.text('86.0'), findsOneWidget);
+      expect(find.text('49.0'), findsNothing);
+      expect(find.text('2025级第一次体测'), findsOneWidget);
+      expect(find.text('2025级第二次体测'), findsOneWidget);
+      expect(find.text('各项成绩查询'), findsNothing);
+
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        expect(tester.getSemantics(find.text('60')).label, contains('60，及格'));
+        expect(
+          tester.getSemantics(find.text('59.9')).label,
+          contains('59.9，未及格'),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+
     testWidgets('窄屏初始态布局与成绩/双创空记录卡片正确渲染', (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
       tester.view.physicalSize = const Size(360, 800);
@@ -487,13 +568,27 @@ void main() {
   });
 }
 
-ScoreController _scoreController(ScoreReport report) =>
-    ScoreController.forTesting(
-      readCache: () async => report,
-      saveCache: (_) async {},
-      fetch: () async => report,
-      bindingCheck: () async => true,
-    );
+class _FixedAcademicTermSource implements StudentAcademicSource {
+  const _FixedAcademicTermSource();
+
+  @override
+  Future<StudentAcademicInfo> readLocal() async => const StudentAcademicInfo(
+    portalBound: true,
+    identityMatches: true,
+    currentTerm: '2026-2027-1',
+  );
+}
+
+ScoreController _scoreController(
+  ScoreReport report, {
+  List<FitnessScoreBatch>? batches,
+}) => ScoreController.forTesting(
+  readCache: () async => report,
+  saveCache: (_) async {},
+  fetch: () async => report,
+  bindingCheck: () async => true,
+  fetchFitness: batches == null ? null : () async => batches,
+);
 
 InnovationCreditController _innovationController(InnovationCredit credit) =>
     InnovationCreditController.forTesting(

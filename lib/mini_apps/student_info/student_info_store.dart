@@ -7,7 +7,7 @@ import '../../core/refresh/silent_refresh.dart';
 import 'student_info_models.dart';
 
 /// 学生卡的本地缓存：只存最近一次结果，放在应用文档目录下的
-/// `student_info/profile.json`。只有姓名、学号、院系班级和校历，不进安全存储。
+/// `student_info/profile.json`，用于身份展示、校历和体测默认选项。
 class StudentInfoStore {
   StudentInfoStore._();
   static final _log = AppLog.logger('student_info.store');

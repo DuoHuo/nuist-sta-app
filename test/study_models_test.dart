@@ -208,6 +208,43 @@ void main() {
       expect(record.passed, isTrue);
       expect(record.numericScore, 95);
     });
+
+    test('校历学期匹配两种成绩学期名称，没有记录时不计入历史学期', () {
+      final report = ScoreReport(
+        records: [
+          ScoreRecord.fromRow({'XNXQDM_DISPLAY': '2026-2027-1学期', 'ZCJ': '80'}),
+          ScoreRecord.fromRow({
+            'XNXQDM_DISPLAY': '2026-2027学年第一学期',
+            'ZCJ': '92',
+          }),
+          ScoreRecord.fromRow({'XNXQDM': '2025-2026-2', 'ZCJ': '39'}),
+        ],
+        fetchedAt: DateTime(2026, 12, 1),
+      );
+      final summary = report.summaryForAcademicTerm('2026-2027-1');
+      expect(summary.total, 2);
+      expect(summary.averageScore, 86);
+      expect(report.summaryForAcademicTerm('2026-2027-2').total, 0);
+    });
+
+    test('体测标题提取入学届别和次数，60 分及格且未知分数不标红', () {
+      final batches = FitnessScoreBatch.fromRows([
+        {'PC': '2026年2025级第2次体测成绩', 'ZCJ': '59.9'},
+        {'PC': '2025年2025级第一次体测成绩', 'ZCJ': '60 分'},
+        {'PC': '未命名批次', 'ZCJ': null},
+      ]);
+      expect(batches.map((e) => e.displayTitle), [
+        '2025级第2次体测',
+        '2025级第一次体测',
+        '未命名批次',
+      ]);
+      expect(batches.map((e) => FitnessScoreBatch.passed(e.totals.single)), [
+        false,
+        true,
+        null,
+      ]);
+      expect(FitnessScoreBatch.passed('NaN'), isNull);
+    });
   });
 
   group('FreeClassroom models', () {
@@ -468,7 +505,7 @@ void main() {
         'innovation-credit',
         'labor-score',
       ]);
-      expect(appRegistry.homeGridApps, hasLength(10));
+      expect(appRegistry.homeGridApps, hasLength(11));
       expect(appRegistry.byId.containsKey('student-info'), isFalse);
       expect(appRegistry.byId.containsKey('academic'), isFalse);
       for (final id in ['scores', 'innovation-credit', 'labor-score']) {
