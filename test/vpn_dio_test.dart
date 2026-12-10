@@ -132,7 +132,6 @@ class LocalSessionConnector extends LocalConnector
 VpnSession _testSession(int id) => VpnSession(
   engineId: id,
   proxyPort: 0,
-  proxyToken: 'synthetic',
   establishedAt: DateTime(2026),
   generation: id,
 );
@@ -216,12 +215,7 @@ class FakeNative extends VpnNative {
       case 'start':
         final id = ++starts;
         await startGate?.future;
-        return {
-          'engineId': id,
-          'proxyPort': port,
-          'proxyToken': '00' * 32,
-          'virtualIp': '10.0.0.2',
-        };
+        return {'engineId': id, 'proxyPort': port, 'virtualIp': '10.0.0.2'};
       case 'probe':
         probes++;
         return {'alive': true, 'healthy': healthy};
@@ -260,14 +254,16 @@ class ConnectProxy {
   late HttpServer server;
   int connects = 0;
   int proxyRequests = 0;
+  int authorizationHeaders = 0;
   int? rejectOnceStatus;
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((request) async {
-      if (request.method != 'CONNECT' ||
-          request.headers.value('proxy-authorization') !=
-              'Basic ${base64Encode(utf8.encode('vpn:${'00' * 32}'))}') {
-        request.response.statusCode = 407;
+      if (request.headers.value('proxy-authorization') != null) {
+        authorizationHeaders++;
+      }
+      if (request.method != 'CONNECT') {
+        request.response.statusCode = 405;
         await request.response.close();
         return;
       }
@@ -998,7 +994,7 @@ void main() {
     );
   });
 
-  test('常驻CONNECT代理HTTP转发可复用连接池，错误口令返回407', () async {
+  test('常驻CONNECT代理HTTP转发可复用连接池，免口令建连且保留代理拒绝状态码', () async {
     final proxy = ConnectProxy();
     await proxy.start();
     final native = FakeNative(proxy.server.port);
@@ -1013,20 +1009,21 @@ void main() {
       );
       await proxied.getUri(url.replace(host: 'campus.test'));
       expect(proxy.connects, 1);
-      final invalid = await connectVpnProxy(
+      expect(proxy.authorizationHeaders, 0, reason: '本机回环代理不设口令');
+      proxy.rejectOnceStatus = 503;
+      final rejected = await connectVpnProxy(
         VpnSession(
           engineId: 1,
           proxyPort: proxy.server.port,
-          proxyToken: 'bad',
           establishedAt: DateTime.now(),
           generation: 1,
         ),
         url.replace(host: 'campus.test'),
       );
       await expectLater(
-        invalid.socket,
+        rejected.socket,
         throwsA(
-          isA<VpnProxyException>().having((e) => e.statusCode, 'status', 407),
+          isA<VpnProxyException>().having((e) => e.statusCode, 'status', 503),
         ),
       );
     } finally {

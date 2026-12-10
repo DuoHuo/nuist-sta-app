@@ -69,9 +69,8 @@ Future<ConnectionTask<Socket>> connectVpnProxy(
     }
     final authority =
         '${uri.host.contains(':') ? '[${uri.host}]' : uri.host}:${uri.port}';
-    socket.write(
-      'CONNECT $authority HTTP/1.1\r\nHost: $authority\r\nProxy-Authorization: Basic ${base64Encode(utf8.encode('vpn:${session.proxyToken}'))}\r\n\r\n',
-    );
+    // 本机回环代理不设口令，与 WebView 的 SOCKS5 入口共用同一端口。
+    socket.write('CONNECT $authority HTTP/1.1\r\nHost: $authority\r\n\r\n');
     await socket.flush();
     final ready = Completer<void>();
     final bytes = <int>[];

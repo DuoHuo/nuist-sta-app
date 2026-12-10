@@ -8,16 +8,11 @@ use smoltcp::socket::udp;
 const CERT: &[u8] = include_bytes!("../../../test/fixtures/vpn/certificate.der");
 const KEY: &[u8] = include_bytes!("../../../test/fixtures/vpn/private_key.der");
 
-fn proxy_request(
-    handle: &Handle,
-    host: &str,
-    port: u16,
-    auth: &str,
-) -> io::Result<(TcpStream, u16)> {
+fn proxy_request(handle: &Handle, host: &str, port: u16) -> io::Result<(TcpStream, u16)> {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, handle.proxy_port))?;
     stream.set_read_timeout(Some(Duration::from_secs(12)))?;
     stream.set_write_timeout(Some(Duration::from_secs(12)))?;
-    stream.write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\nProxy-Authorization: {auth}\r\n\r\n").as_bytes())?;
+    stream.write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n").as_bytes())?;
     let mut headers = Vec::new();
     while !headers.ends_with(b"\r\n\r\n") {
         let mut byte = [0u8];
@@ -40,7 +35,7 @@ fn proxy_request(
 }
 
 fn connect(handle: &Handle, host: &str, port: u16) -> io::Result<TcpStream> {
-    let (stream, status) = proxy_request(handle, host, port, &authorization(&handle.proxy_token))?;
+    let (stream, status) = proxy_request(handle, host, port)?;
     if status != 200 {
         return Err(error(io::ErrorKind::ConnectionAborted, "代理拒绝目标连接"));
     }
@@ -362,7 +357,7 @@ fn tls_terminal_keeps_final_tcp_bytes_for_loopback_reader() {
 }
 
 #[test]
-fn tunnel_dns_tcp_connect_authorization_backpressure_and_half_close() {
+fn tunnel_dns_tcp_connect_backpressure_and_half_close() {
     let gateway = Gateway::new();
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(CERT)).unwrap();
@@ -384,15 +379,6 @@ fn tunnel_dns_tcp_connect_authorization_backpressure_and_half_close() {
         .unwrap();
     handle.waker.wake().unwrap();
     receiver.recv_timeout(Duration::from_secs(2)).unwrap();
-    let (mut intruder, status) =
-        proxy_request(&handle, "campus.test", 8080, "Basic invalid").unwrap();
-    assert_eq!(status, 407);
-    let result = intruder.read(&mut [0; 1]);
-    assert!(
-        matches!(result, Ok(0))
-            || result.is_err_and(|e| e.kind() == io::ErrorKind::ConnectionReset)
-    );
-    drop(intruder);
     let mut stream = connect(&handle, "campus.test", 8080).unwrap();
     assert_eq!(handle.status()["healthy"], true);
     assert!(handle.status()["heartbeats"].as_u64().unwrap() >= 2);
@@ -421,6 +407,74 @@ fn tunnel_dns_tcp_connect_authorization_backpressure_and_half_close() {
     assert_eq!(received, expected.len());
     assert!(graceful, "对端必须收到正常关闭的最终 ACK");
     assert!(!handle.alive());
+}
+
+fn socks_domain_request(host: &str, port: u16) -> Vec<u8> {
+    let mut request = vec![5, 1, 0, 3, host.len() as u8];
+    request.extend_from_slice(host.as_bytes());
+    request.extend_from_slice(&port.to_be_bytes());
+    request
+}
+
+/// 完成无认证方法协商后发送请求，返回连接与 REP 字段。
+fn socks_connect(port: u16, request: &[u8]) -> io::Result<(TcpStream, u8)> {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(12)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(12)))?;
+    stream.write_all(&[5, 1, 0])?;
+    let mut method = [0u8; 2];
+    stream.read_exact(&mut method)?;
+    assert_eq!(method, [5, 0], "必须选择无认证方法");
+    stream.write_all(request)?;
+    let mut reply = [0u8; 10];
+    stream.read_exact(&mut reply)?;
+    assert_eq!((reply[0], reply[3]), (5, 1));
+    Ok((stream, reply[1]))
+}
+
+#[test]
+fn socks5_shares_proxy_port_with_http_connect_and_relays_domain_targets() {
+    let gateway = Gateway::new();
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(CERT)).unwrap();
+    let (handle, _) = start_with_roots(
+        &json!({"host":"localhost", "port":gateway.port, "user":"synthetic", "token":"test-token", "probeHost":"campus.test"}),
+        roots,
+    )
+    .unwrap();
+    let mut refused = TcpStream::connect((Ipv4Addr::LOCALHOST, handle.proxy_port)).unwrap();
+    refused
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    refused.write_all(&[5, 1, 2]).unwrap();
+    let mut method = [0u8; 2];
+    refused.read_exact(&mut method).unwrap();
+    assert_eq!(method, [5, 0xff], "不提供无认证方法时拒绝全部方法");
+    assert!(matches!(refused.read(&mut [0; 1]), Ok(0)));
+    let mut bind = socks_domain_request("campus.test", 8080);
+    bind[1] = 2;
+    assert_eq!(socks_connect(handle.proxy_port, &bind).unwrap().1, 0x07);
+    let mut ipv6 = vec![5, 1, 0, 4];
+    ipv6.extend_from_slice(&[0; 18]);
+    assert_eq!(socks_connect(handle.proxy_port, &ipv6).unwrap().1, 0x08);
+    // 同一端口的 HTTP CONNECT 不受 SOCKS5 状态机影响。
+    assert_eq!(proxy_request(&handle, "0.0.0.0", 8080).unwrap().1, 502);
+    let started = Instant::now();
+    let (_, timeout) =
+        socks_connect(handle.proxy_port, &socks_domain_request("blocked.campus.test", 8080))
+            .unwrap();
+    assert_eq!(timeout, 0x06);
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert!(handle.alive());
+    let (mut stream, status) =
+        socks_connect(handle.proxy_port, &socks_domain_request("campus.test", 8080)).unwrap();
+    assert_eq!(status, 0x00);
+    stream.write_all(b"socks-relay").unwrap();
+    let mut echoed = [0u8; 11];
+    stream.read_exact(&mut echoed).unwrap();
+    assert_eq!(&echoed, b"socks-relay");
+    handle.stop();
+    gateway.finish();
 }
 
 #[test]
@@ -496,13 +550,7 @@ fn cancelling_local_connect_keeps_tunnel_and_releases_flow() {
     .unwrap();
     let mut cancelled = TcpStream::connect((Ipv4Addr::LOCALHOST, handle.proxy_port)).unwrap();
     cancelled
-        .write_all(
-            format!(
-                "CONNECT blocked.campus.test:8080 HTTP/1.1\r\nProxy-Authorization: {}\r\n\r\n",
-                authorization(&handle.proxy_token)
-            )
-            .as_bytes(),
-        )
+        .write_all(b"CONNECT blocked.campus.test:8080 HTTP/1.1\r\n\r\n")
         .unwrap();
     cancelled.shutdown(Shutdown::Both).unwrap();
     drop(cancelled);
@@ -858,13 +906,7 @@ fn two_connect_timeouts_trigger_builtin_dns_probe_and_blackhole_exit() {
         thread::spawn(move || {
             sender
                 .send(
-                    proxy_request(
-                        &handle,
-                        "blocked.campus.test",
-                        8080,
-                        &authorization(&handle.proxy_token),
-                    )
-                    .map(|(_, status)| status),
+                    proxy_request(&handle, "blocked.campus.test", 8080).map(|(_, status)| status),
                 )
                 .unwrap();
         });
@@ -892,28 +934,66 @@ fn two_connect_timeouts_trigger_builtin_dns_probe_and_blackhole_exit() {
 }
 
 #[test]
-fn connect_parser_rejects_missing_duplicate_credentials_and_invalid_target() {
-    let auth = authorization("123456");
+fn connect_parser_accepts_password_free_requests_and_rejects_invalid_target() {
     assert_eq!(
-        parse_connect(b"CONNECT campus.test:80 HTTP/1.1\r\n\r\n", &auth),
-        Err(407)
+        parse_connect(b"CONNECT campus.test:80 HTTP/1.1\r\n\r\n"),
+        Ok(("campus.test".into(), 80))
     );
-    assert_eq!(parse_connect(format!("CONNECT campus.test:80 HTTP/1.1\r\nProxy-Authorization: {auth}\r\nProxy-Authorization: {auth}\r\n\r\n").as_bytes(), &auth), Err(407));
+    // 旧客户端残留的口令头被忽略，不影响建连。
     assert_eq!(
         parse_connect(
-            format!("CONNECT [::1]:80 HTTP/1.1\r\nProxy-Authorization: {auth}\r\n\r\n").as_bytes(),
-            &auth
-        ),
-        Err(400)
-    );
-    assert_eq!(
-        parse_connect(
-            format!("CONNECT campus.test:80 HTTP/1.1\r\nProxy-Authorization: {auth}\r\n\r\n")
-                .as_bytes(),
-            &auth
+            b"CONNECT campus.test:80 HTTP/1.1\r\nProxy-Authorization: Basic stale\r\n\r\n"
         ),
         Ok(("campus.test".into(), 80))
     );
+    assert_eq!(
+        parse_connect(b"CONNECT [::1]:80 HTTP/1.1\r\n\r\n"),
+        Err(Reply::BadRequest)
+    );
+    assert_eq!(
+        parse_connect(b"CONNECT campus.test:0 HTTP/1.1\r\n\r\n"),
+        Err(Reply::BadRequest)
+    );
+    assert_eq!(
+        parse_connect(b"GET http://campus.test/ HTTP/1.1\r\n\r\n"),
+        Err(Reply::NotAllowed)
+    );
+}
+
+#[test]
+fn socks_request_parser_handles_domain_ipv4_partial_and_unsupported_input() {
+    let mut domain = vec![5, 1, 0, 3, 11];
+    domain.extend_from_slice(b"campus.test");
+    domain.extend_from_slice(&443u16.to_be_bytes());
+    assert_eq!(parse_socks_request(&domain[..domain.len() - 1]), Ok(None));
+    domain.extend_from_slice(b"early");
+    assert_eq!(
+        parse_socks_request(&domain),
+        Ok(Some(("campus.test".into(), 443, 5 + 11 + 2)))
+    );
+    assert_eq!(
+        parse_socks_request(&[5, 1, 0, 1, 10, 20, 30, 40, 0x1f, 0x90]),
+        Ok(Some(("10.20.30.40".into(), 8080, 10)))
+    );
+    assert_eq!(
+        parse_socks_request(&[5, 2, 0, 1, 10, 20, 30, 40, 0, 80]),
+        Err(Reply::NotAllowed)
+    );
+    assert_eq!(
+        parse_socks_request(&[5, 1, 0, 4, 0, 0]),
+        Err(Reply::AddressType)
+    );
+    assert_eq!(
+        parse_socks_request(&[5, 1, 0, 3, 0, 0, 80]),
+        Err(Reply::Failure)
+    );
+    assert_eq!(
+        parse_socks_request(&[5, 1, 0, 1, 10, 20, 30, 40, 0, 0]),
+        Err(Reply::Failure)
+    );
+    assert_eq!(Reply::Full.socks_code(), 0x01);
+    assert_eq!(Reply::Timeout.socks_code(), 0x06);
+    assert_eq!(Reply::Full.http_status().0, 503);
 }
 
 #[test]
@@ -1139,7 +1219,8 @@ fn established_flow(runner: &mut Runner) -> (Flow, TcpStream, Peer) {
         pending: Vec::new(),
         pending_offset: 0,
         ingress: Vec::new(),
-        authorized: true,
+        protocol: Protocol::Http,
+        requested: true,
         established: true,
         reject: false,
         local_eof: false,
@@ -1147,6 +1228,133 @@ fn established_flow(runner: &mut Runner) -> (Flow, TcpStream, Peer) {
         touched: Instant::now(),
     };
     (flow, client, peer)
+}
+
+/// 不运行主循环，手动执行一轮接入与本地连接推进。
+fn drive(runner: &mut Runner) {
+    for _ in 0..20 {
+        runner.accept_clients().unwrap();
+        let mut flows = std::mem::take(&mut runner.flows);
+        for index in (0..flows.len()).rev() {
+            match runner.advance(&mut flows[index]) {
+                Ok(true) => {}
+                Ok(false) | Err(_) => runner.remove(flows.swap_remove(index)),
+            }
+        }
+        runner.flows = flows;
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn full_tunnel_rejects_after_reading_request_with_protocol_specific_reply() {
+    let mut h = Harness::new();
+    let port = h
+        .runner
+        .listener
+        .as_ref()
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    h.runner.tunnel_flows = MAX_CONNECTIONS;
+    let mut http = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    http.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    http.write_all(b"CONNECT campus.test:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    let mut socks = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    socks
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    socks.write_all(&[5, 1, 0]).unwrap();
+    drive(&mut h.runner);
+    let mut method = [0u8; 2];
+    socks.read_exact(&mut method).unwrap();
+    assert_eq!(method, [5, 0]);
+    socks
+        .write_all(&socks_domain_request("campus.test", 443))
+        .unwrap();
+    drive(&mut h.runner);
+    let mut reply = [0u8; 10];
+    socks.read_exact(&mut reply).unwrap();
+    assert_eq!(reply, [5, 1, 0, 1, 0, 0, 0, 0, 0, 0]);
+    assert!(matches!(socks.read(&mut [0; 1]), Ok(0)));
+    let mut response = String::new();
+    http.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
+    assert_eq!(h.runner.tunnel_flows, MAX_CONNECTIONS, "被拒连接不能占用名额");
+    assert!(h.runner.flows.is_empty());
+}
+
+#[test]
+fn socks_greeting_tolerates_byte_splits_and_pipelined_request_keeps_method_reply() {
+    let mut h = Harness::new();
+    let port = h
+        .runner
+        .listener
+        .as_ref()
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut split = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    split
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    // 方法列表含其他方法时，只要包含无认证就接受。
+    for byte in [5u8, 2, 2, 0] {
+        split.write_all(&[byte]).unwrap();
+        drive(&mut h.runner);
+    }
+    let mut method = [0u8; 2];
+    split.read_exact(&mut method).unwrap();
+    assert_eq!(method, [5, 0]);
+    assert_eq!(h.runner.flows.len(), 1, "拆包期间连接应继续缓冲");
+
+    h.runner.tunnel_flows = MAX_CONNECTIONS;
+    let mut pipelined = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    pipelined
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut bytes = vec![5, 1, 0];
+    bytes.extend_from_slice(&socks_domain_request("campus.test", 443));
+    pipelined.write_all(&bytes).unwrap();
+    drive(&mut h.runner);
+    let mut reply = [0u8; 12];
+    pipelined.read_exact(&mut reply).unwrap();
+    assert_eq!(reply, [5, 0, 5, 1, 0, 1, 0, 0, 0, 0, 0, 0], "方法回复不能被拒绝答复覆盖");
+    assert!(matches!(pipelined.read(&mut [0; 1]), Ok(0)));
+}
+
+#[test]
+fn handshake_limit_closes_extra_local_connections_without_reading() {
+    let mut h = Harness::new();
+    let port = h
+        .runner
+        .listener
+        .as_ref()
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let _idle: Vec<_> = (0..MAX_HANDSHAKES)
+        .map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap())
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while h.runner.flows.len() < MAX_HANDSHAKES {
+        drive(&mut h.runner);
+        assert!(Instant::now() < deadline);
+    }
+    let mut extra = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    extra
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    drive(&mut h.runner);
+    let mut response = String::new();
+    extra.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 503 "), "{response}");
+    assert_eq!(h.runner.flows.len(), MAX_HANDSHAKES);
+    assert_eq!(h.runner.tunnel_flows, 0);
 }
 
 #[test]
@@ -1487,13 +1695,7 @@ fn dns_target_timeout_is_three_seconds_without_killing_live_tunnel() {
     roots.add(CertificateDer::from(CERT)).unwrap();
     let(handle,_)=start_with_roots(&json!({"host":"localhost","port":gateway.port,"user":"synthetic","token":"test-token","probeHost":"campus.test"}),roots).unwrap();
     let started = Instant::now();
-    let (_, status) = proxy_request(
-        &handle,
-        "blocked.campus.test",
-        8080,
-        &authorization(&handle.proxy_token),
-    )
-    .unwrap();
+    let (_, status) = proxy_request(&handle, "blocked.campus.test", 8080).unwrap();
     assert_eq!(status, 504);
     assert!(started.elapsed() < Duration::from_secs(4));
     thread::sleep(BLACKHOLE_PROBE_TIMEOUT + Duration::from_millis(50));
@@ -1510,13 +1712,7 @@ fn slow_target_tcp_keeps_eight_second_deadline_when_parallel_dns_proves_tunnel_a
     roots.add(CertificateDer::from(CERT)).unwrap();
     let(handle,_)=start_with_roots(&json!({"host":"localhost","port":gateway.port,"user":"synthetic","token":"test-token","probeHost":"campus.test"}),roots).unwrap();
     let started = Instant::now();
-    let (_, status) = proxy_request(
-        &handle,
-        &TARGET.to_string(),
-        8080,
-        &authorization(&handle.proxy_token),
-    )
-    .unwrap();
+    let (_, status) = proxy_request(&handle, &TARGET.to_string(), 8080).unwrap();
     assert_eq!(status, 504);
     assert!(started.elapsed() >= Duration::from_secs(7));
     assert!(started.elapsed() < Duration::from_secs(9));

@@ -190,7 +190,7 @@ fn register_engine(
         handle.stop();
         return Err("VPN 实例数量超限".into());
     }
-    let result = json!({"engineId": id, "proxyPort": handle.proxy_port, "proxyToken": handle.proxy_token,
+    let result = json!({"engineId": id, "proxyPort": handle.proxy_port,
         "virtualIp": info.address.to_string(), "dns": info.dns.to_string(), "startup": startup});
     registry.insert(id, handle.clone());
     drop(registry);

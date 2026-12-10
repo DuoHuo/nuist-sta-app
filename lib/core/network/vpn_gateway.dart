@@ -7,18 +7,19 @@ import 'vpn_http_adapter.dart';
 import 'vpn_log.dart';
 import 'vpn_native.dart';
 
-/// 一次已建立的隧道及其本地代理凭据；凭据只保存在内存中。
+/// 一次已建立的隧道。
+///
+/// [proxyPort] 是 Rust 引擎在本机回环上的代理端口：同一端口同时接受 HTTP
+/// CONNECT（Dio）与 SOCKS5（WebView），不设口令，完全信任本机。
 class VpnSession {
   const VpnSession({
     required this.engineId,
     required this.proxyPort,
-    required this.proxyToken,
     required this.establishedAt,
     required this.generation,
   });
   final int engineId;
   final int proxyPort;
-  final String proxyToken;
   final DateTime establishedAt;
   final int generation;
 }
@@ -188,7 +189,6 @@ class VpnGateway implements VpnRecoverableConnector {
       final session = VpnSession(
         engineId: engineId,
         proxyPort: result['proxyPort'] as int,
-        proxyToken: result['proxyToken'] as String,
         establishedAt: DateTime.now(),
         generation: _generation + 1,
       );

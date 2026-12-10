@@ -165,6 +165,8 @@ try {
 
 底层由 `VpnGateway`（`vpn_gateway.dart`）维护连接状态机（`VpnDisconnected` / `VpnConnecting` / `VpnReady` / `VpnDraining`），`app.dart` 监听网络切换（400ms 防抖）和前后台切换自动探活恢复。首次真正发起 VPN 请求时才加载 Rust 动态库并用本机 Passkey 认证，因此前提是已绑定统一门户；VPN 失败不会自动降级为直连，也不会重放请求体。
 
+Rust 引擎每次建立隧道时在 `127.0.0.1` 随机端口开一个本机代理，同一端口按首字节区分协议：`0x05` 走 SOCKS5（无认证、仅 CONNECT，支持域名和 IPv4，域名经隧道内 DNS 解析），其余按 HTTP CONNECT。代理不设口令，完全信任本机。隧道内最多同时 128 条目标连接，名额用尽时按各自协议答复（HTTP 503 / SOCKS5 REP 0x01）；尚未发出请求的握手连接另限 32 条、5 秒超时。
+
 ## 日志与诊断
 
 debug 和 release 构建都在本机留存完整脱敏诊断日志，不自动上传。业务写法、自动采集范围、脱敏规则与存储轮转见 [日志与诊断](logging.md)。

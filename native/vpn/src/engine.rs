@@ -21,7 +21,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const MAX_CONNECTIONS: usize = 64;
+/// 同时占用隧道 TCP / DNS 资源的目标连接上限；网页并发资源与后台 Dio 共用。
+const MAX_CONNECTIONS: usize = 128;
+/// 尚未发出目标请求的本地连接上限，防止突发连接在握手阶段占满文件描述符。
+const MAX_HANDSHAKES: usize = 32;
+/// 本地客户端发出完整 CONNECT 或 SOCKS5 请求的期限。
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const BUFFER_SIZE: usize = 64 * 1024;
 const IO_BUFFER_SIZE: usize = 16 * 1024;
 const TCP_OPEN_TIMEOUT: Duration = Duration::from_secs(8);
@@ -277,8 +282,8 @@ pub struct Handle {
     engine_id: Arc<AtomicU64>,
     exited_emitted: Arc<AtomicBool>,
     exit_event: Arc<Mutex<Option<ExitEvent>>>,
+    /// 本机回环代理端口，同一端口按首字节区分 HTTP CONNECT 与 SOCKS5，不设口令。
     pub proxy_port: u16,
-    pub proxy_token: String,
 }
 
 impl Handle {
@@ -516,7 +521,6 @@ fn start_inner(
             .expect("启动时代理监听存在")
             .local_addr()?
             .port(),
-        proxy_token: runner.proxy_token.clone(),
     };
     thread::Builder::new()
         .name("nuist-vpn".into())
@@ -556,7 +560,9 @@ struct Flow {
     pending: Vec<u8>,
     pending_offset: usize,
     ingress: Vec<u8>,
-    authorized: bool,
+    protocol: Protocol,
+    /// 已解析出目标并占用隧道连接名额，直到连接被移除。
+    requested: bool,
     established: bool,
     reject: bool,
     local_eof: bool,
@@ -581,8 +587,8 @@ struct Runner {
     waker: Arc<Waker>,
     listener: Option<mio::net::TcpListener>,
     probe_host: String,
-    proxy_token: String,
-    proxy_authorization: String,
+    /// 已发出目标请求的连接数；主循环处理时 `flows` 会被临时取走，因此单独计数。
+    tunnel_flows: usize,
     next_token: usize,
     engine_id: Arc<AtomicU64>,
     device: IpLink,
@@ -618,80 +624,141 @@ struct Runner {
     io_chunk_limit: usize,
 }
 
-/// CONNECT 凭据固定为 VPN 会话的随机口令，比较时不提前返回。
-fn authorization(token: &str) -> String {
-    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let input = format!("vpn:{token}");
-    let mut encoded = String::new();
-    for bytes in input.as_bytes().chunks(3) {
-        let a = bytes[0] as usize;
-        let b = bytes.get(1).copied().unwrap_or(0) as usize;
-        let c = bytes.get(2).copied().unwrap_or(0) as usize;
-        encoded.push(TABLE[a >> 2] as char);
-        encoded.push(TABLE[((a & 3) << 4) | (b >> 4)] as char);
-        encoded.push(if bytes.len() > 1 {
-            TABLE[((b & 15) << 2) | (c >> 6)] as char
-        } else {
-            '='
-        });
-        encoded.push(if bytes.len() > 2 {
-            TABLE[c & 63] as char
-        } else {
-            '='
-        });
-    }
-    format!("Basic {encoded}")
+/// 本地连接使用的代理协议；首字节为 0x05 时按 SOCKS5，否则按 HTTP CONNECT。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Protocol {
+    Unknown,
+    Http,
+    SocksGreeting,
+    SocksRequest,
+    Socks,
 }
 
-fn parse_connect(headers: &[u8], expected: &str) -> Result<(String, u16), u16> {
-    let text = std::str::from_utf8(headers).map_err(|_| 400u16)?;
-    let mut lines = text.split("\r\n");
-    let mut request = lines.next().ok_or(400u16)?.split_whitespace();
-    if request.next() != Some("CONNECT") {
-        return Err(405);
-    }
-    let authority = request.next().ok_or(400u16)?;
-    if request.next() != Some("HTTP/1.1") || request.next().is_some() {
-        return Err(400);
-    }
-    let mut credential = None;
-    for line in lines.filter(|line| !line.is_empty()) {
-        let (name, value) = line.split_once(':').ok_or(400u16)?;
-        if name.eq_ignore_ascii_case("proxy-authorization") {
-            if credential.is_some() {
-                return Err(407);
-            }
-            credential = Some(value.trim());
+/// 代理对本地客户端的答复，分别映射为 HTTP 状态码与 SOCKS5 REP 字段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reply {
+    Ok,
+    BadRequest,
+    NotAllowed,
+    AddressType,
+    Full,
+    Unreachable,
+    Refused,
+    Timeout,
+    Failure,
+}
+
+impl Reply {
+    fn http_status(self) -> (u16, &'static str) {
+        match self {
+            Reply::Ok => (200, "Connection Established"),
+            Reply::BadRequest | Reply::AddressType => (400, "Bad Request"),
+            Reply::NotAllowed => (405, "Method Not Allowed"),
+            Reply::Full => (503, "Service Unavailable"),
+            Reply::Timeout => (504, "Gateway Timeout"),
+            Reply::Unreachable | Reply::Refused | Reply::Failure => (502, "Bad Gateway"),
         }
     }
-    let credential = credential.ok_or(407u16)?;
-    if credential.len() != expected.len()
-        || credential
-            .as_bytes()
-            .iter()
-            .zip(expected.as_bytes())
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            != 0
-    {
-        return Err(407);
+
+    /// RFC 1928 第 6 节的 REP 取值。
+    fn socks_code(self) -> u8 {
+        match self {
+            Reply::Ok => 0x00,
+            Reply::BadRequest | Reply::Full | Reply::Failure => 0x01,
+            Reply::Unreachable => 0x04,
+            Reply::Refused => 0x05,
+            Reply::Timeout => 0x06,
+            Reply::NotAllowed => 0x07,
+            Reply::AddressType => 0x08,
+        }
     }
-    let (host, port) = authority.rsplit_once(':').ok_or(400u16)?;
-    if host.is_empty()
-        || host.len() > 253
-        || !host.is_ascii()
-        || host.contains(':')
-        || host
+}
+
+const SOCKS_VERSION: u8 = 0x05;
+const SOCKS_NO_AUTH: u8 = 0x00;
+const SOCKS_NO_ACCEPTABLE_METHOD: u8 = 0xff;
+const SOCKS_CONNECT: u8 = 0x01;
+const SOCKS_IPV4: u8 = 0x01;
+const SOCKS_DOMAIN: u8 = 0x03;
+
+fn valid_target(host: &str, port: u16) -> bool {
+    port > 0
+        && !host.is_empty()
+        && host.len() <= 253
+        && host.is_ascii()
+        && !host.contains(':')
+        && !host
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b == b'/' || b == b'@')
-    {
-        return Err(400);
+}
+
+/// 解析完整的 HTTP CONNECT 请求头；本机回环代理完全信任本机，不校验口令。
+fn parse_connect(headers: &[u8]) -> Result<(String, u16), Reply> {
+    let text = std::str::from_utf8(headers).map_err(|_| Reply::BadRequest)?;
+    let mut lines = text.split("\r\n");
+    let mut request = lines.next().ok_or(Reply::BadRequest)?.split_whitespace();
+    if request.next() != Some("CONNECT") {
+        return Err(Reply::NotAllowed);
     }
-    let port = port
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port > 0)
-        .ok_or(400u16)?;
+    let authority = request.next().ok_or(Reply::BadRequest)?;
+    if request.next() != Some("HTTP/1.1") || request.next().is_some() {
+        return Err(Reply::BadRequest);
+    }
+    if lines
+        .filter(|line| !line.is_empty())
+        .any(|line| !line.contains(':'))
+    {
+        return Err(Reply::BadRequest);
+    }
+    let (host, port) = authority.rsplit_once(':').ok_or(Reply::BadRequest)?;
+    let port = port.parse::<u16>().map_err(|_| Reply::BadRequest)?;
+    if !valid_target(host, port) {
+        return Err(Reply::BadRequest);
+    }
     Ok((host.to_owned(), port))
+}
+
+/// 解析 SOCKS5 CONNECT 请求，数据不足时返回 `Ok(None)`；成功时附带已消费的字节数。
+///
+/// 只支持 IPv4 与域名地址，IPv6 因隧道 DNS 只查 A 记录而返回地址类型不支持。
+fn parse_socks_request(bytes: &[u8]) -> Result<Option<(String, u16, usize)>, Reply> {
+    if bytes.len() < 4 {
+        return Ok(None);
+    }
+    if bytes[0] != SOCKS_VERSION {
+        return Err(Reply::Failure);
+    }
+    if bytes[1] != SOCKS_CONNECT {
+        return Err(Reply::NotAllowed);
+    }
+    let (host, used) = match bytes[3] {
+        SOCKS_IPV4 => {
+            if bytes.len() < 10 {
+                return Ok(None);
+            }
+            (
+                Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]).to_string(),
+                10,
+            )
+        }
+        SOCKS_DOMAIN => {
+            let Some(&length) = bytes.get(4) else {
+                return Ok(None);
+            };
+            let length = length as usize;
+            if bytes.len() < 5 + length + 2 {
+                return Ok(None);
+            }
+            let host = std::str::from_utf8(&bytes[5..5 + length]).map_err(|_| Reply::Failure)?;
+            (host.to_owned(), 5 + length + 2)
+        }
+        _ => return Err(Reply::AddressType),
+    };
+    let port = u16::from_be_bytes([bytes[used - 2], bytes[used - 1]]);
+    if !valid_target(&host, port) {
+        return Err(Reply::Failure);
+    }
+    Ok(Some((host, port, used)))
 }
 
 impl Runner {
@@ -726,8 +793,6 @@ impl Runner {
         poll.registry()
             .register(&mut listener, LISTENER, Interest::READABLE)?;
         let waker = Arc::new(Waker::new(poll.registry(), CONTROL)?);
-        let proxy_token: String = random::<32>()?.iter().map(|b| format!("{b:02x}")).collect();
-        let proxy_authorization = authorization(&proxy_token);
         let now = Instant::now();
         Ok(Self {
             tunnel,
@@ -737,8 +802,7 @@ impl Runner {
             waker,
             listener: Some(listener),
             probe_host,
-            proxy_token,
-            proxy_authorization,
+            tunnel_flows: 0,
             next_token: 3,
             engine_id: Arc::new(AtomicU64::new(0)),
             device,
@@ -832,7 +896,9 @@ impl Runner {
             };
             match listener.accept() {
                 Ok((mut local, _)) => {
-                    if self.flows.len() >= MAX_CONNECTIONS {
+                    // 隧道名额在读到请求后按协议答复；这里只限制握手中的连接数。
+                    // 尚未读取任何字节，无法区分协议，沿用 Dio 能识别为不可重试的 HTTP 503。
+                    if self.flows.len().saturating_sub(self.tunnel_flows) >= MAX_HANDSHAKES {
                         let _ = local.write_all(
                             b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n",
                         );
@@ -848,7 +914,7 @@ impl Runner {
                         query: None,
                         tcp: None,
                         port: 0,
-                        deadline: Instant::now() + TCP_OPEN_TIMEOUT,
+                        deadline: Instant::now() + HANDSHAKE_TIMEOUT,
                         connect_started: None,
                         local,
                         token,
@@ -857,7 +923,8 @@ impl Runner {
                         pending: Vec::new(),
                         pending_offset: 0,
                         ingress: Vec::new(),
-                        authorized: false,
+                        protocol: Protocol::Unknown,
+                        requested: false,
                         established: false,
                         reject: false,
                         local_eof: false,
@@ -872,23 +939,128 @@ impl Runner {
         Ok(())
     }
 
-    fn respond(flow: &mut Flow, status: u16) {
-        let phrase = match status {
-            200 => "Connection Established",
-            407 => "Proxy Authentication Required",
-            504 => "Gateway Timeout",
-            405 => "Method Not Allowed",
-            400 => "Bad Request",
-            _ => "Bad Gateway",
+    /// 把答复追加到待发送字节之后；客户端连发方法协商和请求时，尚未发出的
+    /// `[05 00]` 不能被随后的答复冲掉。
+    fn queue_reply(flow: &mut Flow, bytes: &[u8]) {
+        if flow.pending_offset == flow.pending.len() {
+            flow.pending.clear();
+            flow.pending_offset = 0;
+        }
+        flow.pending.extend_from_slice(bytes);
+    }
+
+    /// 按连接所用协议写入答复；非成功答复发送完毕后关闭连接。
+    fn respond(flow: &mut Flow, reply: Reply) {
+        let bytes = match flow.protocol {
+            // 方法协商尚未完成时只能拒绝全部认证方法，客户端随即断开。
+            Protocol::SocksGreeting => vec![SOCKS_VERSION, SOCKS_NO_ACCEPTABLE_METHOD],
+            Protocol::SocksRequest | Protocol::Socks => {
+                vec![SOCKS_VERSION, reply.socks_code(), 0, SOCKS_IPV4, 0, 0, 0, 0, 0, 0]
+            }
+            Protocol::Unknown | Protocol::Http => {
+                let (status, phrase) = reply.http_status();
+                format!("HTTP/1.1 {status} {phrase}\r\n\r\n").into_bytes()
+            }
         };
-        let challenge = if status == 407 {
-            "Proxy-Authenticate: Basic realm=\"vpn\"\r\n"
+        Self::queue_reply(flow, &bytes);
+        flow.reject = reply != Reply::Ok;
+    }
+
+    /// 解析已读取的握手字节，得到目标后打开隧道连接；数据不足时等待下次可读。
+    fn handshake(&mut self, flow: &mut Flow, now: Instant) {
+        loop {
+            match flow.protocol {
+                Protocol::Unknown => {
+                    let Some(&first) = flow.headers.first() else {
+                        return;
+                    };
+                    flow.protocol = if first == SOCKS_VERSION {
+                        Protocol::SocksGreeting
+                    } else {
+                        Protocol::Http
+                    };
+                }
+                Protocol::Http => {
+                    if let Some(end) = flow
+                        .headers
+                        .windows(4)
+                        .position(|bytes| bytes == b"\r\n\r\n")
+                    {
+                        let end = end + 4;
+                        match parse_connect(&flow.headers[..end]) {
+                            Ok((host, port)) => {
+                                flow.ingress = flow.headers.split_off(end);
+                                flow.headers.clear();
+                                self.open_target(flow, &host, port, now);
+                            }
+                            Err(reply) => Self::respond(flow, reply),
+                        }
+                    } else if flow.headers.len() >= 8192 {
+                        Self::respond(flow, Reply::BadRequest);
+                    }
+                    return;
+                }
+                Protocol::SocksGreeting => {
+                    let Some(&count) = flow.headers.get(1) else {
+                        return;
+                    };
+                    let end = 2 + count as usize;
+                    if flow.headers.len() < end {
+                        return;
+                    }
+                    if !flow.headers[2..end].contains(&SOCKS_NO_AUTH) {
+                        Self::respond(flow, Reply::NotAllowed);
+                        return;
+                    }
+                    flow.headers.drain(..end);
+                    Self::queue_reply(flow, &[SOCKS_VERSION, SOCKS_NO_AUTH]);
+                    flow.protocol = Protocol::SocksRequest;
+                }
+                Protocol::SocksRequest => {
+                    match parse_socks_request(&flow.headers) {
+                        Ok(None) => {}
+                        Ok(Some((host, port, used))) => {
+                            flow.ingress = flow.headers.split_off(used);
+                            flow.headers.clear();
+                            flow.protocol = Protocol::Socks;
+                            self.open_target(flow, &host, port, now);
+                        }
+                        Err(reply) => Self::respond(flow, reply),
+                    }
+                    return;
+                }
+                Protocol::Socks => return,
+            }
+        }
+    }
+
+    /// 占用隧道名额并开始解析或连接目标；名额用尽时按协议答复连接数已满。
+    fn open_target(&mut self, flow: &mut Flow, host: &str, port: u16, now: Instant) {
+        if self.tunnel_flows >= MAX_CONNECTIONS {
+            Self::respond(flow, Reply::Full);
+            return;
+        }
+        self.tunnel_flows += 1;
+        flow.requested = true;
+        flow.port = port;
+        flow.connect_started = Some(now);
+        if let Ok(ip) = host.parse::<Ipv4Addr>() {
+            flow.deadline = now + TCP_OPEN_TIMEOUT;
+            match self.connect_tcp(ip.into(), port) {
+                Ok(tcp) => flow.tcp = Some(tcp),
+                Err(_) => Self::respond(flow, Reply::Failure),
+            }
         } else {
-            ""
-        };
-        flow.pending = format!("HTTP/1.1 {status} {phrase}\r\n{challenge}\r\n").into_bytes();
-        flow.pending_offset = 0;
-        flow.reject = status != 200;
+            flow.deadline = now + DNS_OPEN_TIMEOUT;
+            match self.sockets.get_mut::<dns::Socket>(self.dns).start_query(
+                self.interface.context(),
+                host,
+                DnsQueryType::A,
+            ) {
+                Ok(query) => flow.query = Some(query),
+                Err(_) => Self::respond(flow, Reply::Failure),
+            }
+        }
     }
 
     fn start_probe(
@@ -958,7 +1130,7 @@ impl Runner {
     fn check_blackhole(&mut self) -> io::Result<()> {
         let now = Instant::now();
         let stalled_connection = self.flows.iter().any(|flow| {
-            flow.authorized
+            flow.requested
                 && !flow.established
                 && !flow.reject
                 && flow
@@ -985,7 +1157,7 @@ impl Runner {
         let budget = self.io_budget();
         let chunk_limit = self.io_chunk_limit();
         if !flow.established && !flow.reject && now >= flow.deadline {
-            if flow.authorized {
+            if flow.requested {
                 let mut health = self.health.lock().unwrap_or_else(|e| e.into_inner());
                 if flow.query.is_some() {
                     health.dns_timeouts += 1;
@@ -995,63 +1167,25 @@ impl Runner {
                 drop(health);
                 self.consecutive_timeouts += 1;
             }
-            Self::respond(flow, 504);
+            Self::respond(flow, Reply::Timeout);
         }
         if self.terminal.is_some() && !flow.established {
             return Ok(false);
         }
-        if !flow.authorized && !flow.reject {
+        if !flow.requested && !flow.reject {
             let mut bytes = [0u8; 1024];
-            loop {
+            // SOCKS5 方法协商需要先回复再收请求，每轮读完已到达的字节后统一解析。
+            while flow.headers.len() < 8192 {
                 match flow.local.read(&mut bytes) {
                     Ok(0) => return Ok(false),
                     Ok(count) => flow.headers.extend_from_slice(&bytes[..count]),
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) => return Err(e),
                 }
-                if let Some(end) = flow
-                    .headers
-                    .windows(4)
-                    .position(|bytes| bytes == b"\r\n\r\n")
-                {
-                    let end = end + 4;
-                    match parse_connect(&flow.headers[..end], &self.proxy_authorization) {
-                        Ok((host, port)) => {
-                            flow.port = port;
-                            flow.authorized = true;
-                            flow.connect_started = Some(now);
-                            flow.ingress = flow.headers.split_off(end);
-                            flow.headers.fill(0);
-                            flow.headers.clear();
-                            if let Ok(ip) = host.parse::<Ipv4Addr>() {
-                                flow.deadline = now + TCP_OPEN_TIMEOUT;
-                                match self.connect_tcp(ip.into(), port) {
-                                    Ok(tcp) => flow.tcp = Some(tcp),
-                                    Err(_) => Self::respond(flow, 502),
-                                }
-                            } else {
-                                flow.deadline = now + DNS_OPEN_TIMEOUT;
-                                match self.sockets.get_mut::<dns::Socket>(self.dns).start_query(
-                                    self.interface.context(),
-                                    &host,
-                                    DnsQueryType::A,
-                                ) {
-                                    Ok(query) => flow.query = Some(query),
-                                    Err(_) => Self::respond(flow, 502),
-                                }
-                            }
-                        }
-                        Err(status) => Self::respond(flow, status),
-                    }
-                    break;
-                }
-                if flow.headers.len() >= 8192 {
-                    Self::respond(flow, 400);
-                    break;
-                }
             }
+            self.handshake(flow, now);
         }
-        if flow.authorized && !flow.established && !flow.reject {
+        if flow.requested && !flow.established && !flow.reject {
             let mut bytes = [0u8; 1024];
             while flow.ingress.len() < BUFFER_SIZE {
                 match flow.local.read(&mut bytes) {
@@ -1075,16 +1209,16 @@ impl Runner {
                             flow.deadline = now + TCP_OPEN_TIMEOUT;
                             match self.connect_tcp(*ip, flow.port) {
                                 Ok(tcp) => flow.tcp = Some(tcp),
-                                Err(_) => Self::respond(flow, 502),
+                                Err(_) => Self::respond(flow, Reply::Failure),
                             }
                         } else {
-                            Self::respond(flow, 502);
+                            Self::respond(flow, Reply::Unreachable);
                         }
                     }
                     Err(dns::GetQueryResultError::Pending) => {}
                     Err(_) => {
                         flow.query = None;
-                        Self::respond(flow, 502);
+                        Self::respond(flow, Reply::Unreachable);
                     }
                 }
             }
@@ -1098,11 +1232,11 @@ impl Runner {
                         // 已切换为原始字节流，远端 RST 只能关闭连接，不能把 HTTP 错误混进正文。
                         return Err(error(io::ErrorKind::ConnectionAborted, "隧道内 TCP 已关闭"));
                     }
-                    Self::respond(flow, 502);
+                    Self::respond(flow, Reply::Refused);
                 } else if !flow.established && socket.state() == tcp::State::Established {
                     flow.established = true;
                     self.consecutive_timeouts = 0;
-                    Self::respond(flow, 200);
+                    Self::respond(flow, Reply::Ok);
                 }
             }
         }
@@ -1241,6 +1375,9 @@ impl Runner {
     }
 
     fn remove(&mut self, mut flow: Flow) {
+        if flow.requested {
+            self.tunnel_flows = self.tunnel_flows.saturating_sub(1);
+        }
         if self.terminal.is_some() {
             let _ = Self::drain_local(&mut flow, &mut self.io_buffer);
         }
@@ -1563,7 +1700,7 @@ impl Runner {
             });
             if self.terminal.is_none()
                 && self.probe.is_none()
-                && flow.authorized
+                && flow.requested
                 && !flow.established
                 && !flow.reject
             {
