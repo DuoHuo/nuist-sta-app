@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.os.SystemClock
+import android.util.TypedValue
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -49,6 +51,7 @@ import dev.duohuo.nuist_sta_app.NotifyStore
 import dev.duohuo.nuist_sta_app.R
 import dev.duohuo.nuist_sta_app.TimetableWidgetProvider
 import java.util.Calendar
+import kotlin.math.ceil
 
 private val LocalWidgetTheme = staticCompositionLocalOf<WidgetTheme?> { null }
 
@@ -157,13 +160,28 @@ private fun HostMeasuredCard(data: WidgetSnapshot, square: Boolean, surface: Gla
                     }
                 }
             }
+            !square -> Box(GlanceModifier.fillMaxWidth().defaultWeight()) {
+                // Glance 只能等分权重，固定比例交给原生槽位布局；每节课占一份布局副本的对应槽位并叠放。
+                val layout = if (courses.size >= 3) R.layout.widget_course_slots_three
+                    else R.layout.widget_course_slots_two
+                val slots = listOf(R.id.wg_slot_1, R.id.wg_slot_2, R.id.wg_slot_3)
+                courses.forEachIndexed { index, course ->
+                    AndroidRemoteViews(RemoteViews(context.packageName, layout), slots[index],
+                        GlanceModifier.fillMaxSize()) {
+                        HostMeasuredCourse(course, data, square, index, courses.size, GlanceModifier.fillMaxHeight())
+                    }
+                }
+                if (courses.size == 1 && data.pending.size == 1) {
+                    Box(GlanceModifier.fillMaxSize(), contentAlignment = Alignment.BottomStart) {
+                        Label(lastItemText(courses.first()), 10f, R.color.wg_t3)
+                    }
+                }
+            }
             else -> Column(GlanceModifier.fillMaxWidth().defaultWeight()) {
                 courses.forEachIndexed { index, course ->
                     if (index > 0) Spacer(GlanceModifier.height(if (honorSquare) 6.dp else 5.dp))
-                    val modifier = if (!square && courses.size > 1 && index < 2) GlanceModifier.defaultWeight()
-                        else GlanceModifier
-                    if (square && !honorSquare && index > 0) Spacer(GlanceModifier.defaultWeight())
-                    HostMeasuredCourse(course, data, square, index, courses.size, modifier)
+                    if (!honorSquare && index > 0) Spacer(GlanceModifier.defaultWeight())
+                    HostMeasuredCourse(course, data, square, index, courses.size)
                 }
                 if (courses.size == 1) {
                     Spacer(GlanceModifier.defaultWeight())
@@ -195,8 +213,8 @@ private fun HostMeasuredCourse(
     val compactRows = singleLine || (!square && largeHonorText && count > 1)
     val ongoing = main && course.start <= data.now
     val target = if (ongoing) course.end else course.start
-    val countdown = main && data.preferences.showCountdown && target - data.now in 1..3_600_000L
-    val clock = if (countdown) "${TimetableWidgetUpdates.minutes(data.now, target)} 分钟" else widgetTime(target)
+    val countdown = !square && ongoing && data.preferences.showCountdown
+    val clock = widgetTime(target)
     val clockLabel = if (tomorrow) "明天" else if (countdown) {
         "距${if (ongoing) course.endLabel else course.startLabel}"
     } else if (ongoing) course.endLabel else course.startLabel
@@ -215,7 +233,8 @@ private fun HostMeasuredCourse(
     Box(surface.padding(horizontal = if (square) 0.dp else 8.dp,
         vertical = if (square || compact) 0.dp else 2.dp).semantics {
         contentDescription = listOf(course.displayName, course.location, course.teacher, course.nodes,
-            course.timeRange, clockLabel, clock).filter { it.isNotBlank() }.joinToString("，")
+            course.timeRange, if (countdown) "正在进行，${widgetTime(course.end)} ${course.endLabel}"
+            else "$clockLabel，$clock").filter { it.isNotBlank() }.joinToString("，")
     }, contentAlignment = Alignment.CenterStart) {
         // 色条由原生相对布局贴齐文字容器，不用 fillMaxHeight 反向撑高自然高度行。
         AndroidRemoteViews(courseContentViews(LocalContext.current, course), R.id.wg_course_content,
@@ -226,7 +245,7 @@ private fun HostMeasuredCourse(
                         AdaptiveCourseTitle(course.displayName, main, if (main && count == 1) 2 else 1)
                     } else {
                         Label(course.displayName, if (square) { if (main) 16f else 12f } else if (singleLine) 13f else 14f,
-                            R.color.wg_t1, medium = true, lines = if (main && count == 1) 2 else 1)
+                            R.color.wg_t1, medium = true, lines = if (square && main && count == 1) 2 else 1)
                     }
                     if (!compactRows) {
                         if (detail.isNotBlank() && !dense && !largeHonorText && (!square || main)) {
@@ -241,10 +260,17 @@ private fun HostMeasuredCourse(
                     Spacer(GlanceModifier.width(8.dp))
                     Column(horizontalAlignment = Alignment.End, verticalAlignment = Alignment.CenterVertically) {
                         val color = if (main) { if (ongoing) R.color.wg_acc else R.color.wg_brk_text } else R.color.wg_t1
-                        if (!compactRows) {
+                        if (!compactRows || countdown) {
                             Label(clockLabel, 10f, if (main) color else R.color.wg_t3)
                         }
-                        Label(clock, if (singleLine) 13f else if (main) 17f else 15f, color, medium = true)
+                        if (countdown) {
+                            val clockSize = if (singleLine) 13f else 17f
+                            val width = ceil(WidgetTextMeasure(LocalContext.current)
+                                .width(countdownSample(course.end - data.now), clockSize, medium = true) + 4f)
+                            Countdown(course, data, clockSize, color, GlanceModifier.width(width.dp))
+                        } else {
+                            Label(clock, if (singleLine) 13f else if (main) 17f else 15f, color, medium = true)
+                        }
                     }
                 }
             }
@@ -331,7 +357,7 @@ private fun TimetableCard(data: WidgetSnapshot, square: Boolean, modifier: Glanc
                 }
                 val tomorrow = plan.tomorrow
                 if (tomorrow != null) {
-                    Course(tomorrow, square, false, false, GlanceModifier.height(tomorrow.height.dp))
+                    Course(tomorrow, data, square, false, false, GlanceModifier.height(tomorrow.height.dp))
                 } else {
                     Box(GlanceModifier.fillMaxWidth().height(plan.tomorrowHeight.dp), contentAlignment = Alignment.Center) {
                         Label("明天没有安排", 12f, R.color.wg_t3)
@@ -342,13 +368,13 @@ private fun TimetableCard(data: WidgetSnapshot, square: Boolean, modifier: Glanc
             val blocks = plan.blocks
             Column(GlanceModifier.fillMaxWidth().defaultWeight()) {
                 if (square && blocks.size > 1) Spacer(GlanceModifier.defaultWeight())
+                // 宽卡的 block.height 已是按比例算好的固定高度，剩余空间统一留白。
                 blocks.forEachIndexed { index, block ->
                     if (index > 0) Spacer(GlanceModifier.height(5.dp))
-                    val modifier = if (!square && blocks.size > 1 && !block.compact) GlanceModifier.defaultWeight()
-                        else GlanceModifier.height(block.height.dp)
-                    Course(block, square, index == 0, block.course.start <= data.now, modifier)
+                    Course(block, data, square, index == 0, block.course.start <= data.now,
+                        GlanceModifier.height(block.height.dp))
                 }
-                if (square || blocks.size == 1) Spacer(GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.defaultWeight())
                 if (plan.lastHeight > 0) {
                     Spacer(GlanceModifier.height(4.dp))
                     Label(lastItemText(blocks.first().course), 10f, R.color.wg_t3,
@@ -378,19 +404,21 @@ private fun Header(data: WidgetSnapshot, square: Boolean, shown: Int, modifier: 
 }
 
 @Composable
-private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: Boolean, modifier: GlanceModifier) {
+private fun Course(block: CourseBlock, data: WidgetSnapshot, square: Boolean, main: Boolean, ongoing: Boolean, modifier: GlanceModifier) {
     var surface = modifier.fillMaxWidth()
     val chipTint = chipTint(LocalWidgetTheme.current)
 
     if (!square && !block.compact) surface = surface.background(ImageProvider(R.drawable.wg_chip), colorFilter = chipTint)
     val horizontal = if (square) 0.dp else 8.dp
+    val countdown = !square && main && ongoing && data.preferences.showCountdown
     val description = listOf(block.course.displayName, block.course.location, block.course.teacher,
-        block.course.timeRange, block.clockLabel, block.clock).filter { it.isNotBlank() }.joinToString("，")
+        block.course.timeRange, if (countdown) "正在进行，${widgetTime(block.course.end)} ${block.course.endLabel}"
+        else "${block.clockLabel}，${block.clock}").filter { it.isNotBlank() }.joinToString("，")
     Box(surface.padding(horizontal = horizontal, vertical = if (square || block.compact) 0.dp else 2.dp)
         .semantics { contentDescription = description }, contentAlignment = Alignment.CenterStart) {
-        // 文字栈和竖条共享自然高度，避免在桌面上对 RemoteViews 二次测量或拉伸。
-        Row(GlanceModifier.fillMaxWidth().height(block.contentHeight.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        // 行撑满固定高度的卡片，色条随卡片拉满，文字列与时间列各自垂直居中。
+        // 卡片高度由比例决定，行内不再锁定按内容预估的高度。
+        Row(GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             Image(ImageProvider(R.drawable.wg_bar), contentDescription = null,
                 modifier = GlanceModifier.width(4.dp).fillMaxHeight(), contentScale = ContentScale.FillBounds,
                 colorFilter = ColorFilter.tint(courseColor(LocalContext.current, block.course)))
@@ -412,10 +440,45 @@ private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: 
                     verticalAlignment = Alignment.CenterVertically) {
                     val color = if (main) { if (ongoing) R.color.wg_acc else R.color.wg_brk_text } else R.color.wg_t1
                     if (block.clockLabel.isNotBlank()) Label(block.clockLabel, 10f, if (main) color else R.color.wg_t3)
-                    Label(block.clock, block.clockSize, color, medium = true)
+                    if (countdown) {
+                        Countdown(block.course, data, block.clockSize, color, GlanceModifier.fillMaxWidth())
+                    } else {
+                        Label(block.clock, block.clockSize, color, medium = true)
+                    }
                 }
             }
         }
+    }
+}
+
+/** 由桌面宿主运行实时倒计时；读屏使用固定结束时刻，避免逐秒播报。 */
+@Composable
+private fun Countdown(
+    course: WidgetCourse, data: WidgetSnapshot, clockSize: Float, color: Int,
+    modifier: GlanceModifier = GlanceModifier,
+) {
+    val context = LocalContext.current
+    val colors = widgetColor(context, color, LocalWidgetTheme.current)
+    val height = countdownHeight(context, clockSize)
+    val views = RemoteViews(context.packageName, R.layout.widget_course_countdown).apply {
+        setChronometerCountDown(R.id.wg_course_countdown, true)
+        setChronometer(R.id.wg_course_countdown,
+            SystemClock.elapsedRealtime() + (course.end - data.now), null, true)
+        setTextViewTextSize(R.id.wg_course_countdown, TypedValue.COMPLEX_UNIT_SP, clockSize)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            setColorInt(R.id.wg_course_countdown, "setTextColor",
+                colors.getColor(widgetThemeContext(context, false)).toArgb(),
+                colors.getColor(widgetThemeContext(context, true)).toArgb())
+        } else {
+            setTextColor(R.id.wg_course_countdown, colors.getColor(context).toArgb())
+        }
+        setContentDescription(R.id.wg_course_countdown,
+            "正在进行，${widgetTime(course.end)} ${course.endLabel}")
+    }
+    // Chronometer 以 wrap_content 嵌入时会在桌面上塌成 0 高，必须显式给高度；
+    // 宽度由调用方按最长读数固定，避免逐秒跳动。
+    Box(modifier.height(height.dp), contentAlignment = Alignment.CenterEnd) {
+        AndroidRemoteViews(views, GlanceModifier.fillMaxSize())
     }
 }
 

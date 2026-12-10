@@ -943,13 +943,15 @@ class _TimetableWidgetSettingsPageState
                   ),
                 ),
               ],
+              // 下课倒计时开关暂时隐藏，小组件固定不显示倒计时。
               for (final option in WidgetDisplayOption.values)
-                if (week
-                    ? (option == WidgetDisplayOption.teacher ||
-                          option == WidgetDisplayOption.period)
-                    : (!square ||
-                          option == WidgetDisplayOption.teacher ||
-                          option == WidgetDisplayOption.location))
+                if (option != WidgetDisplayOption.countdown &&
+                    (week
+                        ? (option == WidgetDisplayOption.teacher ||
+                              option == WidgetDisplayOption.period)
+                        : (!square ||
+                              option == WidgetDisplayOption.teacher ||
+                              option == WidgetDisplayOption.location)))
                   TimetableSettingsSwitchRow(
                     key: Key('tt_settings_${option.field}'),
                     title: option.title,
@@ -2248,7 +2250,7 @@ class _WidgetSettingsPreview extends StatelessWidget {
               final height = square ? width : 168.0;
               final innerWidth = width - 20;
               final timerWidth = textWidth(
-                '60 分钟',
+                '88:88',
                 17,
                 FontWeight.w600,
               ).clamp(68.0, double.infinity);
@@ -2416,15 +2418,19 @@ class _WidgetSettingsPreview extends StatelessWidget {
                             children: [
                               if (!compact)
                                 label(
-                                  index == 0 && settings.widgetShowCountdown
-                                      ? '距上课'
+                                  index == 0 && widgetCountdownEnabled
+                                      ? '距下课'
+                                      : index == 0
+                                      ? '下课'
                                       : '上课',
                                   10,
                                   color: index == 0 ? accent : colors.labelText,
                                 ),
                               label(
-                                index == 0 && settings.widgetShowCountdown
-                                    ? '49 分钟'
+                                index == 0 && widgetCountdownEnabled
+                                    ? '35:00'
+                                    : index == 0
+                                    ? '20:20'
                                     : start,
                                 index == 0
                                     ? 17

@@ -112,7 +112,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="35 分钟"
+                android:text="35:00"
                 android:textSize="17sp"
                 android:textColor="@color/wg_acc"
                 android:includeFontPadding="false"

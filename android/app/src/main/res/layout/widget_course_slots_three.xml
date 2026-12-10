@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 宽卡三节课的固定比例槽位：前两节各 38%，第三节紧凑行占剩余 24%。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+    <FrameLayout
+        android:id="@+id/wg_slot_1"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="38" />
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="5dp" />
+    <FrameLayout
+        android:id="@+id/wg_slot_2"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="38" />
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="5dp" />
+    <FrameLayout
+        android:id="@+id/wg_slot_3"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="24" />
+</LinearLayout>

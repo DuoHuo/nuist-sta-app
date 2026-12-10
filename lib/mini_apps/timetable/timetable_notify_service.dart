@@ -118,7 +118,7 @@ class TimetableNotifyService {
     );
   }
 
-  // ---- 小组件显示开关（默认全开）----
+  // ---- 小组件显示开关（下课倒计时默认关，其余默认开）----
 
   bool get widgetShowTeacher => _ctl.settings.widgetShowTeacher;
   bool get widgetShowLocation => _ctl.settings.widgetShowLocation;
@@ -133,7 +133,7 @@ class TimetableNotifyService {
     return WidgetPrefs(
       showTeacher: s.widgetShowTeacher,
       showLocation: s.widgetShowLocation,
-      showCountdown: s.widgetShowCountdown,
+      showCountdown: widgetCountdownEnabled && s.widgetShowCountdown,
       showCount: s.widgetShowCount,
       showPeriod: s.widgetShowPeriod,
       courseCount: s.widgetCourseCount,

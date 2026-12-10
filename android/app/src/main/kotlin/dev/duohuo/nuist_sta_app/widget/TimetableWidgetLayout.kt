@@ -4,9 +4,11 @@ import android.content.Context
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.TypedValue
-import android.view.View
-import android.widget.TextView
+import android.text.TextPaint
+import android.text.StaticLayout
+import android.text.Layout
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /** 一块课程的显示内容和自然高度，不保存任何桌面坐标或方向猜测。 */
 internal data class CourseBlock(
@@ -40,38 +42,30 @@ internal data class WidgetLayout(
 )
 
 /** 按 Android 实际字体与字号计算文字预算；只精简内容，不缩放或偏移宿主视图。 */
-internal class WidgetTextMeasure(private val context: Context) {
+internal class WidgetTextMeasure(val context: Context) {
     private val density = context.resources.displayMetrics.density
 
-    private fun text(value: String, sp: Float, medium: Boolean) = TextView(context).apply {
-        text = value
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+    private fun paint(sp: Float, medium: Boolean) = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics)
         typeface = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
-        // Glance 的标准 TextView 保留系统字体边界，测量必须与真实远程视图一致。
-        includeFontPadding = true
     }
 
     fun width(value: String, sp: Float, medium: Boolean = false): Float =
-        text(value, sp, medium).apply {
-            measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        }.measuredWidth / density
+        ceil(Layout.getDesiredWidth(value, paint(sp, medium))) / density
 
     fun height(value: String, sp: Float, availableWidth: Float, lines: Int = 1, medium: Boolean = false): Float =
-        text(value, sp, medium).apply {
-            maxLines = lines
-            measure(View.MeasureSpec.makeMeasureSpec(ceil(availableWidth.coerceAtLeast(1f) * density).toInt(),
-                View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        }.measuredHeight / density
+        StaticLayout.Builder.obtain(value, 0, value.length, paint(sp, medium),
+            ceil(availableWidth.coerceAtLeast(1f) * density).toInt())
+            .setIncludePad(true).setMaxLines(lines).build().height / density
 
     fun firstFitting(values: List<String>, sp: Float, width: Float): String =
         values.firstOrNull { width(it, sp) <= width } ?: values.last()
 
     fun ellipsize(value: String, sp: Float, width: Float): String {
         if (value.isEmpty() || width <= 0f || width(value, sp) <= width) return value
-        val view = text(value, sp, false)
         return TextUtils.ellipsize(
             value,
-            view.paint,
+            paint(sp, false),
             width * density,
             TextUtils.TruncateAt.END,
         ).toString()
@@ -92,23 +86,32 @@ internal object TimetableWidgetLayout {
         }
         val pending = data.pending
         var details = true
-        var multiline = true
+        // 宽卡课名固定单行省略；2×2 保留原有的两行课名降级。
+        var multiline = square
         var count = minOf(pending.size, if (square) 2 else data.preferences.courseCount)
         fun blocks() = pending.take(count).mapIndexed { index, course ->
             block(measure, course, data, square, index, innerWidth, details, multiline)
         }
         var blocks = if (data.usable) blocks() else emptyList()
-        fun needed(): Float {
-            val courses = if (!square && blocks.size > 1) {
-                maxOf(blocks[0].height, blocks[1].height) * 2 + (blocks.getOrNull(2)?.height ?: 0f)
-            } else blocks.sumOf { it.height.toDouble() }.toFloat()
-            return courses + (blocks.size - 1).coerceAtLeast(0) * 5
-        }
-        if (needed() > body) { multiline = false; blocks = blocks() }
-        if (needed() > body) { details = false; blocks = blocks() }
-        while (needed() > body && count > 1) { count--; blocks = blocks() }
-        if (needed() > body) {
-            hideHeader()
+        fun needed(): Float = blocks.sumOf { it.height.toDouble() }.toFloat() +
+            (blocks.size - 1).coerceAtLeast(0) * 5
+        if (square) {
+            if (needed() > body) { multiline = false; blocks = blocks() }
+            if (needed() > body) { details = false; blocks = blocks() }
+            while (needed() > body && count > 1) { count--; blocks = blocks() }
+            if (needed() > body) hideHeader()
+        } else if (blocks.isNotEmpty()) {
+            // 宽卡每节课按内容区比例固定高度，与荣耀／vivo 的原生槽位布局一致，不随内容伸缩。
+            fun fits() = blocks.withIndex().all { (index, block) ->
+                block.height <= wideSlotHeight(body, blocks.size, index)
+            }
+            if (!fits()) { details = false; blocks = blocks() }
+            if (!fits()) hideHeader()
+            // 极端字号下最后才减少节数，避免内容被固定高度裁切。
+            while (!fits() && count > 1) { count--; blocks = blocks() }
+            blocks = blocks.mapIndexed { index, block ->
+                block.copy(height = wideSlotHeight(body, blocks.size, index))
+            }
         }
         // “最后一节”和非课程的“最后一项”等宽，统一预留一次文字高度。
         val lastHeight = measure.height("今天最后一项", 10f, innerWidth) + 4f
@@ -150,12 +153,13 @@ internal object TimetableWidgetLayout {
         val nameSize = if (square) { if (main) 16f else 12f } else if (compact) 13f else 14f
         val ongoing = main && course.start <= data.now
         val target = if (ongoing) course.end else course.start
-        val countdown = main && data.preferences.showCountdown && target - data.now in 1..3_600_000L
-        var clock = if (countdown) "${TimetableWidgetUpdates.minutes(data.now, target)} 分钟" else widgetTime(target)
+        val countdown = !square && ongoing && data.preferences.showCountdown
+        var clock = if (countdown) countdownSample(course.end - data.now) else widgetTime(target)
         val clockSize = if (main) 17f else if (compact) 12f else 15f
-        var clockWidth = if (square) 0f else maxOf(if (main) 68f else 64f, measure.width(clock, clockSize, true))
+        val clockMeasureWidth = measure.width(clock, clockSize, true) + if (countdown) 4f else 0f
+        var clockWidth = if (square) 0f else maxOf(if (main) 68f else 64f, clockMeasureWidth)
         val padding = if (square) 12f else 28f
-        if (square || !compact && measure.width(course.timeRange, 10f) > width - padding - clockWidth - 8f) {
+        if (square || !countdown && !compact && measure.width(course.timeRange, 10f) > width - padding - clockWidth - 8f) {
             clock = ""
             clockWidth = 0f
         }
@@ -215,11 +219,40 @@ internal object TimetableWidgetLayout {
         val clockLabel = if (compact) "" else if (tomorrow) "明天" else if (countdown) {
             "距${if (ongoing) course.endLabel else course.startLabel}"
         } else if (ongoing) course.endLabel else course.startLabel
-        val clockHeight = if (clockWidth == 0f) 0f else measure.height(clock, clockSize, clockWidth, medium = true) +
+        val clockValueHeight = if (clockWidth == 0f) 0f
+            else if (countdown) countdownHeight(measure.context, clockSize)
+            else measure.height(clock, clockSize, clockWidth, medium = true)
+        val clockHeight = if (clockWidth == 0f) 0f else clockValueHeight +
             (if (clockLabel.isNotEmpty()) measure.height(clockLabel, 10f, clockWidth) else 0f)
         val natural = maxOf(textHeight, clockHeight) + if (square || compact) 0 else 4
         return CourseBlock(course, nameSize, nameLines, detail, time, timeSize,
             clockLabel, clock, clockWidth, clockSize, maxOf(textHeight, clockHeight),
             maxOf(natural, if (square && !main) 42f else if (compact) 24f else 0f), compact)
     }
+}
+
+/**
+ * 宽卡第 [index] 节课的固定高度，比例与 `widget_course_slots_two/three.xml` 保持一致：
+ * 一到两节各占 45%，三节时前两节各 38%、第三节紧凑行占 24%，间距 5dp 先行扣除。
+ */
+internal fun wideSlotHeight(body: Float, count: Int, index: Int): Float {
+    val three = count >= 3
+    val unit = (body - if (three) 10f else 5f).coerceAtLeast(1f)
+    val ratio = if (!three) 0.45f else if (index < 2) 0.38f else 0.24f
+    return floor(unit * ratio)
+}
+
+/**
+ * 倒计时控件的固定高度（dp）：按字号 1.5 倍行高换算，跟随系统字体缩放（含非线性缩放），
+ * 不依赖文字测量，保证 Chronometer 上下不被裁切。
+ */
+internal fun countdownHeight(context: Context, clockSize: Float): Float {
+    val metrics = context.resources.displayMetrics
+    return ceil(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, clockSize * 1.5f, metrics) / metrics.density)
+}
+
+internal fun countdownSample(remainingMs: Long): String = when {
+    remainingMs >= 36_000_000L -> "88:88:88"
+    remainingMs >= 3_600_000L -> "8:88:88"
+    else -> "88:88"
 }

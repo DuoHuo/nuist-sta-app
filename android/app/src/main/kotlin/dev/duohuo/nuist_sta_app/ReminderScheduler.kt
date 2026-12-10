@@ -177,7 +177,7 @@ class NotifySystemEventReceiver : BroadcastReceiver() {
             } catch (error: Exception) {
                 diagnostics.add(notifyFailureDetails(error, "reminder.system_reschedule") + ("reason_code" to "reminder_reschedule_failed"))
             }
-            try { TimetableWidgetProvider.refreshAll(app) } catch (error: Exception) {
+            try { TimetableWidgetProvider.refreshAll(app, force = true) } catch (error: Exception) {
                 diagnostics.add(notifyFailureDetails(error, "widget.system_refresh") + ("reason_code" to "widget_refresh_failed"))
             }
         }

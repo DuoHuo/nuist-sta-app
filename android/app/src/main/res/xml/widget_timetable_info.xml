@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- updatePeriodMillis=0：不用系统轮询，刷新由 AlarmManager 在上下课时刻触发 -->
+<!-- 上下课由 AlarmManager 刷新，系统每小时提供恢复更新。 -->
 <!-- 荣耀按同网格两列宽度折算可见高度，占格仍为 4×2。 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="@dimen/wg_4x2_min_width"
@@ -7,8 +7,8 @@
     android:targetCellWidth="4"
     android:targetCellHeight="2"
     android:resizeMode="none"
-    android:updatePeriodMillis="0"
-    android:initialLayout="@layout/glance_default_loading_layout"
+    android:updatePeriodMillis="3600000"
+    android:initialLayout="@layout/widget_timetable_initial"
     android:previewImage="@drawable/wg_timetable_picker_preview"
     android:previewLayout="@layout/widget_timetable_preview"
     android:description="@string/wg_description"

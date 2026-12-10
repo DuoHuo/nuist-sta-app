@@ -192,13 +192,19 @@ enum WidgetUpdateReason { noSchedule, jwxtUnbound, jwxtExpired }
 /// 小组件课程块样式：主块样式（大块，含倒计时或右侧开始时间）/ 紧凑行。
 enum WidgetItemStyle { main, compact }
 
+/// 小组件下课倒计时是否可用。
+///
+/// 目前隐藏设置开关并固定为关：旧版本默认开启并已持久化 `true`，
+/// 不在此处屏蔽的话，这部分用户将无法关掉倒计时。
+const bool widgetCountdownEnabled = false;
+
 /// 小组件显示开关（默认全开），随 payload 的 `prefs` 交给原生端。
 @immutable
 class WidgetPrefs {
   const WidgetPrefs({
     this.showTeacher = true,
     this.showLocation = true,
-    this.showCountdown = true,
+    this.showCountdown = false,
     this.showCount = true,
     this.showPeriod = true,
     this.courseCount = 2,
@@ -210,7 +216,7 @@ class WidgetPrefs {
   /// 显示地点；关时 payload 中 location=''。
   final bool showLocation;
 
-  /// 主块倒计时；关时原生显示静态「HH:mm 上课 / 下课」。
+  /// 4×2 主块进行中显示下课倒计时；关时显示静态下课 / 结束时间，默认关。
   final bool showCountdown;
 
   /// 表头「+N」表示未展示的课程数量。
@@ -497,45 +503,24 @@ int widgetCountdownMinutes(DateTime now, DateTime target) {
   return ms <= 0 ? 0 : (ms + 59999) ~/ 60000;
 }
 
-/// 下一次重绘：上下课、分钟倒计时变化及次日 00:01。
-/// 原生排闹钟时另加 1 秒避开边界；关闭倒计时时不增加分钟刷新。
+/// 下一次重绘仅在上下课和次日零点；开关不增加刷新次数。
+/// 实时倒计时由原生 Chronometer 运行，原生排闹钟时另加 50 毫秒避开边界。
 DateTime nextWidgetRefreshAt(
   DateTime now,
   List<NotifyClass> windowClasses, {
   bool showCountdown = true,
 }) {
-  var next = DateTime(now.year, now.month, now.day + 1, 0, 1);
+  var next = DateTime(now.year, now.month, now.day + 1);
   for (final c in windowClasses) {
-    for (final t in [
-      c.start.subtract(const Duration(hours: 1)),
-      c.start,
-      c.end.subtract(const Duration(hours: 1)),
-      c.end,
-    ]) {
+    for (final t in [c.start, c.end]) {
       if (t.isAfter(now) && t.isBefore(next)) next = t;
-    }
-  }
-  if (showCountdown) {
-    final today = [
-      for (final c in windowClasses)
-        if (formatDate(c.start) == formatDate(now) && c.end.isAfter(now)) c,
-    ]..sort((a, b) => a.start.compareTo(b.start));
-    final main = today.firstOrNull;
-    if (main != null) {
-      final target = main.start.isAfter(now) ? main.start : main.end;
-      if (target.difference(now) <= const Duration(hours: 1)) {
-        final change = target.subtract(
-          Duration(minutes: widgetCountdownMinutes(now, target) - 1),
-        );
-        if (change.isAfter(now) && change.isBefore(next)) next = change;
-      }
     }
   }
   return next;
 }
 
 /// 4×2 的标准高度预算：优先保留当前课与下一节，空间不足时先精简详情。
-/// [fontScale] 用于预览与边界检查；原生使用 TextView 的真实测量值。
+/// [fontScale] 用于预览与边界检查；原生使用 TextPaint 与 StaticLayout 的文字测量值。
 ({int rows, int more, int badge}) widgetLayout({
   required int remaining,
   int heightDp = 168,

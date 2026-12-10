@@ -16,23 +16,21 @@ import java.util.Calendar
 internal object TimetableWidgetUpdates {
     const val ACTION_TICK = "dev.duohuo.nuist_sta_app.WIDGET_TICK"
     const val ACTION_REFRESH = "dev.duohuo.nuist_sta_app.WIDGET_REFRESH"
-    const val MINUTE = 60_000L
-    private const val HOUR = 60 * MINUTE
+    const val EXTRA_FORCE = "force"
     private val receivers = listOf(
         TimetableWidgetProvider::class.java,
         TimetableWidget2x2Provider::class.java,
         TimetableWeekWidgetProvider::class.java,
     )
 
-    fun refresh(context: Context) {
-        TimetableWidgetData.invalidate(context)
+    fun refresh(context: Context, force: Boolean = false) {
         val manager = AppWidgetManager.getInstance(context)
         for (receiver in receivers) {
             val component = ComponentName(context, receiver)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isNotEmpty()) {
                 // 系统更新广播在部分新系统中受保护，应用主动刷新使用自己的显式 action。
-                context.sendBroadcast(Intent(ACTION_REFRESH).setComponent(component))
+                context.sendBroadcast(Intent(ACTION_REFRESH).setComponent(component).putExtra(EXTRA_FORCE, force))
             }
         }
         schedule(context)
@@ -43,9 +41,7 @@ internal object TimetableWidgetUpdates {
         refresh(context)
     }
 
-    fun minutes(now: Long, target: Long): Long = ((target - now + MINUTE - 1) / MINUTE).coerceAtLeast(0)
-
-    fun nextRefresh(snapshot: WidgetSnapshot): Long {
+    fun nextRefresh(snapshot: WidgetSnapshot, hasDailyWidgets: Boolean): Long {
         val now = snapshot.now
         var next = Calendar.getInstance().apply {
             timeInMillis = now
@@ -56,18 +52,10 @@ internal object TimetableWidgetUpdates {
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
         snapshot.jwxtExpiresAt?.let { next = minOf(next, it) }
-        if (!snapshot.usable) return next
+        if (!hasDailyWidgets || !snapshot.usable) return next
         for (course in snapshot.days.flatMap { it.courses }) {
-            for (boundary in listOf(course.start - HOUR, course.start, course.end - HOUR, course.end)) {
+            for (boundary in listOf(course.start, course.end)) {
                 if (boundary > now) next = minOf(next, boundary)
-            }
-        }
-        if (snapshot.preferences.showCountdown) {
-            snapshot.pending.firstOrNull()?.let { course ->
-                val target = if (course.start > now) course.start else course.end
-                if (target - now in 1..HOUR) {
-                    next = minOf(next, target - (minutes(now, target) - 1) * MINUTE)
-                }
             }
         }
         return next
@@ -83,12 +71,13 @@ internal object TimetableWidgetUpdates {
             alarm.cancel(pending)
             return
         }
-        val at = nextRefresh(TimetableWidgetData.read(context)) + 1_000
+        val hasDailyWidgets = receivers.take(2).any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
+        val at = nextRefresh(TimetableWidgetData.read(context), hasDailyWidgets) + 50L
         try {
-            if (NotifyStore.canExact(context)) alarm.setExact(AlarmManager.RTC, at, pending)
-            else alarm.set(AlarmManager.RTC, at, pending)
+            if (NotifyStore.canExact(context)) alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+            else alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         } catch (_: SecurityException) {
-            alarm.set(AlarmManager.RTC, at, pending)
+            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         }
     }
 }

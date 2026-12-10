@@ -21,7 +21,8 @@ class TimetableWeekWidgetProvider : AppWidgetProvider() {
         TimetableNativeWork.background(context, "widget.week.refresh", "widget_broadcast_failed", pending::finish) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, TimetableWeekWidgetProvider::class.java))
-            TimetableWeekWidgetRuntime.render(context, manager, ids)
+            TimetableWeekWidgetRuntime.render(context, manager, ids,
+                force = intent.getBooleanExtra(TimetableWidgetUpdates.EXTRA_FORCE, false))
         }
     }
 
