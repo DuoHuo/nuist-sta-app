@@ -364,13 +364,23 @@ class CampusTransport {
     if (location != null && login(response.realUri.resolve(location))) {
       return true;
     }
+    // 正文只认 CAS 登录表单本身；业务页常带 authserver 注销链接或子系统自己的
+    // /AuthServer 路径，不能据此判定失效。
     final body = response.data;
     return body is String &&
-        (body.toLowerCase().contains('casloginform') ||
-            body.toLowerCase().contains('authserver') &&
-                (body.toLowerCase().contains('<html') ||
-                    body.toLowerCase().contains('<form')));
+        (_casLoginForm.hasMatch(body) ||
+            body.toLowerCase().contains('authserver/login') &&
+                _casExecutionField.hasMatch(body));
   }
+
+  static final _casLoginForm = RegExp(
+    r'''<form\b[^>]*\bid\s*=\s*["']casLoginForm["']''',
+    caseSensitive: false,
+  );
+  static final _casExecutionField = RegExp(
+    r'''\bname\s*=\s*["']execution["']''',
+    caseSensitive: false,
+  );
 
   static Options options({
     Map<String, dynamic>? headers,

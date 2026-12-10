@@ -114,8 +114,8 @@ class _Harness {
     if (landing) {
       return ResponseBody.fromString(
         options.uri.host == CampusHosts.cxcyjy
-            ? '<html><input name="__RequestVerificationToken" value="test-token"></html>'
-            : '<html>业务登录成功</html>',
+            ? '<html>${_logoutNav()}<input name="__RequestVerificationToken" value="test-token"></html>'
+            : '<html>${_logoutNav()}业务登录成功</html>',
         200,
         headers: {
           Headers.contentTypeHeader: ['text/html'],
@@ -139,7 +139,7 @@ class _Harness {
     if (path == '/authserver/access') {
       expect(options.headers['Referer'], 'https://${CampusHosts.cxcyjy}/pt/');
       return ResponseBody.fromString(
-        '<html>换票成功</html>',
+        '<html>${_logoutNav()}换票成功</html>',
         200,
         headers: {
           Headers.contentTypeHeader: ['text/html'],
@@ -154,7 +154,7 @@ class _Harness {
     }
     if (path.endsWith('/LoginRole') || path.endsWith('/index.do')) {
       return ResponseBody.fromString(
-        '<html>业务首页</html>',
+        '<html>${_logoutNav()}业务首页</html>',
         200,
         headers: {
           Headers.contentTypeHeader: ['text/html'],
@@ -284,7 +284,7 @@ class _Harness {
         _ => throw StateError('测试中出现未定义的表格：$table'),
       };
       return ResponseBody.fromString(
-        '<html><table id="$table"><thead><tr>${fields.keys.map((key) => '<th>$key</th>').join()}</tr></thead>'
+        '<html>${_logoutNav()}<table id="$table"><thead><tr>${fields.keys.map((key) => '<th>$key</th>').join()}</tr></thead>'
         '<tbody><tr>${fields.values.map((value) => '<td>$value</td>').join()}</tr></tbody></table></html>',
         200,
         headers: {
@@ -628,6 +628,59 @@ void main() {
             scenario.$4,
           ),
       ];
+  for (final scenario in cases.where(
+    (scenario) => scenario.$1 == 'innovation汇总' || scenario.$1 == 'labor主页',
+  )) {
+    test('${scenario.$1}页面带 authserver 注销链接时不误判失效', () async {
+      final h = _Harness('/no-failure', 200);
+      addTearDown(() => h.dio.close(force: true));
+      _expectResult(await scenario.$4(h));
+      expect(h.logins, 1);
+    });
+  }
+
+  test('Labor 声明的大写主机清 Cookie 后下次请求重建会话', () async {
+    final h = _Harness('/no-failure', 200);
+    addTearDown(() => h.dio.close(force: true));
+    LaborScoreApi.debugExecutor = h.executor;
+    _expectResult(await LaborScoreApi.fetch());
+    expect(h.logins, 1);
+    await h.cookies.clearHosts([CampusHosts.labor]);
+    _expectResult(await LaborScoreApi.fetch());
+    expect(h.logins, 2);
+  });
+
+  group('全局登录失效判定', () {
+    test('普通业务页只带 authserver 链接不算登录页', () {
+      expect(
+        CampusTransport.isGlobalAuthExpired(
+          _htmlResponse('<html>${_logoutNav()}<table></table></html>'),
+        ),
+        isFalse,
+      );
+    });
+
+    test('CAS 登录表单、execution 字段与登录地址仍判定失效', () {
+      for (final body in [
+        '<html><form id="casLoginForm" method="post"></form></html>',
+        '<html><form action="/authserver/login?service=x">'
+            '<input type="hidden" name="execution" value="e1s1"></form></html>',
+      ]) {
+        expect(
+          CampusTransport.isGlobalAuthExpired(_htmlResponse(body)),
+          isTrue,
+          reason: body,
+        );
+      }
+      expect(
+        CampusTransport.isGlobalAuthExpired(
+          _htmlResponse('<html>登录</html>', path: '/AuthServer/Login'),
+        ),
+        isTrue,
+      );
+    });
+  });
+
   for (final auth in authResponses) {
     test('200 ${auth.$1}由统一执行器重登且恢复真实业务数据', () async {
       final h = _Harness(
@@ -644,6 +697,19 @@ void main() {
     });
   }
 }
+
+/// 已登录页面常见的导航栏：CAS 注销链接与子系统自己的 /AuthServer 路径。
+String _logoutNav() =>
+    '<a href="https://${CampusHosts.authserver}/authserver/logout'
+    '?service=https%3A%2F%2F${CampusHosts.cxcyjy}%2Fpt">退出</a>'
+    '<a href="/AuthServer/LogOut">注销</a>';
+
+Response<dynamic> _htmlResponse(String body, {String path = '/page'}) =>
+    Response<dynamic>(
+      requestOptions: RequestOptions(path: 'https://${CampusHosts.cxxf}$path'),
+      statusCode: 200,
+      data: body,
+    );
 
 void _expectResult(Object? result) {
   switch (result) {

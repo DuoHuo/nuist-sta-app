@@ -38,8 +38,11 @@ class PortalCookieStore {
   /// 当前账号会话的代次，清空后递增。
   int get generation => _generation;
 
+  /// 主机名按 [Uri.host] 的规范统一小写，避免服务声明的原样大小写与请求主机对不上。
+  static String normalizeHost(String host) => host.toLowerCase();
+
   /// 指定子系统 Cookie 的代次，与账号解绑代次互相独立。
-  int hostRevision(String host) => _hostRevisions[host] ?? 0;
+  int hostRevision(String host) => _hostRevisions[normalizeHost(host)] ?? 0;
 
   /// 兼容回调请求仍固化其原始会话快照，异步 Dio 拦截器按此快照校验。
   Future<T> runWithSession<T>(
@@ -70,7 +73,7 @@ class PortalCookieStore {
     Future<T> Function() action,
   ) async {
     final owner = Object();
-    final domains = hosts.toSet();
+    final domains = hosts.map(normalizeHost).toSet();
     for (final host in domains) {
       _refreshOwners[host] = owner;
     }
@@ -101,7 +104,11 @@ class PortalCookieStore {
 
   /// 作废已取消认证的旧响应，清理动作由存储队列随后执行。
   void invalidateHostRevision(String host) {
-    _hostRevisions.update(host, (value) => value + 1, ifAbsent: () => 1);
+    _hostRevisions.update(
+      normalizeHost(host),
+      (value) => value + 1,
+      ifAbsent: () => 1,
+    );
   }
 
   /// 在存储队列内校验响应代次，旧响应不能污染新会话。

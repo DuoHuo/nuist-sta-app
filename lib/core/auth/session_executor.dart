@@ -114,11 +114,16 @@ class SessionExecutor {
       cookieGeneration: cookieStore.generation,
       establishedAt: DateTime.now(),
       hostRevisions: {
-        for (final host in spec.cookieHosts)
+        for (final host in _cookieHosts(spec))
           host: cookieStore.hostRevision(host),
       },
     );
   }
+
+  /// 服务声明的 Cookie 域按请求主机的规范小写，域代次快照才能被按 [Uri.host] 查到。
+  static List<String> _cookieHosts(ServiceAuthSpec<dynamic> spec) => [
+    for (final host in spec.cookieHosts) PortalCookieStore.normalizeHost(host),
+  ];
 
   bool _valid(SessionEntry<dynamic> entry) =>
       entry.cookieGeneration == cookieStore.generation &&
@@ -213,7 +218,7 @@ class SessionExecutor {
     work = _log
         .operation(
           'service.refresh',
-          () => _coordinateHosts(spec.cookieHosts, () async {
+          () => _coordinateHosts(_cookieHosts(spec), () async {
             check();
             final previous = _entries[spec.id];
             final hostChanged =
@@ -222,7 +227,7 @@ class SessionExecutor {
                   (pair) => cookieStore.hostRevision(pair.key) == pair.value,
                 );
             if (clearCookies && (forceFreshWebAuthn || !hostChanged)) {
-              await cookieStore.clearHosts(spec.cookieHosts);
+              await cookieStore.clearHosts(_cookieHosts(spec));
             }
             check();
             var result = await _authenticateService(
@@ -235,7 +240,7 @@ class SessionExecutor {
             Future<S> establish(CasAuthenticationResult authentication) async {
               check();
               final revisions = <String, int>{
-                for (final host in spec.cookieHosts)
+                for (final host in _cookieHosts(spec))
                   host: cookieStore.hostRevision(host),
               };
               cookieStore.checkHostRevisions(revisions);
@@ -272,7 +277,7 @@ class SessionExecutor {
                     : 'service.token_missing_retry',
                 fields: {'service': spec.id, 'reason_code': error.code},
               );
-              await cookieStore.clearHosts(spec.cookieHosts);
+              await cookieStore.clearHosts(_cookieHosts(spec));
               check();
               result = await _authenticateService(
                 spec.casServiceUrl,

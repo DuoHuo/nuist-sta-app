@@ -396,7 +396,8 @@ class AppLog {
     CampusHosts.iportal: 'portal',
     CampusHosts.library: 'library',
     CampusHosts.bulletin: 'bulletin',
-    CampusHosts.labor: 'labor',
+    // CAS service 要求原样大写，查表键与 serviceForHost 的小写输入对齐。
+    CampusHosts.labor.toLowerCase(): 'labor',
     CampusHosts.cxcyjy: 'innovation',
     CampusHosts.cxxf: 'innovation',
     CampusHosts.vpnController: 'vpn',
