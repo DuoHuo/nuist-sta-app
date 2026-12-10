@@ -917,8 +917,9 @@ class _TopBar extends StatelessWidget {
     // 最小高度而非固定高度：大字号下可增高，不裁切。
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: TimetableTheme.appBarHeight),
+      // 右侧图标按钮自带 12dp 留白，外边距只留 4dp，与左侧文字视觉对齐并让出标题宽度。
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.only(left: 8, right: 4),
         child: Row(
           children: [
             Expanded(
@@ -932,10 +933,7 @@ class _TopBar extends StatelessWidget {
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 40),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(8, 4, 4, 4),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -971,11 +969,16 @@ class _TopBar extends StatelessWidget {
                                   ),
                                 ),
                                 if (!isCurrent && endedCurrentWeek == null)
+                                  // 辅助标注降一档字号与字重，窄屏四个图标按钮并排时也能完整显示。
                                   TextSpan(
                                     text: '(非本周)',
-                                    style: TimetableTheme.displayStyle(
-                                      color: hintColor,
-                                    ).copyWith(fontSize: 14),
+                                    style:
+                                        TimetableTheme.displayStyle(
+                                          color: hintColor,
+                                        ).copyWith(
+                                          fontSize: TimetableTheme.captionSize,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                   ),
                               ],
                             ),
