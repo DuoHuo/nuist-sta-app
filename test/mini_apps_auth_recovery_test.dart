@@ -50,12 +50,15 @@ class _MemoryStorage implements Storage {
   }
 }
 
+const _fitnessQueryPath = '/jwapp/sys/cjcx/modules/tccj/cxxstcpccj.do';
+
 class _Harness {
   _Harness(
     this.failurePath,
     this.firstStatus, {
     this.firstBody,
     this.firstContentType,
+    this.fitnessPages = const [],
   }) {
     dio.httpClientAdapter = _Adapter(this);
     final transport = CampusTransport.authenticated(
@@ -84,6 +87,7 @@ class _Harness {
   final int firstStatus;
   final Object? firstBody;
   final String? firstContentType;
+  final List<Map<String, Object?>> fitnessPages;
   final cookies = PortalCookieStore(storage: _MemoryStorage());
   final dio = Dio();
   late final SessionExecutor executor;
@@ -192,6 +196,14 @@ class _Harness {
 
   ResponseBody _successful(RequestOptions options) {
     final path = options.uri.path;
+    if (path == _fitnessQueryPath) {
+      final form = Uri.splitQueryString(options.data as String);
+      final page = int.parse(form['pageNumber']!);
+      return _json({
+        'code': '0',
+        'datas': {'cxxstcpccj': fitnessPages[page - 1]},
+      });
+    }
     if (path.endsWith('/xscjcx.do')) {
       return _json({
         'code': '0',
@@ -648,6 +660,77 @@ void main() {
     await h.cookies.clearHosts([CampusHosts.labor]);
     _expectResult(await LaborScoreApi.fetch());
     expect(h.logins, 2);
+  });
+
+  group('教务体测成绩查询', () {
+    test('会话失效后重试并汇总全部批次', () async {
+      final h = _Harness(
+        _fitnessQueryPath,
+        401,
+        fitnessPages: const [
+          {
+            'totalSize': '2',
+            'rows': [
+              {'PC': '2025级第一次体测', 'ZCJ': 60},
+            ],
+          },
+          {
+            'totalSize': 2,
+            'rows': [
+              {'PC': '2025级第二次体测', 'ZCJ': 82.5},
+            ],
+          },
+        ],
+      );
+      addTearDown(() => h.dio.close(force: true));
+      ScoreApi.debugExecutor = h.executor;
+
+      final batches = await ScoreApi.fetchFitnessScores();
+      expect(batches.map((batch) => batch.title), ['2025级第一次体测', '2025级第二次体测']);
+      expect(batches.map((batch) => batch.totals.single), ['60', '82.5']);
+      expect(h.logins, 2);
+      expect(h.business.map((request) => request.uri.path), [
+        _fitnessQueryPath,
+        _fitnessQueryPath,
+        _fitnessQueryPath,
+      ]);
+      expect(h.business.map((request) => request.method), everyElement('POST'));
+      final forms = h.business
+          .map((request) => Uri.splitQueryString(request.data as String))
+          .toList();
+      expect(forms.map((form) => form['pageNumber']), ['1', '1', '2']);
+      expect(forms.map((form) => form['querySetting']), everyElement('[]'));
+    });
+
+    test('分页提前结束时不返回不完整的结果', () async {
+      final h = _Harness(
+        '/no-failure',
+        200,
+        fitnessPages: const [
+          {
+            'totalSize': 2,
+            'rows': [
+              {'PC': '2025级第一次体测', 'ZCJ': 60},
+            ],
+          },
+          {'rows': []},
+        ],
+      );
+      addTearDown(() => h.dio.close(force: true));
+      ScoreApi.debugExecutor = h.executor;
+
+      await expectLater(
+        ScoreApi.fetchFitnessScores(),
+        throwsA(
+          isA<DiagnosticException>().having(
+            (error) => error.code,
+            'code',
+            'response_rows_incomplete',
+          ),
+        ),
+      );
+      expect(h.business, hasLength(2));
+    });
   });
 
   group('全局登录失效判定', () {

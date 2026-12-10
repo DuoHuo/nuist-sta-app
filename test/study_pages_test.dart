@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
+import 'package:nuist_sta_app/core/app_select.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
+import 'package:nuist_sta_app/core/auth/student_academic_info.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_controller.dart';
@@ -294,6 +297,162 @@ void main() {
   });
 
   group('成绩与双创页面', () {
+    testWidgets('深色模式下无课程缓存仍可从学习页查体测并返回', (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final score = ScoreController.forTesting(
+        readCache: () async => null,
+        saveCache: (_) async {},
+        fetch: () async => throw StateError('合成课程查询失败'),
+        bindingCheck: () async => true,
+      );
+      final navigation = AppNavigationController();
+      final announcements = AnnouncementController.test(
+        fetch: ({etag, lastModified}) async =>
+            const AnnouncementFetchResult(notModified: false, items: []),
+      );
+      final router = buildRouter(
+        navigation: navigation,
+        registry: AppRegistry([
+          AppManifest(
+            id: 'scores',
+            label: '成绩查询',
+            color: kScoreColor,
+            entry: (_) => ScorePage(controller: score),
+            showInHomeGrid: false,
+            studyCard: StudyCardContribution(
+              builder: (_) => ScoreCard(controller: score),
+              order: 30,
+            ),
+          ),
+        ]),
+        announcementController: announcements,
+        ignorePlatformInitialRoute: true,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        router.dispose();
+        navigation.dispose();
+        announcements.dispose();
+        score.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp.router(theme: appDarkTheme(), routerConfig: router),
+      );
+      await tester.tap(find.text('学习'));
+      await tester.pumpAndSettle();
+      expect(score.report, isNull);
+      expect(score.portalBound, isTrue);
+      await tester.tap(find.widgetWithText(ScoreCard, '成绩查询'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(AppSelectField<Object>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('体测成绩'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂无体测成绩'), findsOneWidget);
+      expect(find.text('成绩概览'), findsOneWidget);
+      expect(find.text('当前学期'), findsOneWidget);
+      final context = tester.element(find.byType(ScorePage));
+      expect(Theme.of(context).brightness, Brightness.dark);
+      final route = ModalRoute.of(context)! as PageRoute;
+
+      Future<void> gesture(String method, [double progress = 0]) async {
+        const codec = StandardMethodCodec();
+        ByteData? response;
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'flutter/backgesture',
+          codec.encodeMethodCall(
+            MethodCall(method, {
+              'touchOffset': [5.0, 300.0],
+              'progress': progress,
+              'swipeEdge': 0,
+            }),
+          ),
+          (data) => response = data,
+        );
+        if (method == 'startBackGesture') {
+          expect(codec.decodeEnvelope(response!), isTrue);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await gesture('startBackGesture');
+      await gesture('updateBackGestureProgress', 0.4);
+      expect(route.animation!.value, lessThan(1));
+      await gesture('cancelBackGesture');
+      expect(find.text('暂无体测成绩'), findsOneWidget);
+
+      await gesture('startBackGesture');
+      await gesture('updateBackGestureProgress', 0.4);
+      await gesture('commitBackGesture');
+      expect(find.byType(ScorePage), findsNothing);
+      expect(find.byType(ScoreCard).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    testWidgets('从历史课程切换到体测时使用校历当前学期并逐批显示成绩', (tester) async {
+      final originalSource = StudentAcademics.source;
+      StudentAcademics.source = const _FixedAcademicTermSource();
+      addTearDown(() => StudentAcademics.source = originalSource);
+      final score = _scoreController(
+        ScoreReport(
+          records: [
+            ScoreRecord.fromRow({
+              'XNXQDM_DISPLAY': '2026-2027学年第一学期',
+              'KCM': '当期课程',
+              'ZCJ': '86',
+              'XF': '3',
+            }),
+            ScoreRecord.fromRow({
+              'XNXQDM_DISPLAY': '2025-2026-2学期',
+              'KCM': '历史课程',
+              'ZCJ': '49',
+              'XF': '1',
+            }),
+          ],
+          fetchedAt: DateTime.now(),
+        ),
+        batches: FitnessScoreBatch.fromRows([
+          {'PC': '2025年2025级第一次体测成绩', 'ZCJ': 60},
+          {'PC': '2026年2025级第二次体测成绩', 'ZCJ': 59.9},
+        ]),
+      );
+      addTearDown(score.dispose);
+      await _pumpNarrowPage(tester, ScorePage(controller: score));
+      final picker = find.byType(AppSelectField<Object>);
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2025-2026-2学期'));
+      await tester.pumpAndSettle();
+      expect(find.text('49.0'), findsOneWidget);
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('体测成绩'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('成绩概览'), findsOneWidget);
+      expect(find.text('2026-2027-1学期'), findsOneWidget);
+      expect(find.text('86.0'), findsOneWidget);
+      expect(find.text('49.0'), findsNothing);
+      expect(find.text('2025级第一次体测'), findsOneWidget);
+      expect(find.text('2025级第二次体测'), findsOneWidget);
+
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pump();
+        expect(tester.getSemantics(find.text('60')).label, contains('60，及格'));
+        expect(
+          tester.getSemantics(find.text('59.9')).label,
+          contains('59.9，未及格'),
+        );
+      } finally {
+        semantics.dispose();
+      }
+    });
+
     testWidgets('窄屏初始态布局与成绩/双创空记录卡片正确渲染', (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
       tester.view.physicalSize = const Size(360, 800);
@@ -487,13 +646,27 @@ void main() {
   });
 }
 
-ScoreController _scoreController(ScoreReport report) =>
-    ScoreController.forTesting(
-      readCache: () async => report,
-      saveCache: (_) async {},
-      fetch: () async => report,
-      bindingCheck: () async => true,
-    );
+class _FixedAcademicTermSource implements StudentAcademicSource {
+  const _FixedAcademicTermSource();
+
+  @override
+  Future<StudentAcademicInfo> readLocal() async => const StudentAcademicInfo(
+    portalBound: true,
+    identityMatches: true,
+    currentTerm: '2026-2027-1',
+  );
+}
+
+ScoreController _scoreController(
+  ScoreReport report, {
+  List<FitnessScoreBatch>? batches,
+}) => ScoreController.forTesting(
+  readCache: () async => report,
+  saveCache: (_) async {},
+  fetch: () async => report,
+  bindingCheck: () async => true,
+  fetchFitness: batches == null ? null : () async => batches,
+);
 
 InnovationCreditController _innovationController(InnovationCredit credit) =>
     InnovationCreditController.forTesting(

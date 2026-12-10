@@ -446,6 +446,66 @@ void main() {
       );
     },
   );
+  test('体测查询合并重复请求，切换绑定后丢弃旧账号结果', () async {
+    final started = Completer<void>();
+    final oldResult = Completer<List<FitnessScoreBatch>>();
+    final nextResult = Completer<List<FitnessScoreBatch>>();
+    var requests = 0;
+    final courseReport = ScoreReport(
+      records: const [],
+      fetchedAt: DateTime.now(),
+    );
+    final controller = ScoreController.forTesting(
+      readCache: () async => courseReport,
+      saveCache: (_) async {},
+      fetch: () async => courseReport,
+      bindingCheck: () async => true,
+      fetchFitness: () {
+        requests++;
+        if (requests == 1) {
+          started.complete();
+          return oldResult.future;
+        }
+        return nextResult.future;
+      },
+    );
+    addTearDown(controller.dispose);
+    await controller.ensureStarted();
+    expect(requests, 0);
+
+    final oldQuery = controller.ensureFitnessLoaded();
+    final duplicate = controller.refreshFitness();
+    await started.future;
+    expect(requests, 1);
+    expect(controller.fitnessLoading, isTrue);
+
+    await controller.onPortalBindingChanged(false);
+    await controller.ensureFitnessLoaded();
+    expect(requests, 1);
+    expect(controller.fitnessLoading, isFalse);
+    await controller.onPortalBindingChanged(true);
+    final nextQuery = controller.ensureFitnessLoaded();
+    expect(controller.fitnessLoading, isTrue);
+
+    oldResult.complete(const [
+      FitnessScoreBatch(title: '旧批次', totals: ['80']),
+    ]);
+    await Future.wait([oldQuery, duplicate]);
+    expect(controller.fitnessBatches, isNull);
+    expect(controller.fitnessLoading, isTrue);
+    expect(controller.fitnessError, isNull);
+
+    nextResult.complete(const [
+      FitnessScoreBatch(title: '新批次', totals: ['90']),
+    ]);
+    await nextQuery;
+    expect(requests, 2);
+    expect(controller.fitnessBatches?.single.title, '新批次');
+    expect(controller.fitnessLoading, isFalse);
+    await controller.ensureFitnessLoaded();
+    expect(requests, 2);
+  });
+
   _registerStudyCases<InnovationCredit>(
     'innovation_credit',
     (at) =>

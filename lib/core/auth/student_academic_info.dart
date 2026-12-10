@@ -1,10 +1,11 @@
-/// 跨小程序使用的学生学年信息，不公开姓名、学号或门户凭据。
+/// 跨小程序使用的学生学年及学期信息，不公开姓名、学号或门户凭据。
 class StudentAcademicInfo {
   const StudentAcademicInfo({
     this.portalBound = false,
     this.identityMatches = false,
     this.undergraduate = false,
     this.academicYear,
+    this.currentTerm,
     this.enrollmentYear,
     this.fetchedAt,
     this.fromCache = false,
@@ -23,6 +24,9 @@ class StudentAcademicInfo {
 
   /// 门户校历给出的学年起始年份。
   final int? academicYear;
+
+  /// 校历确认的当前学期代码，例如「2026-2027-1」。
+  final String? currentTerm;
 
   /// 由现有学号规则取得的入学年。
   final int? enrollmentYear;
@@ -63,6 +67,13 @@ class StudentAcademicInfo {
 abstract interface class StudentAcademicSource {
   /// 仅读已有本地缓存并核对当前绑定，不启动模块或发起门户请求。
   Future<StudentAcademicInfo> readLocal();
+}
+
+/// 支持在需要当前学期时通过已有学生信息模块刷新校历。
+abstract interface class StudentAcademicProfileSource
+    implements StudentAcademicSource {
+  /// 刷新后重新核对当前门户绑定与本地资料的账号。
+  Future<StudentAcademicInfo> refreshProfile();
 }
 
 /// 由应用启动时登记的本地学年来源；未登记时由调用方提供离线默认行为。

@@ -1,14 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import '../../core/navigation/app_navigation.dart';
 import '../../core/app_select.dart';
+import '../../core/auth/student_academic_info.dart';
 import '../../core/colors.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/time_format.dart';
 import 'score_card.dart' show kScoreColor;
 import 'score_controller.dart';
 import 'score_models.dart';
 
-/// 成绩详情页：最近学期默认置顶，支持按学期查看全部课程成绩。
+/// 成绩详情页，支持按学期查看课程成绩以及按批次查看体测成绩。
 class ScorePage extends StatefulWidget {
   const ScorePage({super.key, this.controller});
 
@@ -21,12 +24,42 @@ class ScorePage extends StatefulWidget {
 
 class _ScorePageState extends State<ScorePage> {
   late final _controller = widget.controller ?? ScoreController.instance;
-  String? _selectedTerm;
+  Object? _selection;
+  Future<String?>? _fitnessTerm;
 
   @override
   void initState() {
     super.initState();
-    _controller.ensureStarted();
+    unawaited(_controller.ensureStarted());
+  }
+
+  void _select(Object value) {
+    final fitness = value == _ScoreOption.fitness;
+    setState(() {
+      _selection = value;
+      if (fitness) _fitnessTerm = _readCurrentTerm();
+    });
+    if (fitness) {
+      unawaited(_controller.ensureFitnessLoaded());
+    }
+  }
+
+  Future<String?> _readCurrentTerm() async {
+    final source = StudentAcademics.source;
+    if (source == null) return null;
+    final local = await source.readLocal();
+    if (local.currentTerm != null) return local.currentTerm;
+    if (mounted &&
+        local.portalBound &&
+        source is StudentAcademicProfileSource) {
+      return (await source.refreshProfile()).currentTerm;
+    }
+    return null;
+  }
+
+  Future<void> _refreshFitness() {
+    setState(() => _fitnessTerm = _readCurrentTerm());
+    return _controller.refreshFitness();
   }
 
   @override
@@ -40,32 +73,45 @@ class _ScorePageState extends State<ScorePage> {
         builder: (context, _) {
           final c = _controller;
           final report = c.report;
+          final bottomPadding = 24.0 + MediaQuery.paddingOf(context).bottom;
           if (!c.portalBound) {
-            return _StateCard(
-              icon: Icons.link_off,
-              title: '未绑定统一门户',
-              subtitle: '成绩查询需要教务系统登录，请先到「我的 → 绑定统一门户」完成绑定。',
-              onTap: () => AppNavigation.push(context, '/portal-bind'),
-            );
-          }
-          if (report == null) {
-            return _StateCard(
-              icon: Icons.assessment_outlined,
-              title: c.loading ? '正在获取成绩…' : '暂无成绩数据',
-              subtitle: c.error ?? '数据来自教务系统。',
-              isError: !c.loading && c.error != null,
-              onTap: c.loading ? null : c.refresh,
+            return ListView(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPadding),
+              children: [
+                _StateCard(
+                  icon: Icons.link_off,
+                  title: '未绑定统一门户',
+                  subtitle: '成绩查询需要教务系统登录，请先到「我的 → 绑定统一门户」完成绑定。',
+                  onTap: () => AppNavigation.push(context, '/portal-bind'),
+                ),
+              ],
             );
           }
 
-          final terms = report.terms;
-          final term = terms.contains(_selectedTerm)
-              ? _selectedTerm
-              : report.latestTerm;
-          final records = report.recordsFor(term);
-          final summary = report.summaryFor(term);
+          final terms = report?.terms ?? const <String>[];
+          final selection = _selection;
+          final showFitness = selection == _ScoreOption.fitness;
+          final term = selection is String && terms.contains(selection)
+              ? selection
+              : report?.latestTerm;
+          final Widget content;
+          if (showFitness) {
+            content = _FitnessSection(controller: c);
+          } else if (report == null) {
+            content = SliverToBoxAdapter(
+              child: _StateCard(
+                icon: Icons.assessment_outlined,
+                title: c.loading ? '正在获取成绩…' : '暂无成绩数据',
+                subtitle: c.error ?? '数据来自教务系统。',
+                isError: !c.loading && c.error != null,
+                onTap: c.loading ? null : c.refresh,
+              ),
+            );
+          } else {
+            content = _CourseSection(records: report.recordsFor(term));
+          }
           return RefreshIndicator(
-            onRefresh: c.refresh,
+            onRefresh: showFitness ? _refreshFitness : c.refresh,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -74,33 +120,53 @@ class _ScorePageState extends State<ScorePage> {
                   sliver: SliverToBoxAdapter(
                     child: Column(
                       children: [
-                        _OverviewCard(
-                          controller: c,
-                          report: report,
-                          summary: summary,
-                          term: term,
-                        ),
-                        if (terms.length > 1) ...[
-                          const SizedBox(height: 12),
-                          _TermPicker(
-                            terms: terms,
-                            selected: term,
-                            onChanged: (value) =>
-                                setState(() => _selectedTerm = value),
+                        if (showFitness) ...[
+                          FutureBuilder<String?>(
+                            future: _fitnessTerm,
+                            builder: (context, snapshot) {
+                              final currentTerm =
+                                  snapshot.connectionState ==
+                                      ConnectionState.done
+                                  ? snapshot.data
+                                  : null;
+                              return _OverviewCard(
+                                controller: c,
+                                fetchedAt: report?.fetchedAt,
+                                summary: currentTerm == null
+                                    ? null
+                                    : report?.summaryForAcademicTerm(
+                                        currentTerm,
+                                      ),
+                                title: currentTerm == null
+                                    ? '当前学期'
+                                    : '$currentTerm学期',
+                              );
+                            },
                           ),
+                          const SizedBox(height: 12),
+                        ] else if (report != null) ...[
+                          _OverviewCard(
+                            controller: c,
+                            fetchedAt: report.fetchedAt,
+                            summary: report.summaryFor(term),
+                            title: term ?? '全部成绩',
+                          ),
+                          const SizedBox(height: 12),
                         ],
+                        _TermPicker(
+                          terms: terms,
+                          selected: showFitness
+                              ? _ScoreOption.fitness
+                              : term ?? _ScoreOption.allCourses,
+                          onChanged: _select,
+                        ),
                       ],
                     ),
                   ),
                 ),
                 SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    0,
-                    16,
-                    24 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  sliver: _CourseSection(records: records),
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPadding),
+                  sliver: content,
                 ),
               ],
             ),
@@ -111,22 +177,25 @@ class _ScorePageState extends State<ScorePage> {
   }
 }
 
+enum _ScoreOption { fitness, allCourses }
+
 class _OverviewCard extends StatelessWidget {
   const _OverviewCard({
     required this.controller,
-    required this.report,
+    required this.fetchedAt,
     required this.summary,
-    required this.term,
+    required this.title,
   });
 
   final ScoreController controller;
-  final ScoreReport report;
-  final ScoreTermSummary summary;
-  final String? term;
+  final DateTime? fetchedAt;
+  final ScoreTermSummary? summary;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final currentSummary = summary;
     return _Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -150,10 +219,11 @@ class _OverviewCard extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                Text(
-                  formatShortTime(report.fetchedAt),
-                  style: TextStyle(fontSize: 11, color: palette.hint),
-                ),
+                if (fetchedAt case final time?)
+                  Text(
+                    formatShortTime(time),
+                    style: TextStyle(fontSize: 11, color: palette.hint),
+                  ),
                 SizedBox(
                   width: 32,
                   height: 32,
@@ -178,7 +248,7 @@ class _OverviewCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Text(
-              term ?? '全部成绩',
+              title,
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
@@ -189,16 +259,34 @@ class _OverviewCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: _Metric(label: '课程', value: '${summary.total} 门'),
+                  child: _Metric(
+                    label: '课程',
+                    value: currentSummary == null
+                        ? '--'
+                        : '${currentSummary.total} 门',
+                  ),
                 ),
                 Expanded(
-                  child: _Metric(label: '平均分', value: _average(summary)),
+                  child: _Metric(
+                    label: '平均分',
+                    value:
+                        currentSummary?.averageScore?.toStringAsFixed(1) ??
+                        '--',
+                  ),
                 ),
                 Expanded(
-                  child: _Metric(label: '通过', value: '${summary.passed} 门'),
+                  child: _Metric(
+                    label: '通过',
+                    value: currentSummary == null
+                        ? '--'
+                        : '${currentSummary.passed} 门',
+                  ),
                 ),
                 Expanded(
-                  child: _Metric(label: '学分', value: summary.creditsText),
+                  child: _Metric(
+                    label: '学分',
+                    value: currentSummary?.creditsText ?? '--',
+                  ),
                 ),
               ],
             ),
@@ -217,11 +305,6 @@ class _OverviewCard extends StatelessWidget {
       ),
     );
   }
-
-  static String _average(ScoreTermSummary summary) {
-    final value = summary.averageScore;
-    return value == null ? '--' : value.toStringAsFixed(1);
-  }
 }
 
 class _TermPicker extends StatelessWidget {
@@ -232,19 +315,144 @@ class _TermPicker extends StatelessWidget {
   });
 
   final List<String> terms;
-  final String? selected;
-  final ValueChanged<String?> onChanged;
+  final Object selected;
+  final ValueChanged<Object> onChanged;
 
   @override
-  Widget build(BuildContext context) => AppSelectField<String>(
+  Widget build(BuildContext context) => AppSelectField<Object>(
     label: '学期',
     showLabel: true,
     value: selected,
     options: [
+      const AppSelectOption(value: _ScoreOption.fitness, label: '体测成绩'),
+      if (terms.isEmpty)
+        const AppSelectOption(value: _ScoreOption.allCourses, label: '全部成绩'),
       for (final term in terms) AppSelectOption(value: term, label: term),
     ],
     onChanged: onChanged,
   );
+}
+
+class _FitnessSection extends StatelessWidget {
+  const _FitnessSection({required this.controller});
+
+  final ScoreController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final results = controller.fitnessBatches;
+    final batches = results ?? const <FitnessScoreBatch>[];
+    final error = controller.fitnessError;
+    final Widget? status;
+    if (error != null) {
+      status = ListTile(
+        title: Text(error.message, style: TextStyle(color: palette.danger)),
+        subtitle: Text(error.needsBinding ? '前往绑定' : '点击重试'),
+        onTap: error.needsBinding
+            ? () => AppNavigation.push(context, '/portal-bind')
+            : controller.refreshFitness,
+      );
+    } else if (batches.isEmpty && controller.fitnessLoading) {
+      status = const SizedBox(
+        height: 76,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              semanticsLabel: '正在查询体测成绩',
+            ),
+          ),
+        ),
+      );
+    } else if (batches.isEmpty) {
+      status = ListTile(
+        title: Text(
+          results == null ? '查询体测成绩' : '暂无体测成绩',
+          style: TextStyle(fontSize: 13, color: palette.labelText),
+        ),
+        onTap: results == null ? controller.refreshFitness : null,
+      );
+    } else {
+      status = null;
+    }
+
+    final leadingCount = status == null ? 0 : 1;
+    return _ScoreListCard(
+      title: '体测成绩',
+      rowCount: batches.length + leadingCount,
+      rowBuilder: (context, index) {
+        if (status != null && index == 0) return status;
+        final batch = batches[index - leadingCount];
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  batch.displayTitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: palette.titleText,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  spacing: 2,
+                  children: [
+                    for (final total in batch.totals)
+                      _FitnessTotalValue(total: total),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _FitnessTotalValue extends StatelessWidget {
+  const _FitnessTotalValue({required this.total});
+
+  final String? total;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final passed = FitnessScoreBatch.passed(total);
+    return Text(
+      total ?? '—',
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.end,
+      style: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        color: switch (passed) {
+          true => palette.success,
+          false => palette.danger,
+          null => palette.labelText,
+        },
+      ),
+      semanticsLabel: switch (passed) {
+        true => '$total，及格',
+        false => '$total，未及格',
+        null when total == null => '未公布',
+        _ => null,
+      },
+    );
+  }
 }
 
 class _CourseSection extends StatelessWidget {
@@ -254,8 +462,8 @@ class _CourseSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
     if (records.isEmpty) {
+      final palette = AppPalette.of(context);
       return SliverToBoxAdapter(
         child: _Card(
           child: Padding(
@@ -268,20 +476,42 @@ class _CourseSection extends StatelessWidget {
         ),
       );
     }
-    // 卡片背景由 sliver 统一绘制，课程行只在接近视口时构建和布局。
+    return _ScoreListCard(
+      title: '课程成绩',
+      rowCount: records.length,
+      rowBuilder: (context, index) => _CourseTile(record: records[index]),
+    );
+  }
+}
+
+class _ScoreListCard extends StatelessWidget {
+  const _ScoreListCard({
+    required this.title,
+    required this.rowCount,
+    required this.rowBuilder,
+  });
+
+  final String title;
+  final int rowCount;
+  final IndexedWidgetBuilder rowBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    // 背景统一绘制，成绩行只在接近视口时构建和布局。
     return DecoratedSliver(
       decoration: BoxDecoration(
         color: palette.surface,
         borderRadius: BorderRadius.circular(12),
       ),
       sliver: SliverList.builder(
-        itemCount: records.length + 1,
+        itemCount: rowCount + 1,
         itemBuilder: (context, index) {
           if (index == 0) {
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: Text(
-                '课程成绩',
+                title,
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w600,
@@ -292,8 +522,8 @@ class _CourseSection extends StatelessWidget {
           }
           return Column(
             children: [
-              _CourseTile(record: records[index - 1]),
-              if (index < records.length)
+              rowBuilder(context, index - 1),
+              if (index < rowCount)
                 Padding(
                   padding: const EdgeInsets.only(left: 16),
                   child: Divider(height: 1, color: palette.rowDivider),
@@ -438,72 +668,58 @@ class _StateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        12,
-        16,
-        24 + MediaQuery.paddingOf(context).bottom,
-      ),
-      children: [
-        _Card(
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: (isError ? palette.danger : kScoreColor)
-                          .withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      icon,
-                      color: isError ? palette.danger : kScoreColor,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: palette.titleText,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          subtitle,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isError
-                                ? Theme.of(context).colorScheme.error
-                                : palette.hint,
-                            height: 1.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (onTap != null)
-                    Icon(Icons.chevron_right, color: palette.chevron),
-                ],
+    final color = isError ? palette.danger : kScoreColor;
+    return _Card(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: color, size: 22),
               ),
-            ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: palette.titleText,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isError
+                            ? Theme.of(context).colorScheme.error
+                            : palette.hint,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onTap != null)
+                Icon(Icons.chevron_right, color: palette.chevron),
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

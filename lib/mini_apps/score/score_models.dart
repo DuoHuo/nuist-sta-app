@@ -141,6 +141,59 @@ class ScoreRecord {
   };
 }
 
+/// 一个体测批次及该批次的总分记录，空分数表示教务尚未给出总分。
+class FitnessScoreBatch {
+  const FitnessScoreBatch({required this.title, required this.totals});
+
+  static final _cohortAndAttempt = RegExp(
+    r'(\d{4}|\d{2})\s*级[^\n]*?第\s*([\d〇零一二三四五六七八九十两百]+)\s*次',
+  );
+
+  final String title;
+  final List<String?> totals;
+
+  /// 提取入学届别与测试次数，完整原始名称仍用于区分批次。
+  String get displayTitle {
+    final match = _cohortAndAttempt.firstMatch(title);
+    if (match == null) return title;
+    return '${match[1]}级第${match[2]}次体测';
+  }
+
+  /// 体测总分以 60 分为及格线，未公布或无效总分没有及格状态。
+  static bool? passed(String? total) {
+    final number = double.tryParse(
+      total?.replaceFirst(RegExp(r'分\s*$'), '') ?? '',
+    );
+    return number == null || !number.isFinite || number < 0
+        ? null
+        : number >= 60;
+  }
+
+  /// 按教务返回的批次名称归组，保留批次和成绩首次出现的顺序。
+  static List<FitnessScoreBatch> fromRows(Iterable<Map<String, dynamic>> rows) {
+    final grouped = <String, List<String?>>{};
+    for (final row in rows) {
+      final name = row['PC'];
+      final batch = name is String ? name.trim() : '';
+      final total = switch (row['ZCJ']) {
+        final num value => value.toString(),
+        final String value => value.trim(),
+        _ => '',
+      };
+      if (batch.isEmpty && total.isEmpty) continue;
+      final title = batch.isEmpty ? '未命名体测' : batch;
+      (grouped[title] ??= []).add(total.isEmpty ? null : total);
+    }
+    return List.unmodifiable([
+      for (final entry in grouped.entries)
+        FitnessScoreBatch(
+          title: entry.key,
+          totals: List.unmodifiable(entry.value),
+        ),
+    ]);
+  }
+}
+
 class ScoreTermSummary {
   const ScoreTermSummary({
     required this.term,
@@ -183,8 +236,38 @@ class ScoreReport {
     return records.where((record) => record.term == term).toList();
   }
 
-  ScoreTermSummary summaryFor(String? term) {
-    final selected = recordsFor(term);
+  ScoreTermSummary summaryFor(String? term) =>
+      _summarize(term ?? '', recordsFor(term));
+
+  /// 用校历的学期代码匹配教务成绩，兼容缓存里的学期显示名称。
+  ScoreTermSummary summaryForAcademicTerm(String term) {
+    final code = _academicTermCode(term);
+    return _summarize(term, [
+      for (final record in records)
+        if (record.term == term ||
+            (code != null && _academicTermCode(record.term) == code))
+          record,
+    ]);
+  }
+
+  static final _academicTermLabel = RegExp(
+    r'^(\d{4})\s*[-–—－]\s*(\d{4})(?:\s*[-–—－]\s*(\d+)\s*(?:学期)?|\s*学年\s*第([一二三\d]+)\s*学期)$',
+  );
+
+  static String? _academicTermCode(String term) {
+    final match = _academicTermLabel.firstMatch(term.trim());
+    if (match == null) return null;
+    final semester = switch (match[3] ?? match[4]) {
+      '一' => 1,
+      '二' => 2,
+      '三' => 3,
+      final String number => int.tryParse(number),
+      null => null,
+    };
+    return semester == null ? null : '${match[1]}-${match[2]}-$semester';
+  }
+
+  static ScoreTermSummary _summarize(String term, List<ScoreRecord> selected) {
     final numeric = <double>[];
     var credits = 0.0;
     for (final record in selected) {
@@ -194,7 +277,7 @@ class ScoreReport {
       if (credit != null) credits += credit;
     }
     return ScoreTermSummary(
-      term: term ?? '',
+      term: term,
       total: selected.length,
       passed: selected.where((record) => record.passed).length,
       failed: selected.where((record) => record.failed).length,
