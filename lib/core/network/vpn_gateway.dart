@@ -24,6 +24,38 @@ class VpnSession {
   final int generation;
 }
 
+/// 隧道可用性变化，供不经 Dio 的出口（如 WebView 代理）跟随端口变化。
+class VpnSessionChange {
+  /// 新隧道已就绪。
+  const VpnSessionChange.ready(VpnSession this.session)
+    : reason = 'ready',
+      recoverable = true;
+
+  /// 隧道已不可用；[recoverable] 为 false 表示主动停止（断网、解绑），不应立即重连。
+  const VpnSessionChange.lost(this.reason, {required this.recoverable})
+    : session = null;
+
+  /// 就绪时的新会话；不可用时为 null。
+  final VpnSession? session;
+  final String reason;
+  final bool recoverable;
+}
+
+/// WebView 代理协调器依赖的隧道能力，便于在测试中替换。
+abstract interface class VpnSessionSource {
+  /// 当前可接受新连接的会话。
+  VpnSession? get readySession;
+
+  /// 应用是否处于前台；后台不主动重连。
+  bool get foreground;
+
+  /// 隧道就绪与失效事件。
+  Stream<VpnSessionChange> get changes;
+
+  /// 单飞建立隧道；`userInitiated` 为 false 时遵守后台退避。
+  Future<VpnSession> ensureReady({bool userInitiated = true});
+}
+
 /// 网关唯一状态源，所有迁移均由协调队列发布。
 sealed class VpnState {
   const VpnState();
@@ -54,7 +86,7 @@ class VpnDraining extends VpnState {
 }
 
 /// 所有校园客户端共享的 VPN 有限状态机；业务请求始终可立即单飞重建。
-class VpnGateway implements VpnRecoverableConnector {
+class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   VpnGateway({
     VpnNative? native,
     VpnAuth? auth,
@@ -82,6 +114,24 @@ class VpnGateway implements VpnRecoverableConnector {
 
   /// 当前状态只读，调用方可据此决定是否需要前台探活。
   VpnState get state => _state;
+
+  @override
+  VpnSession? get readySession => switch (_state) {
+    VpnReady(:final session) => session,
+    _ => null,
+  };
+
+  @override
+  bool get foreground => _foreground;
+
+  final _changes = StreamController<VpnSessionChange>.broadcast();
+
+  @override
+  Stream<VpnSessionChange> get changes => _changes.stream;
+
+  void _publish(VpnSessionChange change) {
+    if (!_changes.isClosed) _changes.add(change);
+  }
 
   @override
   int? get sessionId => switch (_state) {
@@ -114,6 +164,7 @@ class VpnGateway implements VpnRecoverableConnector {
   Future<VpnSession> prepare() => ensureReady();
 
   /// 同一启动共享结果，后台退避不会阻挡用户或业务主动请求。
+  @override
   Future<VpnSession> ensureReady({bool userInitiated = true}) async {
     final wait = await _enqueue(() async {
       if (_state case VpnReady(:final session)) {
@@ -216,6 +267,7 @@ class VpnGateway implements VpnRecoverableConnector {
           'start.completed',
           fields: {'attempt': attempt.epoch, 'vpn_session_id': engineId},
         );
+        _publish(VpnSessionChange.ready(session));
         return true;
       });
       if (!accepted) {
@@ -293,6 +345,7 @@ class VpnGateway implements VpnRecoverableConnector {
           'tunnel.invalidated',
           fields: {'vpn_session_id': engineId, 'reason': reason},
         );
+        _publish(const VpnSessionChange.lost('invalidated', recoverable: true));
         await _stop(engineId);
       });
 
@@ -321,7 +374,10 @@ class VpnGateway implements VpnRecoverableConnector {
     );
     switch (event['event']) {
       case 'draining':
-        if (_state case VpnReady(:final session)) _state = VpnDraining(session);
+        if (_state case VpnReady(:final session)) {
+          _state = VpnDraining(session);
+          _publish(const VpnSessionChange.lost('draining', recoverable: true));
+        }
       case 'healthy':
         _failures = 0;
         _backgroundAfter = null;
@@ -329,10 +385,12 @@ class VpnGateway implements VpnRecoverableConnector {
         // 原生已启动受控 DNS 探活，由 healthy/exited 决定恢复或退出。
         if (probingAfterStall) return;
         _state = const VpnDisconnected();
+        _publish(const VpnSessionChange.lost('unhealthy', recoverable: true));
         await _stop(id);
         _scheduleBackground();
       case 'exited':
         _state = const VpnDisconnected();
+        _publish(const VpnSessionChange.lost('exited', recoverable: true));
         await _stop(id);
         _scheduleBackground();
     }
@@ -366,6 +424,12 @@ class VpnGateway implements VpnRecoverableConnector {
   Future<void> networkChanged() async {
     final selected = await _enqueue(() {
       _backgroundAfter = null;
+      if (_state is VpnDisconnected) {
+        // 断网期间失效的隧道没有请求驱动重建，交给仍在使用代理的 WebView 决定是否重连。
+        _publish(
+          const VpnSessionChange.lost('network_changed', recoverable: true),
+        );
+      }
       return _state;
     });
     if (selected is VpnReady) {
@@ -386,8 +450,15 @@ class VpnGateway implements VpnRecoverableConnector {
   /// 回前台仅探活已有隧道；inactive 不应调用本方法暂停后台行为。
   Future<void> setForeground(bool foreground) =>
       _enqueue(() {
+        final resumed = foreground && !_foreground;
         _foreground = foreground;
         if (!foreground) _backgroundRetry?.cancel();
+        if (resumed && _state is VpnDisconnected) {
+          // 后台期间退出的隧道不会自动重建，回前台时通知仍在使用代理的 WebView。
+          _publish(
+            const VpnSessionChange.lost('foreground', recoverable: true),
+          );
+        }
       }).then((_) async {
         if (foreground && _state is VpnReady) await checkHealth();
       });
@@ -450,6 +521,13 @@ class VpnGateway implements VpnRecoverableConnector {
     _earlyTerminalEvents.clear();
     _state = const VpnDisconnected();
     _auth.cancel();
+    // 断网与解绑都是主动停止，监听方不得立即把刚停掉的隧道重新拉起。
+    _publish(
+      VpnSessionChange.lost(
+        clearBackoff ? 'reset' : 'disconnected',
+        recoverable: false,
+      ),
+    );
     if (attempt != null && !attempt.result.isCompleted) {
       attempt.timer?.cancel();
       attempt.result.completeError(const SocketException('VPN 会话已取消'));
@@ -466,6 +544,7 @@ class VpnGateway implements VpnRecoverableConnector {
   Future<void> dispose() async {
     await reset();
     await _events.cancel();
+    await _changes.close();
   }
 }
 

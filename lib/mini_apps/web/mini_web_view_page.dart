@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -8,6 +10,7 @@ import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/network/campus_web_vpn.dart';
 import '../../core/network/web_diagnostics.dart';
 import '../../core/ui/system_bars.dart';
 
@@ -17,7 +20,8 @@ import '../../core/ui/system_bars.dart';
 ///
 /// 壳不感知具体网页；H5 小程序只需在注册表登记一条带 url 的
 /// [AppManifest]，点击宫格即进入本页。声明了
-/// [AppManifest.requiresPortal] 的小程序，会在加载前先把门户会话准备好。
+/// [AppManifest.requiresPortal] 的小程序，会在加载前先把门户会话准备好；
+/// 声明了 [AppManifest.useCampusVpn] 的小程序，会先让 WebView 经校园 VPN 出网。
 class MiniWebViewPage extends StatefulWidget {
   const MiniWebViewPage({super.key, required this.manifest});
 
@@ -32,11 +36,12 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
 
   late final WebViewController _controller;
   late final WebDiagnostics _diagnostics;
+  late final CampusWebVpnLease _vpn;
 
   // 页面加载进度，>0 且 <1 时在顶栏下方显示细进度条。
   int _progress = 0;
 
-  /// 准备门户会话时的失败；非 null 时用错误页顶替 WebView。
+  /// 准备校园 VPN 或门户会话时的失败；非 null 时用错误页顶替 WebView。
   PortalException? _error;
   bool _preparing = false;
   bool _canGoBack = false;
@@ -45,6 +50,13 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
   @override
   void initState() {
     super.initState();
+    // 不走 VPN 的页面也要登记：WebView 代理对整个进程生效，以栈顶页面为准。
+    _vpn = CampusWebVpn.instance.register(
+      useCampusVpn: widget.manifest.useCampusVpn,
+      onLost: (error) {
+        if (mounted) setState(() => _error = error);
+      },
+    );
     _controller = WebViewController();
     _diagnostics = WebDiagnostics(_controller, scope: 'web_mini_app.page');
     _controller
@@ -104,13 +116,20 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
         stackTrace: stackTrace,
       );
     }
+    if (!mounted) return;
     final url = widget.manifest.url!;
-    if (widget.manifest.requiresPortal) {
+    final manifest = widget.manifest;
+    final showPreparing = manifest.requiresPortal || manifest.useCampusVpn;
+    if (showPreparing) {
       setState(() {
         _preparing = true;
         _error = null;
       });
-      try {
+    }
+    try {
+      // 先让代理设置生效再发首个请求；不走 VPN 时等待清除下层页面留下的代理。
+      await _vpn.prepare();
+      if (manifest.requiresPortal) {
         await _log.operation(
           'portal_session.prepare',
           () async {
@@ -123,22 +142,21 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
             );
             await PortalSession.instance.syncToWebView([url]);
           },
-          fields: {'app_id': widget.manifest.id},
+          fields: {'app_id': manifest.id},
           failureEvent: 'portal_session.prepare_failed',
         );
-      } on PortalException catch (e) {
-        if (mounted) {
-          setState(() {
-            _error = e;
-            _preparing = false;
-          });
-        }
-        return;
       }
-      if (!mounted) return;
-      setState(() => _preparing = false);
+    } on PortalException catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e;
+          _preparing = false;
+        });
+      }
+      return;
     }
     if (!mounted) return;
+    if (showPreparing) setState(() => _preparing = false);
     try {
       await _controller.loadRequest(Uri.parse(url));
     } catch (error, stackTrace) {
@@ -154,6 +172,7 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
 
   @override
   void dispose() {
+    unawaited(_vpn.release());
     _diagnostics.dispose();
     super.dispose();
   }

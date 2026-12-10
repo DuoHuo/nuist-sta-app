@@ -23,6 +23,7 @@ class AppManifest {
     this.entry,
     this.url,
     this.requiresPortal = false,
+    this.useCampusVpn = false,
     this.showAppBar = true,
     this.backNavigatesWebHistory = true,
     this.homeCard,
@@ -37,6 +38,10 @@ class AppManifest {
        assert(
          !requiresPortal || url != null,
          '$id 的 requiresPortal 只对 H5 小程序有意义；原生小程序请直接用 PortalSession',
+       ),
+       assert(
+         !useCampusVpn || url != null,
+         '$id 的 useCampusVpn 只对 H5 小程序有意义；原生小程序请直接用 CampusTransport',
        ),
        assert(
          showAppBar || url != null,
@@ -60,6 +65,7 @@ class AppManifest {
        entry = null,
        url = null,
        requiresPortal = false,
+       useCampusVpn = false,
        showAppBar = true,
        backNavigatesWebHistory = true,
        homeCard = null,
@@ -103,6 +109,14 @@ class AppManifest {
   ///
   /// 原生小程序不需要这个开关，直接用 `PortalSession.instance` 取会话即可。
   final bool requiresPortal;
+
+  /// H5 小程序的网页是否经内置校园 VPN 访问网络，默认否。
+  ///
+  /// 为 true 时，承载页会先建立校园 VPN 隧道、把 WebView 代理指向本机 SOCKS5
+  /// 入口，再加载页面；页面内的全部请求（含第三方资源）都经隧道发出。VPN 不可用时
+  /// 显示错误页和「重试」。Android WebView 的代理对整个进程生效，以最后打开的
+  /// WebView 页面为准，见 `core/network/campus_web_vpn.dart`。
+  final bool useCampusVpn;
 
   /// H5 承载页是否显示顶栏，默认显示。
   ///

@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/app_snack_bar.dart';
+import '../../core/auth/portal_exceptions.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/network/campus_web_vpn.dart';
 import 'bulletin_api.dart';
 import 'bulletin_attachment_preview_dialog.dart';
 import 'bulletin_detail_repository.dart';
@@ -42,6 +44,7 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
   bool _showingOldCache = false;
   bool _refreshing = false;
   WebViewController? _webViewController;
+  CampusWebVpnLease? _vpn;
   final _progress = ValueNotifier<int>(0);
   bool _failed = false;
   bool _attachmentPreviewOpen = false;
@@ -155,8 +158,32 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
           },
         ),
       );
+    // 公告站与原生解析一样只能经校园 VPN 访问；隧道失效时沿用加载失败遮罩。
+    _vpn = CampusWebVpn.instance.register(
+      useCampusVpn: true,
+      onLost: (_) {
+        if (mounted) setState(() => _failed = true);
+      },
+    );
     setState(() => _webViewController = controller);
-    controller.loadRequest(Uri.parse(widget.bulletin.url));
+    unawaited(_loadWebView(controller));
+  }
+
+  Future<void> _loadWebView(WebViewController controller) async {
+    try {
+      await _vpn?.prepare();
+    } on PortalException catch (error, stackTrace) {
+      _log.warning(
+        'webview.vpn_failed',
+        fields: {'stage': 'webview.vpn', 'outcome': 'failure'},
+        error: error,
+        stackTrace: stackTrace,
+      );
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
+    if (!mounted) return;
+    await controller.loadRequest(Uri.parse(widget.bulletin.url));
   }
 
   Future<void> _retryWebView() async {
@@ -166,7 +193,7 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
       _failed = false;
     });
     _progress.value = 0;
-    await controller.loadRequest(Uri.parse(widget.bulletin.url));
+    await _loadWebView(controller);
   }
 
   Future<void> _openAttachment(BulletinAttachment attachment) async {
@@ -237,6 +264,8 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
     final menu = _documentSelectionMenu;
     _documentSelectionMenu = null;
     menu?.remove();
+    final vpn = _vpn;
+    if (vpn != null) unawaited(vpn.release());
     _progress.dispose();
     super.dispose();
   }

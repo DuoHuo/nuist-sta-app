@@ -365,6 +365,28 @@ void main() {
       );
     });
 
+    test('只有 H5 小程序可以声明经校园 VPN 加载网页', () {
+      expect(
+        () => AppManifest(
+          id: 'native-vpn',
+          label: '原生走 VPN',
+          color: Colors.blue,
+          entry: _entry,
+          useCampusVpn: true,
+        ),
+        throwsAssertionError,
+      );
+      final web = AppManifest(
+        id: 'web-vpn',
+        label: '网页走 VPN',
+        color: Colors.blue,
+        url: 'https://example.com',
+        useCampusVpn: true,
+      );
+      expect(web.useCampusVpn, isTrue);
+      expect(_card('vpn-card').useCampusVpn, isFalse);
+    });
+
     test('纯卡片不进入宫格或路由，隐藏的详情仍可通过路由访问', () {
       final card = _card('semester');
       final registry = AppRegistry([

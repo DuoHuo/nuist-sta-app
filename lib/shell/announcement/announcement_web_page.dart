@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -5,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/network/campus_web_vpn.dart';
 import '../../core/network/web_diagnostics.dart';
 import 'announcement_models.dart';
 
@@ -17,7 +20,7 @@ typedef AnnouncementWebPageBuilder = Widget Function(AnnouncementLink link);
 AnnouncementWebPageBuilder announcementWebPageBuilder = (link) =>
     AnnouncementWebPage(link: link);
 
-/// 公告外链的应用内浏览器：只允许 https 导航，不注入门户会话。
+/// 公告外链的应用内浏览器：只允许 https 导航，不注入门户会话，不经校园 VPN。
 class AnnouncementWebPage extends StatefulWidget {
   const AnnouncementWebPage({super.key, required this.link});
 
@@ -31,6 +34,8 @@ class AnnouncementWebPage extends StatefulWidget {
 class _AnnouncementWebPageState extends State<AnnouncementWebPage> {
   late final WebViewController _controller;
   late final WebDiagnostics _diagnostics;
+  // 外链可能从走 VPN 的小程序上方打开（更新日志链接），必须登记以清除下层代理。
+  final _vpn = CampusWebVpn.instance.register(useCampusVpn: false);
   int _progress = 0;
   String? _error;
   String? _pageTitle;
@@ -91,11 +96,13 @@ class _AnnouncementWebPageState extends State<AnnouncementWebPage> {
         'shell.announcement.web',
       ).warning('capture.attach_failed', error: error, stackTrace: stackTrace);
     }
+    await _vpn.prepare();
     if (mounted) await _controller.loadRequest(Uri.parse(widget.link.url));
   }
 
   @override
   void dispose() {
+    unawaited(_vpn.release());
     _diagnostics.dispose();
     super.dispose();
   }

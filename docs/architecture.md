@@ -93,6 +93,9 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 | `entry` | `WidgetBuilder?` | 普通构造二选一 | 原生 Flutter 入口页 |
 | `url` | `String?` | 普通构造二选一 | H5 小程序地址 |
 | `requiresPortal` | `bool` | 否 | 仅对 H5 有效（为 `true` 时 `url` 必填），默认 `false` |
+| `useCampusVpn` | `bool` | 否 | 仅对 H5 有效，网页经内置校园 VPN 访问网络，默认 `false`，见 [WebView 与校园 VPN](#webview-与校园-vpn) |
+| `showAppBar` | `bool` | 否 | 仅对 H5 有效，是否显示顶栏，默认 `true` |
+| `backNavigatesWebHistory` | `bool` | 否 | 仅对 H5 有效，系统返回是否先回退网页历史，默认 `true` |
 | `showInHomeGrid` | `bool` | 否 | 是否显示在首页宫格，普通构造默认 `true` |
 | `homeCard` | `WidgetBuilder?` | 否 | 首页宫格上方的常驻卡片 |
 | `onHomeRefresh` | `Future<void> Function()?` | 否 | 首页下拉刷新回调 |
@@ -166,6 +169,17 @@ try {
 底层由 `VpnGateway`（`vpn_gateway.dart`）维护连接状态机（`VpnDisconnected` / `VpnConnecting` / `VpnReady` / `VpnDraining`），`app.dart` 监听网络切换（400ms 防抖）和前后台切换自动探活恢复。首次真正发起 VPN 请求时才加载 Rust 动态库并用本机 Passkey 认证，因此前提是已绑定统一门户；VPN 失败不会自动降级为直连，也不会重放请求体。
 
 Rust 引擎每次建立隧道时在 `127.0.0.1` 随机端口开一个本机代理，同一端口按首字节区分协议：`0x05` 走 SOCKS5（无认证、仅 CONNECT，支持域名和 IPv4，域名经隧道内 DNS 解析），其余按 HTTP CONNECT。代理不设口令，完全信任本机。隧道内最多同时 128 条目标连接，名额用尽时按各自协议答复（HTTP 503 / SOCKS5 REP 0x01）；尚未发出请求的握手连接另限 32 条、5 秒超时。
+
+### WebView 与校园 VPN
+
+WebView 不经过 Dio，要走 VPN 需由 `lib/core/network/campus_web_vpn.dart` 的 `CampusWebVpn` 把 Android WebView 代理（`ProxyController`，由 `WebProxyPlugin.kt` 桥接）指向上述本机 SOCKS5 端口。该代理对整个进程生效，因此按栈顶为准：
+
+- 每个 WebView 页面打开时 `register`，加载前 `await prepare()`，销毁时 `release()`。栈顶页面要求走 VPN 时下发代理，否则清除，出栈后恢复下层页面的设置。
+- 不走 VPN 的页面也必须登记，否则会沿用下层页面的代理。门户绑定页固定直连：VPN 认证依赖门户绑定，绑定页走 VPN 会互相卡死。
+- 当前登记：H5 小程序按 `useCampusVpn`，公告详情的 WebView 兜底走 VPN，公告外链页和门户绑定页直连；校园地图三维模型页只访问本机回环代理，不登记。
+- 代理设置在单条队列中串行执行；隧道重建后端口变化会自动重新下发。前台的可恢复失效（引擎退出、探活失败、网络恢复、回到前台）由协调器以遵守后台退避的方式重连；断网和解绑等主动停止不重连，页面显示错误页和「重试」。
+- 走 VPN 时页面内全部请求（含第三方资源）都经隧道发出；隧道失效期间保留旧代理设置，请求直接失败，不会悄悄改走直连。直连页出栈恢复下层 VPN 页时若隧道已失效，前台自动重连，处于后台或此前主动停止时显示错误页；VPN 页不在栈顶时调用 `prepare()` 会报错而不是按直连加载。
+- 上层直连页位于栈顶期间，下层未销毁的 VPN 页的后台请求会临时走直连（Android 进程级代理的固有限制）。系统 WebView 不支持代理覆盖时显示错误页；iOS 尚未实现原生桥接，同样按不支持处理。
 
 ## 日志与诊断
 

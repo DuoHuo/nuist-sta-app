@@ -109,10 +109,11 @@ const demoWebManifest = AppManifest(
   glyph: '网',
   url: 'https://example.com',
   // requiresPortal: true, // 需要门户登录态时打开
+  // useCampusVpn: true, // 网页只能在校园网内访问时打开
 );
 ```
 
-目前只支持 `url`、`label`、`requiresPortal` 和 `showAppBar`（设为 `false` 时不显示顶栏）和 `backNavigatesWebHistory`（默认系统返回先回退网页历史、再退出小程序；设为 `false` 时返回直接退出小程序），没有自定义 UA、JS 注入白名单或 Native Bridge。
+目前只支持 `url`、`label`、`requiresPortal`、`useCampusVpn`（设为 `true` 时网页经内置校园 VPN 访问网络，含第三方资源；VPN 不可用时显示错误页和「重试」，见 [架构说明 § WebView 与校园 VPN](architecture.md#webview-与校园-vpn)）、`showAppBar`（设为 `false` 时不显示顶栏）和 `backNavigatesWebHistory`（默认系统返回先回退网页历史、再退出小程序；设为 `false` 时返回直接退出小程序），没有自定义 UA、JS 注入白名单或 Native Bridge。
 
 ## 方式四：学习页卡片
 

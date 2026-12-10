@@ -172,6 +172,9 @@ class MainActivity : FlutterActivity() {
         if (!flutterEngine.plugins.has(AppIconPlugin::class.java)) {
             flutterEngine.plugins.add(AppIconPlugin())
         }
+        if (!flutterEngine.plugins.has(WebProxyPlugin::class.java)) {
+            flutterEngine.plugins.add(WebProxyPlugin())
+        }
         // Flutter 全面屏模式只在 API 29+ 生效，Dart 侧据此决定导航栏透明还是实心。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nuist/system_bars")
             .setMethodCallHandler { call, result ->

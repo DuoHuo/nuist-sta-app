@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -13,6 +14,7 @@ import '../../../core/config/campus_config.dart';
 import '../../../core/colors.dart';
 import '../../../core/logging/app_log.dart';
 import '../../../core/logging/diagnostic_error.dart';
+import '../../../core/network/campus_web_vpn.dart';
 import '../../../core/network/web_diagnostics.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import 'portal_binding_actions.dart';
@@ -48,6 +50,8 @@ class _PortalBindPageState extends State<PortalBindPage> {
   late final WebViewController _controller;
   late final WebDiagnostics _diagnostics;
   late final AppLogSpan _bindingFlow;
+  // 校园 VPN 依赖门户绑定，绑定页必须直连；从走 VPN 的小程序点「去绑定」进入时会清除代理。
+  final _vpn = CampusWebVpn.instance.register(useCampusVpn: false);
   int _progress = 0;
   bool _finished = false;
 
@@ -129,6 +133,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
             stackTrace: stackTrace,
           );
         }
+        await _vpn.prepare();
         await _controller.loadRequest(Uri.parse(PortalBindPage.portalUrl));
       }),
     );
@@ -136,6 +141,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
 
   @override
   void dispose() {
+    unawaited(_vpn.release());
     _diagnostics.dispose();
     super.dispose();
   }

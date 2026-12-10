@@ -30,6 +30,7 @@ await _log.operation(
 | HTTP 请求 | `lib/core/logging/http_diagnostics.dart` | 在最终 Dio 适配器旁路复制请求/响应流（JSON 解码前），保存地址、头、状态和正文（文本保留原文，二进制 base64），挂在同次业务的 Span 下 | 拿到的是 HTTP 客户端处理后的实体，不是 TLS 抓包；流中断、取消或自动重定向的中间正文不可见，会在日志里注明原因 |
 | 门户落地缓存 | `lib/core/auth/` | 缓存只存原登录响应的日志引用，不把正文写进凭据存储；需要原文时按引用回查 | 旧缓存没有引用或附件已轮转删除时明确标注缺失，不用其他响应替代 |
 | WebView | `lib/core/network/web_diagnostics.dart` | 记录页面加载终态和脚本注入后可见的 `fetch` / `XHR` | 受平台限制，看不到主文档正文、注入前请求、跨域 iframe 和 worker 请求，会在日志中标出覆盖缺口 |
+| WebView 校园 VPN | `lib/core/network/campus_web_vpn.dart` | 走 VPN 页面的准备操作（`prepare`）、代理下发与清除、隧道失效后的重连与失败原因 | 不逐条记录经 SOCKS5 的连接；单条连接失败只体现在 WebView 加载结果和 Rust 引擎的超时计数中 |
 | 原生广播队列 | Android 原生日志队列 | 记录提醒和小组件后台广播异常（最多 64 条、保留 7 天），启动、回前台或导出前并入主日志 | 入队前先清洗系统报错和 JSON 解析消息，避免带出课程内容；用户清除日志时一起清空 |
 | 应用内更新 / AIA | 更新与补证书出口 | 单独接诊断出口，下载完成后从文件读快照 | 原生更新在没有 Flutter 监听时会记录采集缺口，任务状态照常持久化 |
 
