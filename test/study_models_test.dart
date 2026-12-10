@@ -6,6 +6,7 @@ import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_models.dart';
 import 'package:nuist_sta_app/mini_apps/free_classroom/free_classroom_models.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
 import 'package:nuist_sta_app/mini_apps/score/score_models.dart';
 
@@ -48,6 +49,25 @@ AppManifest _card(
 );
 
 void main() {
+  test('PU 即使返回令牌也必须先完成短信验证', () {
+    final result = PuLoginResult.fromData({
+      'token': 'example',
+      'mobileLogin': {
+        'needCheck': true,
+        'username': 'example',
+        'phone': 'example',
+      },
+    }, 1);
+    expect(result, isA<PuSmsRequired>());
+  });
+  test('PU 我的活动空列表不再请求下一页', () {
+    final page = PuActivityPage.fromJson({
+      'list': null,
+      'pageInfo': {'count': 0},
+    }, 1);
+    expect(page.items, isEmpty);
+    expect(page.hasMore, isFalse);
+  });
   group('AcademicSummary', () {
     test('新生空串、全零、null 与缺失字段均安全归零', () {
       final empty = _parseAcademic(_allAcademic(''));
@@ -467,6 +487,7 @@ void main() {
         'scores',
         'innovation-credit',
         'labor-score',
+        'pu',
       ]);
       expect(appRegistry.homeGridApps, hasLength(10));
       expect(appRegistry.byId.containsKey('student-info'), isFalse);

@@ -9,6 +9,7 @@ import 'innovation_credit/innovation_credit_manifest.dart';
 import 'labor_score/labor_score_manifest.dart';
 import 'library/library_manifest.dart';
 import 'physical_test/physical_test_manifest.dart';
+import 'pu/pu_manifest.dart';
 import 'score/score_manifest.dart';
 import 'student_info/student_info_manifest.dart';
 import 'sunshine_run/sunshine_run_manifest.dart';
@@ -32,6 +33,7 @@ final appRegistry = AppRegistry([
   scoreManifest,
   innovationCreditManifest,
   laborScoreManifest,
+  puManifest,
   libraryManifest,
   sunshineRunManifest,
   chaoxingWorkManifest,
