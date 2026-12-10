@@ -112,8 +112,9 @@ class PuActivityPage {
     if (rows is! List) throw const FormatException('PU 活动列表格式异常');
     final items = <PuActivity>[];
     for (final row in rows) {
-      if (row is! Map<String, dynamic>)
+      if (row is! Map<String, dynamic>) {
         throw const FormatException('PU 活动记录格式异常');
+      }
       items.add(PuActivity.fromJson(row));
     }
     final pages = info is Map ? int.tryParse('${info['total']}') : null;

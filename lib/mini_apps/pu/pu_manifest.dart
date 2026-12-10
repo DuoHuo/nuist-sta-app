@@ -177,13 +177,14 @@ class _PuPageState extends State<_PuPage> {
     }
     _session.value = null;
     _hours.value = null;
-    if (mounted)
+    if (mounted) {
       setState(() {
         rows = [];
         message = '';
         busy = false;
         account.clear();
       });
+    }
   }
 
   Future<void> _query({bool next = false}) async {

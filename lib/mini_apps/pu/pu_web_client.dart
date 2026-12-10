@@ -93,11 +93,12 @@ class PuWebClient {
         .openUrl(body == null ? 'GET' : 'POST', uri)
         .timeout(const Duration(seconds: 15));
     request.followRedirects = false;
-    if (session != null)
+    if (session != null) {
       request.headers.set(
         HttpHeaders.authorizationHeader,
         session.authorization,
       );
+    }
     if (body != null) {
       request.headers.contentType = ContentType.json;
       request.add(utf8.encode(jsonEncode(body)));
@@ -107,8 +108,9 @@ class PuWebClient {
         .bind(response)
         .timeout(const Duration(seconds: 20))
         .join();
-    if (response.statusCode != 200)
+    if (response.statusCode != 200) {
       throw HttpException('PU HTTP ${response.statusCode}');
+    }
     return jsonDecode(content) as Map<String, dynamic>;
   }
 
