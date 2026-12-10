@@ -204,24 +204,24 @@ Future<({int status, Map<String, String> headers, Uint8List body})> _httpGet(
   }
 }, _DirectHttpOverrides());
 
-Future<void> _waitForDiskCache(
+/// 等代理后台写盘全部结束后再读目录，统计 `savedAt` 匹配的元数据条数。
+///
+/// 不能在写盘期间轮询读取：Windows 上测试持有的读句柄会让代理覆盖元数据的
+/// rename 失败，写入被静默丢弃，导致等待超时。
+Future<void> _expectDiskCache(
+  CampusMapProxy proxy,
   Directory directory,
   int expectedEntries,
   DateTime savedAt,
 ) async {
-  final stopwatch = Stopwatch()..start();
-  while (stopwatch.elapsed < const Duration(seconds: 10)) {
-    // 元数据最后重命名；它出现时，对应的缓存正文已写完。
-    var entries = 0;
-    await for (final entry in directory.list()) {
-      if (entry is! File || !entry.path.endsWith('.meta.json')) continue;
-      final metadata = jsonDecode(await entry.readAsString()) as Map;
-      if (metadata['savedAtMs'] == savedAt.millisecondsSinceEpoch) entries++;
-    }
-    if (entries == expectedEntries) return;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
+  await proxy.waitForCacheWrites();
+  var entries = 0;
+  await for (final entry in directory.list()) {
+    if (entry is! File || !entry.path.endsWith('.meta.json')) continue;
+    final metadata = jsonDecode(await entry.readAsString()) as Map;
+    if (metadata['savedAtMs'] == savedAt.millisecondsSinceEpoch) entries++;
   }
-  throw TimeoutException('等待 $expectedEntries 条地图缓存写盘超时');
+  expect(entries, expectedEntries);
 }
 
 void main() {
@@ -563,7 +563,7 @@ void main() {
       final g1 = await _httpGet(origin.replace(path: '/glyphs/Noto/0-255.pbf'));
       expect(g1.status, 200);
       expect(utf8.decode(g1.body), 'glyph-data-1');
-      await _waitForDiskCache(tempDir, 1, now);
+      await _expectDiskCache(proxy, tempDir, 1, now);
 
       final g2 = await _httpGet(origin.replace(path: '/glyphs/Noto/0-255.pbf'));
       expect(g2.status, 200);
@@ -574,7 +574,7 @@ void main() {
       final t1 = await _httpGet(origin.replace(path: '/martin/campus/14/9/9'));
       expect(t1.status, 200);
       expect(t1.body, equals(const [1, 2, 3, 4]));
-      await _waitForDiskCache(tempDir, 2, now);
+      await _expectDiskCache(proxy, tempDir, 2, now);
 
       // Second request sends If-None-Match and handles 304 by returning cached 200 bytes
       tileMode = '304';
@@ -584,7 +584,7 @@ void main() {
       expect(t2.body, equals(const [1, 2, 3, 4]));
       expect(tileRequests[1].headers['If-None-Match'], '"v1"');
       // 等待 304 的后台刷新完成，避免清理目录时仍有写盘操作。
-      await _waitForDiskCache(tempDir, 1, now);
+      await _expectDiskCache(proxy, tempDir, 1, now);
 
       // Third request: upstream fails -> falls back to stale cached bytes
       tileMode = 'offline';

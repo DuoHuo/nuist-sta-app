@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pointycastle/digests/sha256.dart';
 
 import '../../core/app_directories.dart';
@@ -80,6 +81,24 @@ class CampusMapProxy {
   final Map<String, Future<_ProxyReply>> _inFlight = {};
   Future<Directory?>? _cacheDirFuture;
   int _writesSincePrune = 0;
+  final Set<Future<void>> _pendingWrites = {};
+
+  /// 等待当前所有后台缓存写盘完成，供测试在读取缓存目录前同步使用。
+  @visibleForTesting
+  Future<void> waitForCacheWrites() async {
+    while (_pendingWrites.isNotEmpty) {
+      await Future.wait(List<Future<void>>.of(_pendingWrites));
+    }
+  }
+
+  void _scheduleCacheWrite(String key, _CachedEntry entry) {
+    late final Future<void> write;
+    write = _writeCache(
+      key,
+      entry,
+    ).whenComplete(() => _pendingWrites.remove(write));
+    _pendingWrites.add(write);
+  }
 
   /// 当前已绑定的本地代理根地址；未启动或已关闭时为 null。
   Uri? get origin => _origin;
@@ -399,7 +418,7 @@ class CampusMapProxy {
       );
       if (upstream.statusCode == HttpStatus.notModified && cached != null) {
         final refreshed = cached.refreshed(_now(), upstream.headers);
-        unawaited(_writeCache(cacheKey, refreshed));
+        _scheduleCacheWrite(cacheKey, refreshed);
         return refreshed.toReply();
       }
       if (upstream.statusCode >= 500 && cached != null) {
@@ -414,7 +433,7 @@ class CampusMapProxy {
           body: upstream.body,
           savedAtMs: _now().millisecondsSinceEpoch,
         );
-        unawaited(_writeCache(cacheKey, entry));
+        _scheduleCacheWrite(cacheKey, entry);
       }
       return upstream;
     } catch (error) {

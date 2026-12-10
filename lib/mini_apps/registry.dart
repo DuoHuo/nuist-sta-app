@@ -34,8 +34,8 @@ final appRegistry = AppRegistry([
   laborScoreManifest,
   libraryManifest,
   sunshineRunManifest,
-  physicalTestManifest,
   chaoxingWorkManifest,
+  physicalTestManifest,
   // H5 小程序示例：给 url 即可，由通用 WebView 页承载。
   // AppManifest(id: 'demo-web', label: '网页示例', color: Color(0xFF8B5CF6),
   //     glyph: '网', url: 'https://example.com'),
