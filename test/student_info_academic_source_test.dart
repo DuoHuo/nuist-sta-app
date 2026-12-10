@@ -178,16 +178,6 @@ void main() {
     expect(accountReads, 2);
   });
 
-  test('当前学期取自匹配的校历，过期的学期缓存不会当作当前学期', () async {
-    cached = _info(academicYear: 2021, fetchedAt: DateTime(2021, 9, 1));
-    expect((await source.readLocal()).currentTerm, isNull);
-
-    cached = _info(academicYear: 2026, fetchedAt: DateTime.now());
-    expect((await source.readLocal()).currentTerm, '2026-2027-1');
-    account = 'different-account';
-    expect((await source.readLocal()).currentTerm, isNull);
-  });
-
   test('缺失本地校历学年时不根据本机日期推测', () async {
     cached = _info(hasSemester: false);
 

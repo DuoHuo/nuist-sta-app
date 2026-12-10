@@ -6,7 +6,6 @@ import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/app_select.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
-import 'package:nuist_sta_app/core/auth/student_academic_info.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_controller.dart';
@@ -351,8 +350,7 @@ void main() {
       await tester.tap(find.text('体测成绩'));
       await tester.pumpAndSettle();
       expect(find.text('暂无体测成绩'), findsOneWidget);
-      expect(find.text('成绩概览'), findsOneWidget);
-      expect(find.text('当前学期'), findsOneWidget);
+      expect(find.text('成绩概览'), findsNothing);
       final context = tester.element(find.byType(ScorePage));
       expect(Theme.of(context).brightness, Brightness.dark);
       final route = ModalRoute.of(context)! as PageRoute;
@@ -391,15 +389,12 @@ void main() {
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-    testWidgets('从历史课程切换到体测时使用校历当前学期并逐批显示成绩', (tester) async {
-      final originalSource = StudentAcademics.source;
-      StudentAcademics.source = const _FixedAcademicTermSource();
-      addTearDown(() => StudentAcademics.source = originalSource);
+    testWidgets('从历史课程切换到体测时展示最近学期概览并逐批显示成绩', (tester) async {
       final score = _scoreController(
         ScoreReport(
           records: [
             ScoreRecord.fromRow({
-              'XNXQDM_DISPLAY': '2026-2027学年第一学期',
+              'XNXQDM_DISPLAY': '2026-2027-1学期',
               'KCM': '当期课程',
               'ZCJ': '86',
               'XF': '3',
@@ -644,17 +639,6 @@ void main() {
       expect(find.text('文德N201'), findsNothing);
     });
   });
-}
-
-class _FixedAcademicTermSource implements StudentAcademicSource {
-  const _FixedAcademicTermSource();
-
-  @override
-  Future<StudentAcademicInfo> readLocal() async => const StudentAcademicInfo(
-    portalBound: true,
-    identityMatches: true,
-    currentTerm: '2026-2027-1',
-  );
 }
 
 ScoreController _scoreController(

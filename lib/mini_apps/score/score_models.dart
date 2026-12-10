@@ -236,38 +236,8 @@ class ScoreReport {
     return records.where((record) => record.term == term).toList();
   }
 
-  ScoreTermSummary summaryFor(String? term) =>
-      _summarize(term ?? '', recordsFor(term));
-
-  /// 用校历的学期代码匹配教务成绩，兼容缓存里的学期显示名称。
-  ScoreTermSummary summaryForAcademicTerm(String term) {
-    final code = _academicTermCode(term);
-    return _summarize(term, [
-      for (final record in records)
-        if (record.term == term ||
-            (code != null && _academicTermCode(record.term) == code))
-          record,
-    ]);
-  }
-
-  static final _academicTermLabel = RegExp(
-    r'^(\d{4})\s*[-–—－]\s*(\d{4})(?:\s*[-–—－]\s*(\d+)\s*(?:学期)?|\s*学年\s*第([一二三\d]+)\s*学期)$',
-  );
-
-  static String? _academicTermCode(String term) {
-    final match = _academicTermLabel.firstMatch(term.trim());
-    if (match == null) return null;
-    final semester = switch (match[3] ?? match[4]) {
-      '一' => 1,
-      '二' => 2,
-      '三' => 3,
-      final String number => int.tryParse(number),
-      null => null,
-    };
-    return semester == null ? null : '${match[1]}-${match[2]}-$semester';
-  }
-
-  static ScoreTermSummary _summarize(String term, List<ScoreRecord> selected) {
+  ScoreTermSummary summaryFor(String? term) {
+    final selected = recordsFor(term);
     final numeric = <double>[];
     var credits = 0.0;
     for (final record in selected) {
@@ -277,7 +247,7 @@ class ScoreReport {
       if (credit != null) credits += credit;
     }
     return ScoreTermSummary(
-      term: term,
+      term: term ?? '',
       total: selected.length,
       passed: selected.where((record) => record.passed).length,
       failed: selected.where((record) => record.failed).length,

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/app_select.dart';
-import '../../core/auth/student_academic_info.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/time_format.dart';
@@ -25,7 +24,6 @@ class ScorePage extends StatefulWidget {
 class _ScorePageState extends State<ScorePage> {
   late final _controller = widget.controller ?? ScoreController.instance;
   Object? _selection;
-  Future<String?>? _fitnessTerm;
 
   @override
   void initState() {
@@ -34,32 +32,10 @@ class _ScorePageState extends State<ScorePage> {
   }
 
   void _select(Object value) {
-    final fitness = value == _ScoreOption.fitness;
-    setState(() {
-      _selection = value;
-      if (fitness) _fitnessTerm = _readCurrentTerm();
-    });
-    if (fitness) {
+    setState(() => _selection = value);
+    if (value == _ScoreOption.fitness) {
       unawaited(_controller.ensureFitnessLoaded());
     }
-  }
-
-  Future<String?> _readCurrentTerm() async {
-    final source = StudentAcademics.source;
-    if (source == null) return null;
-    final local = await source.readLocal();
-    if (local.currentTerm != null) return local.currentTerm;
-    if (mounted &&
-        local.portalBound &&
-        source is StudentAcademicProfileSource) {
-      return (await source.refreshProfile()).currentTerm;
-    }
-    return null;
-  }
-
-  Future<void> _refreshFitness() {
-    setState(() => _fitnessTerm = _readCurrentTerm());
-    return _controller.refreshFitness();
   }
 
   @override
@@ -111,7 +87,7 @@ class _ScorePageState extends State<ScorePage> {
             content = _CourseSection(records: report.recordsFor(term));
           }
           return RefreshIndicator(
-            onRefresh: showFitness ? _refreshFitness : c.refresh,
+            onRefresh: showFitness ? c.refreshFitness : c.refresh,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -120,36 +96,14 @@ class _ScorePageState extends State<ScorePage> {
                   sliver: SliverToBoxAdapter(
                     child: Column(
                       children: [
-                        if (showFitness) ...[
-                          FutureBuilder<String?>(
-                            future: _fitnessTerm,
-                            builder: (context, snapshot) {
-                              final currentTerm =
-                                  snapshot.connectionState ==
-                                      ConnectionState.done
-                                  ? snapshot.data
-                                  : null;
-                              return _OverviewCard(
-                                controller: c,
-                                fetchedAt: report?.fetchedAt,
-                                summary: currentTerm == null
-                                    ? null
-                                    : report?.summaryForAcademicTerm(
-                                        currentTerm,
-                                      ),
-                                title: currentTerm == null
-                                    ? '当前学期'
-                                    : '$currentTerm学期',
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                        ] else if (report != null) ...[
+                        if (report != null) ...[
                           _OverviewCard(
                             controller: c,
-                            fetchedAt: report.fetchedAt,
-                            summary: report.summaryFor(term),
-                            title: term ?? '全部成绩',
+                            report: report,
+                            summary: report.summaryFor(
+                              showFitness ? report.latestTerm : term,
+                            ),
+                            term: showFitness ? report.latestTerm : term,
                           ),
                           const SizedBox(height: 12),
                         ],
@@ -182,20 +136,19 @@ enum _ScoreOption { fitness, allCourses }
 class _OverviewCard extends StatelessWidget {
   const _OverviewCard({
     required this.controller,
-    required this.fetchedAt,
+    required this.report,
     required this.summary,
-    required this.title,
+    required this.term,
   });
 
   final ScoreController controller;
-  final DateTime? fetchedAt;
-  final ScoreTermSummary? summary;
-  final String title;
+  final ScoreReport report;
+  final ScoreTermSummary summary;
+  final String? term;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final currentSummary = summary;
     return _Card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -219,11 +172,10 @@ class _OverviewCard extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                if (fetchedAt case final time?)
-                  Text(
-                    formatShortTime(time),
-                    style: TextStyle(fontSize: 11, color: palette.hint),
-                  ),
+                Text(
+                  formatShortTime(report.fetchedAt),
+                  style: TextStyle(fontSize: 11, color: palette.hint),
+                ),
                 SizedBox(
                   width: 32,
                   height: 32,
@@ -248,7 +200,7 @@ class _OverviewCard extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Text(
-              title,
+              term ?? '全部成绩',
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.w700,
@@ -259,34 +211,16 @@ class _OverviewCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: _Metric(
-                    label: '课程',
-                    value: currentSummary == null
-                        ? '--'
-                        : '${currentSummary.total} 门',
-                  ),
+                  child: _Metric(label: '课程', value: '${summary.total} 门'),
                 ),
                 Expanded(
-                  child: _Metric(
-                    label: '平均分',
-                    value:
-                        currentSummary?.averageScore?.toStringAsFixed(1) ??
-                        '--',
-                  ),
+                  child: _Metric(label: '平均分', value: _average(summary)),
                 ),
                 Expanded(
-                  child: _Metric(
-                    label: '通过',
-                    value: currentSummary == null
-                        ? '--'
-                        : '${currentSummary.passed} 门',
-                  ),
+                  child: _Metric(label: '通过', value: '${summary.passed} 门'),
                 ),
                 Expanded(
-                  child: _Metric(
-                    label: '学分',
-                    value: currentSummary?.creditsText ?? '--',
-                  ),
+                  child: _Metric(label: '学分', value: summary.creditsText),
                 ),
               ],
             ),
@@ -304,6 +238,11 @@ class _OverviewCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _average(ScoreTermSummary summary) {
+    final value = summary.averageScore;
+    return value == null ? '--' : value.toStringAsFixed(1);
   }
 }
 
