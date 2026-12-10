@@ -468,7 +468,7 @@ void main() {
         'innovation-credit',
         'labor-score',
       ]);
-      expect(appRegistry.homeGridApps, hasLength(9));
+      expect(appRegistry.homeGridApps, hasLength(10));
       expect(appRegistry.byId.containsKey('student-info'), isFalse);
       expect(appRegistry.byId.containsKey('academic'), isFalse);
       for (final id in ['scores', 'innovation-credit', 'labor-score']) {

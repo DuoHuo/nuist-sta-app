@@ -44,7 +44,7 @@ void main() {
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
     expect(find.text('学习通作业'), findsOneWidget);
-    expect(find.byType(AppGridItem), findsNWidgets(9));
+    expect(find.byType(AppGridItem), findsNWidgets(10));
 
     await tester.tap(find.text('学习'));
     await tester.pumpAndSettle();
@@ -73,6 +73,26 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     expect(find.byTooltip('地图图层'), findsOneWidget);
     expect(find.byType(BottomNavigationBar), findsNothing);
+  });
+
+  testWidgets('点击体测成绩先弹提示，取消后留在首页', (WidgetTester tester) async {
+    await _pumpPhone(tester);
+
+    final entry = find.text('体测成绩');
+    await tester.ensureVisible(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+
+    expect(find.text('体测成绩查询说明'), findsOneWidget);
+    expect(find.text('继续'), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('体测成绩查询说明'), findsNothing);
+    expect(find.text('NUIST++'), findsOneWidget);
+    expect(find.text('体测成绩'), findsOneWidget);
   });
 
   testWidgets('我的页进入设置并切换深色模式', (WidgetTester tester) async {

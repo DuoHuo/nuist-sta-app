@@ -176,7 +176,12 @@ val campusMapHost: String = if (campusMapBaseUrl.isEmpty()) {
         ?: throw GradleException("Failed to extract host from _mapBaseUrlHex in ${campusConfigFile.name}")
 }
 
-val campusShuttleHosts: List<String> = listOf("_shuttlePageUrlHex", "_shuttleApiHostHex").map { key ->
+// 只提供 HTTP、必须放行明文的固定主机：小公交页面与状态服务、体测成绩系统。
+val campusCleartextHosts: List<String> = listOf(
+    "_shuttlePageUrlHex",
+    "_shuttleApiHostHex",
+    "_physicalTestHostHex",
+).map { key ->
     val value = parseCampusConfigHex(key)
     if (value.isEmpty()) {
         throw GradleException("Empty value for required constant $key in ${campusConfigFile.name}")
@@ -195,7 +200,7 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
     abstract val mapHost: Property<String>
 
     @get:Input
-    abstract val shuttleHosts: ListProperty<String>
+    abstract val cleartextHosts: ListProperty<String>
 
     @get:Input
     abstract val debugConfig: Property<Boolean>
@@ -207,7 +212,7 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
     fun generate() {
         val host = mapHost.get()
         val debug = debugConfig.get()
-        val shuttleDomains = shuttleHosts.get().joinToString("\n                    ") {
+        val cleartextDomains = cleartextHosts.get().joinToString("\n                    ") {
             "<domain includeSubdomains=\"false\">$it</domain>"
         }
         val mapDomain = when {
@@ -229,7 +234,7 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
                 </base-config>
                 <domain-config cleartextTrafficPermitted="true">
             $mapDomain
-                    $shuttleDomains
+                    $cleartextDomains
                     <domain>duohuo.org.cn</domain>
                     <domain>127.0.0.1</domain>
                     <domain>localhost</domain>
@@ -250,7 +255,7 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
                 </base-config>
                 <domain-config cleartextTrafficPermitted="true">
             $mapDomain
-                    $shuttleDomains
+                    $cleartextDomains
                     <domain includeSubdomains="false">duohuo.org.cn</domain>
                     <domain includeSubdomains="false">127.0.0.1</domain>
                 </domain-config>
@@ -270,7 +275,7 @@ androidComponents.onVariants { variant ->
     ) {
         inputs.file(campusConfigFile)
         mapHost.set(campusMapHost)
-        shuttleHosts.set(campusShuttleHosts)
+        cleartextHosts.set(campusCleartextHosts)
         debugConfig.set(debug)
         outputDirectory.set(layout.buildDirectory.dir("generated/nsc/${variant.name}"))
     }

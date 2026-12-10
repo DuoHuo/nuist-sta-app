@@ -25,6 +25,8 @@ const String _mapBaseUrlHex =
 const String _shuttlePageUrlHex =
     '687474703a2f2f7777772e6e732d7265732e636e2f68796478666c61742f696e646578656c63742e68746d6c';
 const String _shuttleApiHostHex = '34372e39362e31362e3233';
+// 体测成绩查询系统主机（校内 IP，HTTP）
+const String _physicalTestHostHex = '3230322e3139352e3232382e323034';
 
 // 通行密钥导出用的内置 AES 密钥（16 个 ASCII 字符）
 const String _passkeyExportKeyHex = '4855575173365856766c72736b41577a';
@@ -54,6 +56,9 @@ final String kVpnSpaKey = _decodeHex(_vpnSpaKeyHex);
 abstract final class CampusHosts {
   /// 公交网页当前使用的状态服务主机。
   static final shuttleApi = _decodeHex(_shuttleApiHostHex);
+
+  /// 体测成绩查询系统主机，只能经校园网访问，仅提供 HTTP。
+  static final physicalTest = _decodeHex(_physicalTestHostHex);
   static final authserver = 'authserver.$kCampusRootDomain';
   static final jwxt = 'jwxt.$kCampusRootDomain';
   static final icard = 'icard.$kCampusRootDomain';
