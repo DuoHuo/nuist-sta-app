@@ -209,19 +209,8 @@ private fun HostMeasuredCourse(
             .filter { it.isNotBlank() }.joinToString(" · ")
     }
     var surface = modifier.fillMaxWidth()
-    val chipTint = LocalWidgetTheme.current?.let { theme ->
-        val lightChip = if (ColorUtils.calculateLuminance(theme.bgLight) < 0.35) {
-            Color(0x3DFFFFFF)
-        } else {
-            Color(0x7AFFFFFF)
-        }
-        val darkChip = if (ColorUtils.calculateLuminance(theme.bgDark) < 0.35) {
-            Color(0x4D32353E)
-        } else {
-            Color(0x7AFFFFFF)
-        }
-        ColorFilter.tint(androidx.glance.color.ColorProvider(lightChip, darkChip))
-    }
+    val chipTint = chipTint(LocalWidgetTheme.current)
+
     if (!square && !compact) surface = surface.background(ImageProvider(R.drawable.wg_chip), colorFilter = chipTint)
     Box(surface.padding(horizontal = if (square) 0.dp else 8.dp,
         vertical = if (square || compact) 0.dp else 2.dp).semantics {
@@ -391,19 +380,8 @@ private fun Header(data: WidgetSnapshot, square: Boolean, shown: Int, modifier: 
 @Composable
 private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: Boolean, modifier: GlanceModifier) {
     var surface = modifier.fillMaxWidth()
-    val chipTint = LocalWidgetTheme.current?.let { theme ->
-        val lightChip = if (ColorUtils.calculateLuminance(theme.bgLight) < 0.35) {
-            Color(0x3DFFFFFF)
-        } else {
-            Color(0x7AFFFFFF)
-        }
-        val darkChip = if (ColorUtils.calculateLuminance(theme.bgDark) < 0.35) {
-            Color(0x4D32353E)
-        } else {
-            Color(0x7AFFFFFF)
-        }
-        ColorFilter.tint(androidx.glance.color.ColorProvider(lightChip, darkChip))
-    }
+    val chipTint = chipTint(LocalWidgetTheme.current)
+
     if (!square && !block.compact) surface = surface.background(ImageProvider(R.drawable.wg_chip), colorFilter = chipTint)
     val horizontal = if (square) 0.dp else 8.dp
     val description = listOf(block.course.displayName, block.course.location, block.course.teacher,
@@ -441,6 +419,28 @@ private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: 
     }
 }
 
+/**
+ * 自定义卡片底色时的课程块染色。
+ *
+ * 叠加色先与卡片底色混合成不透明色再染色：直接用半透明色染 wg_chip 时，部分系统按
+ * SRC_ATOP 与 wg_chip 自身的浅灰底混合，课程块会脱离卡片底色变成近白色。
+ */
+private fun chipTint(theme: WidgetTheme?): ColorFilter? = theme?.let {
+    ColorFilter.tint(androidx.glance.color.ColorProvider(
+        Color(chipColor(it.bgLight, night = false)), Color(chipColor(it.bgDark, night = true))))
+}
+
+/** 深底叠少量白（深色模式叠灰）提亮一档，浅底叠半透明白，与卡片底色保持同一色相。 */
+private fun chipColor(background: Int, night: Boolean): Int {
+    val opaque = ColorUtils.setAlphaComponent(background, 255)
+    val darkSurface = ColorUtils.calculateLuminance(opaque) < 0.35
+    val (overlay, ratio) = when {
+        !darkSurface -> 0xFFFFFFFF.toInt() to 0x7A / 255f
+        night -> 0xFF32353E.toInt() to 0x4D / 255f
+        else -> 0xFFFFFFFF.toInt() to 0x3D / 255f
+    }
+    return ColorUtils.blendARGB(opaque, overlay, ratio)
+}
 private fun lastItemText(item: WidgetCourse): String =
     if (item.kind == WidgetItemKind.COURSE) "今天最后一节" else "今天最后一项"
 
