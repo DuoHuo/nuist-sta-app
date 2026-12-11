@@ -12,7 +12,7 @@ import '../logging/app_log.dart';
 ///
 /// `PRIVACY.md` 的收集范围、用途或接收方变化时递增，已有的同意记录随之失效，
 /// 应用会重新询问一次。
-const int kPrivacyPolicyVersion = 3;
+const int kPrivacyPolicyVersion = 1;
 
 /// 用户对隐私政策的选择。
 enum PrivacyDecision {
