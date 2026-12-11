@@ -227,10 +227,7 @@ class TimetableNotifyService {
   /// 某天的课，包含调课、单日编辑及实验/体育的实际时刻。
   List<NotifyClass> classesOn(DateTime date) {
     final out = <NotifyClass>[
-      if (_ctl.hasReminderScheduleSource)
-        for (final item in _ctl.coursesOnDate(date)) ?_notifyClass(date, item),
-      for (final e in _ctl.scheduleEventsOn(date))
-        if (e.isPuStart) _widgetEvent(date, e),
+      for (final item in _ctl.coursesOnDate(date)) ?_notifyClass(date, item),
     ];
     out.sort((a, b) => a.start.compareTo(b.start));
     return out;
@@ -380,7 +377,11 @@ class TimetableNotifyService {
     return planReminders(
       now: _clock(),
       leadMinutes: reminderLeadMinutes,
-      classesOn: classesOn,
+      classesOn: (date) => [
+        if (_ctl.hasReminderScheduleSource) ...classesOn(date),
+        for (final event in _ctl.scheduleEventsOn(date))
+          if (event.isPuStart) _widgetEvent(date, event),
+      ],
     );
   }
 
