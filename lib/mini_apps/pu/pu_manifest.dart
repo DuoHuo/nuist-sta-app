@@ -109,16 +109,43 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
       return Material(
         color: palette.surface,
         borderRadius: BorderRadius.circular(12),
-        child: ListTile(
-          leading: const Icon(Icons.school_outlined),
-          title: const Text('第二课堂 PU'),
-          subtitle: Text(
-            _session.value == null
-                ? '登录 PU 查看实践学时'
-                : 'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
-          ),
-          trailing: const Icon(Icons.chevron_right),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
           onTap: () => AppNavigation.push(context, '/apps/pu'),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 32),
+                  child: Row(
+                    children: [
+                      Icon(puManifest.icon, size: 18, color: puManifest.color),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          puManifest.label,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: palette.titleText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _session.value == null
+                      ? '登录 PU 查看学时'
+                      : 'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
+                  style: TextStyle(fontSize: 13, color: palette.labelText),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     },
@@ -139,6 +166,7 @@ class _PuPageState extends State<_PuPage> {
   int page = 0, revision = 0;
   PuActivityStatus status = PuActivityStatus.upcoming;
   List<PuActivity> rows = [];
+  final categoryRequests = <int, Future<String?>>{};
   String message = '';
   @override
   void initState() {
@@ -256,6 +284,7 @@ class _PuPageState extends State<_PuPage> {
       return;
     }
     _session.value = null;
+    categoryRequests.clear();
     _hours.value = null;
     _groups = {};
     puCalendar.value = const [];
@@ -278,6 +307,7 @@ class _PuPageState extends State<_PuPage> {
       busy = true;
       message = '';
       if (!next) {
+        categoryRequests.clear();
         rows = mine ? _groups[status] ?? [] : [];
         more = false;
       }
@@ -416,14 +446,11 @@ class _PuPageState extends State<_PuPage> {
                   },
                 ),
               for (final row in rows)
-                ListTile(
-                  title: Text(row.name ?? '活动'),
-                  subtitle: Text(
-                    [
-                      row.startTime,
-                      row.endTime,
-                      row.address,
-                    ].whereType<String>().join('  '),
+                _ActivityCard(
+                  activity: row,
+                  lookup: (id) => categoryRequests.putIfAbsent(
+                    id,
+                    () => _client.queries(_session.value!).activityCategory(id),
                   ),
                 ),
               if (rows.isEmpty && !busy && message.isEmpty) const Text('暂无活动'),
@@ -435,6 +462,100 @@ class _PuPageState extends State<_PuPage> {
             ],
             if (busy) const LinearProgressIndicator(),
             if (message.isNotEmpty) Text(message),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ActivityCard extends StatelessWidget {
+  const _ActivityCard({required this.activity, required this.lookup});
+  final PuActivity activity;
+  final Future<String?> Function(int) lookup;
+
+  String _range(String? start, String? end) =>
+      '${start ?? "待定"} ～ ${end ?? "待定"}';
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppPalette.of(context);
+    final theme = Theme.of(context).textTheme;
+    final badgeColor = Color.alphaBlend(
+      colors.warning.withValues(alpha: .18),
+      colors.surface,
+    );
+    Widget badge(String text) => DecoratedBox(
+      decoration: BoxDecoration(
+        color: badgeColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Text(
+          text,
+          style: theme.labelMedium?.copyWith(color: colors.titleText),
+        ),
+      ),
+    );
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.alphaBlend(
+              colors.warning.withValues(alpha: .1),
+              colors.surface,
+            ),
+            colors.surface,
+          ],
+        ),
+      ),
+      child: DefaultTextStyle(
+        style: theme.bodySmall!.copyWith(color: colors.labelText),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              activity.name ?? '活动',
+              style: theme.titleMedium?.copyWith(color: colors.titleText),
+            ),
+            const SizedBox(height: 6),
+            if (activity.category case final category?)
+              badge(category)
+            else if (activity.id case final id?)
+              FutureBuilder<String?>(
+                key: ValueKey(id),
+                future: lookup(id),
+                builder: (_, snapshot) => snapshot.hasData
+                    ? badge(snapshot.data!)
+                    : const SizedBox.shrink(),
+              ),
+            if (activity.address?.trim().isNotEmpty ?? false)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.location_on_outlined,
+                      size: 16,
+                      color: colors.labelText,
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(child: Text(activity.address!)),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 10),
+            Text(
+              '报名时间　${_range(activity.joinStartTime, activity.joinEndTime)}',
+            ),
+            const SizedBox(height: 4),
+            Text('活动时间　${_range(activity.startTime, activity.endTime)}'),
           ],
         ),
       ),

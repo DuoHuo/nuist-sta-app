@@ -101,12 +101,27 @@ class PuActivity {
   PuActivity.fromJson(Map<String, dynamic> json)
     : id = int.tryParse('${json['id']}'),
       name = json['name'] as String?,
+      category = categoryLabel(json['categoryName']),
+      joinStartTime = json['joinStartTime'] as String?,
+      joinEndTime = json['joinEndTime'] as String?,
       address = json['address'] as String?,
       startTime = json['startTime'] as String?,
       endTime = json['endTime'] as String?;
 
   final int? id;
   final String? name;
+  final String? category;
+  final String? joinStartTime;
+  final String? joinEndTime;
+
+  /// 仅展示学校的五类二课活动标签。
+  static String? categoryLabel(Object? value) {
+    final name = value is String ? value.trim() : null;
+    return const {'思想引领', '创新创业', '文体艺术', '志愿服务', '教育管理'}.contains(name)
+        ? name
+        : null;
+  }
+
   final String? address;
   final String? startTime;
   final String? endTime;

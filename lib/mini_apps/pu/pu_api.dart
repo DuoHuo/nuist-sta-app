@@ -37,6 +37,13 @@ class PuApi {
     return PuHours.fromJson(_unwrap(await _get(uri)));
   }
 
+  /// 列表缺少类别时，读取活动详情中的学校分类。
+  Future<String?> activityCategory(int id) async {
+    final detail = await _data('/apis/activity/info', {'id': id});
+    final base = detail['baseInfo'];
+    return base is Map ? PuActivity.categoryLabel(base['categoryName']) : null;
+  }
+
   /// 按网页默认顺序读取活动大厅。
   Future<PuActivityPage> catalog(int page) async {
     if (page < 1) throw RangeError.value(page, 'page');
