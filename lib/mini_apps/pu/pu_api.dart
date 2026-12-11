@@ -6,10 +6,16 @@ class PuApi {
 
   final Future<Map<String, dynamic>> Function(Uri uri) _get;
 
-  final Future<Map<String, dynamic>> Function(Uri uri, Map<String, int> body)
+  final Future<Map<String, dynamic>> Function(
+    Uri uri,
+    Map<String, dynamic> body,
+  )
   _post;
 
-  Future<Map<String, dynamic>> _data(String path, Map<String, int> body) async {
+  Future<Map<String, dynamic>> _data(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
     final response = await _post(Uri.https('apis.pocketuni.net', path), body);
     return _unwrap(response);
   }
@@ -37,7 +43,38 @@ class PuApi {
     return PuHours.fromJson(_unwrap(await _get(uri)));
   }
 
-  /// 补全活动列表里缺少的报名截止时间、类别和学时。
+  /// 按学时账本读取全年已发放正学时的活动。
+  Future<List<PuActivity>> earnedActivities() async {
+    final earned = <int, PuActivity>{};
+    final seen = <int>{};
+    for (var page = 1; ; page++) {
+      final data = await _data('/apis/credit/activityList', {
+        'page': page,
+        'limit': 10,
+        'year': 0,
+        'name': '',
+        'type': 1,
+        'ids': <int>[],
+        'puType': 0,
+      });
+      final batch = PuActivityPage.fromJson(data, page);
+      final before = seen.length;
+      for (final row
+          in (data['list'] as List? ?? const []).cast<Map<String, dynamic>>()) {
+        final item = PuActivity.fromJson(row);
+        final id = item.id;
+        if (id == null) throw const FormatException('PU 学时记录缺少活动编号');
+        seen.add(id);
+        if (row['finishStatus'] == '已完结发分' && (item.hours ?? 0) > 0) {
+          earned[id] = item;
+        }
+      }
+      if (!batch.hasMore) return earned.values.toList();
+      if (before == seen.length) throw const FormatException('PU 学时记录分页重复');
+    }
+  }
+
+  /// 查询实践学时分类。
   Future<List<({String name, num hours})>> practiceHours() async {
     final data = _unwrap(
       await _get(

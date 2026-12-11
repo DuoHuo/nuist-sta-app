@@ -183,9 +183,25 @@ Future<bool> _openPuLogin(BuildContext context) async {
 Widget _card(BuildContext context) => FutureBuilder<void>(
   future: _load(),
   builder: (context, _) => ListenableBuilder(
-    listenable: Listenable.merge([_session, _hours]),
+    listenable: Listenable.merge([_session, _hours, puCalendar]),
     builder: (context, _) {
       final palette = AppPalette.of(context);
+      final now = DateTime.now().toUtc().add(const Duration(hours: 8));
+      final campusNow = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        now.hour,
+        now.minute,
+        now.second,
+      );
+      PuCalendarEntry? recent;
+      for (final item in puCalendar.value) {
+        if (item.end.isAfter(campusNow) &&
+            (recent == null || item.start.isBefore(recent.start))) {
+          recent = item;
+        }
+      }
       return Material(
         color: palette.surface,
         borderRadius: BorderRadius.circular(12),
@@ -210,6 +226,16 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
                         ),
                       ),
                     ),
+                    if (_session.value case final session?)
+                      TextButton(
+                        onPressed: () => Navigator.of(context).push<void>(
+                          AppPageRoute(
+                            builder: (_) =>
+                                _EarnedActivitiesPage(session: session),
+                          ),
+                        ),
+                        child: const Text('查看明细'),
+                      ),
                   ],
                 ),
               ),
@@ -249,6 +275,14 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
                   '活动学时  ${_hours.value?.activity ?? "待刷新"}　实践学时  ${_hours.value?.practice ?? "待刷新"}',
                   style: TextStyle(fontSize: 13, color: palette.labelText),
                 ),
+                if (recent != null) ...[
+                  const SizedBox(height: 8),
+                  Text('最近活动　${recent.title}'),
+                  Text(
+                    '${recent.start.month}月${recent.start.day}日 ${recent.start.hour.toString().padLeft(2, '0')}:${recent.start.minute.toString().padLeft(2, '0')}${recent.address.isEmpty ? '' : '　${recent.address}'}',
+                    style: TextStyle(fontSize: 13, color: palette.labelText),
+                  ),
+                ],
               ],
             ],
           ),
@@ -257,6 +291,54 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
     },
   ),
 );
+
+class _EarnedActivitiesPage extends StatefulWidget {
+  const _EarnedActivitiesPage({required this.session});
+  final PuSession session;
+  @override
+  State<_EarnedActivitiesPage> createState() => _EarnedActivitiesPageState();
+}
+
+class _EarnedActivitiesPageState extends State<_EarnedActivitiesPage> {
+  late Future<List<PuActivity>> records = _client
+      .queries(widget.session)
+      .earnedActivities();
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('已获活动学时')),
+    body: FutureBuilder<List<PuActivity>>(
+      future: records,
+      builder: (_, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: TextButton(
+              onPressed: () => setState(() {
+                records = _client.queries(widget.session).earnedActivities();
+              }),
+              child: const Text('获取明细失败，点击重试'),
+            ),
+          );
+        }
+        final rows = snapshot.requireData;
+        if (rows.isEmpty) return const Center(child: Text('暂无已获学时的活动'));
+        return ListView.builder(
+          itemCount: rows.length,
+          itemBuilder: (_, index) {
+            final row = rows[index];
+            return ListTile(
+              title: Text(row.name ?? '活动'),
+              subtitle: row.startTime == null ? null : Text(row.startTime!),
+              trailing: Text('${row.hours} 学时'),
+            );
+          },
+        );
+      },
+    ),
+  );
+}
 
 class _PuPage extends StatefulWidget {
   const _PuPage();
@@ -405,7 +487,15 @@ class _PuPageState extends State<_PuPage> {
           if (signed)
             IconButton(
               tooltip: '刷新学时与当前列表',
-              icon: const Icon(Icons.refresh),
+              icon: busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: '正在刷新',
+                      ),
+                    )
+                  : const Icon(Icons.refresh),
               onPressed: busy ? null : _query,
             ),
           if (signed)
@@ -460,19 +550,19 @@ class _PuPageState extends State<_PuPage> {
                   ),
                 ),
               ),
-              Wrap(
-                children: [
-                  for (final option in [false, true])
-                    TextButton(
-                      onPressed: practice == option
-                          ? null
-                          : () {
-                              setState(() => practice = option);
-                              _query();
-                            },
-                      child: Text(option ? '实践学时' : '活动学时'),
-                    ),
-                ],
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('活动学时')),
+                    ButtonSegment(value: true, label: Text('实践学时')),
+                  ],
+                  selected: {practice},
+                  onSelectionChanged: (selection) {
+                    setState(() => practice = selection.single);
+                    _query();
+                  },
+                ),
               ),
               if (practice) ...[
                 for (final item in practiceRows)
@@ -488,10 +578,10 @@ class _PuPageState extends State<_PuPage> {
                 if (!busy && message.isEmpty && practiceRows.isEmpty)
                   const Text('暂无实践记录'),
               ] else ...[
-                Builder(
-                  builder: (anchor) => Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Builder(
+                    builder: (anchor) => TextButton.icon(
                       icon: const Icon(Icons.filter_list),
                       label: Text(status?.label ?? '全部活动'),
                       onPressed: () async {

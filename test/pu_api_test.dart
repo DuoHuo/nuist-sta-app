@@ -3,6 +3,28 @@ import 'package:nuist_sta_app/mini_apps/pu/pu_api.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 
 void main() {
+  test('学习页明细跨页只保留已发放正学时的活动', () async {
+    final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
+      expect(uri.path, '/apis/credit/activityList');
+      return {
+        'code': 0,
+        'data': {
+          'pageInfo': {'total': 2},
+          'list': body['page'] == 1
+              ? [
+                  {'id': 1, 'credit': 2, 'finishStatus': '待发分'},
+                  {'id': 2, 'credit': 0, 'finishStatus': '已完结发分'},
+                ]
+              : [
+                  {'id': 3, 'credit': '1.5', 'finishStatus': '已完结发分'},
+                ],
+        },
+      };
+    });
+    final entry = (await api.earnedActivities()).single;
+    expect(entry.id, 3);
+    expect(entry.hours, 1.5);
+  });
   test('大厅省略报名截止时间时从详情读取，保留零学时', () async {
     final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
       if (uri.path.endsWith('/list')) {
