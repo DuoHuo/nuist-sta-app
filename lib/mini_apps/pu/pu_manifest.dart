@@ -360,7 +360,10 @@ class _PuPageState extends State<_PuPage> {
     });
     try {
       if (practice) {
-        final values = await _client.queries(_session.value!).practiceHours();
+        final (values, _) = await (
+          _client.queries(_session.value!).practiceHours(),
+          _refresh(),
+        ).wait;
         if (mounted && id == revision) setState(() => practiceRows = values);
       } else {
         await _refreshAll();
@@ -383,10 +386,18 @@ class _PuPageState extends State<_PuPage> {
   @override
   Widget build(BuildContext context) {
     final signed = _session.value != null;
+    final palette = AppPalette.of(context);
     return Scaffold(
+      backgroundColor: palette.pageBg,
       appBar: AppBar(
         title: const Text('第二课堂 PU'),
         actions: [
+          if (signed)
+            IconButton(
+              tooltip: '刷新学时与当前列表',
+              icon: const Icon(Icons.refresh),
+              onPressed: busy ? null : _query,
+            ),
           if (signed)
             TextButton(
               onPressed: busy ? null : _accountSheet,
@@ -415,17 +426,23 @@ class _PuPageState extends State<_PuPage> {
                 valueListenable: _hours,
                 builder: (_, h, _) => Container(
                   padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: AppPalette.of(context).surface,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
+                  decoration: _cardDecoration(palette),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'PU 总学时  ${h?.total ?? "暂无数据"}',
-                        style: Theme.of(context).textTheme.titleLarge,
+                        'PU 总学时',
+                        style: TextStyle(color: palette.labelText),
                       ),
+                      Text(
+                        '${h?.total ?? "暂无数据"}',
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: palette.titleText,
+                            ),
+                      ),
+                      const SizedBox(height: 8),
                       Text(
                         '活动学时  ${h?.activity ?? "暂无数据"}　实践学时  ${h?.practice ?? "暂无数据"}',
                       ),
@@ -449,9 +466,14 @@ class _PuPageState extends State<_PuPage> {
               ),
               if (practice) ...[
                 for (final item in practiceRows)
-                  ListTile(
-                    title: Text(item.name),
-                    trailing: Text('${item.hours} 学时'),
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    decoration: _cardDecoration(palette),
+                    child: ListTile(
+                      dense: true,
+                      title: Text(item.name),
+                      trailing: Text('${item.hours} 学时'),
+                    ),
                   ),
                 if (!busy && message.isEmpty && practiceRows.isEmpty)
                   const Text('暂无实践记录'),
@@ -519,6 +541,18 @@ class _PuPageState extends State<_PuPage> {
   }
 }
 
+BoxDecoration _cardDecoration(AppPalette colors) => BoxDecoration(
+  borderRadius: BorderRadius.circular(14),
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      Color.alphaBlend(colors.warning.withValues(alpha: .1), colors.surface),
+      colors.surface,
+    ],
+  ),
+);
+
 class _ActivityCard extends StatelessWidget {
   const _ActivityCard({
     required this.activity,
@@ -556,20 +590,7 @@ class _ActivityCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color.alphaBlend(
-              colors.warning.withValues(alpha: .1),
-              colors.surface,
-            ),
-            colors.surface,
-          ],
-        ),
-      ),
+      decoration: _cardDecoration(colors),
       child: DefaultTextStyle(
         style: theme.bodySmall!.copyWith(color: colors.labelText),
         child: Column(
