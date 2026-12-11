@@ -282,7 +282,7 @@ class _PuPageState extends State<_PuPage> {
             children: [
               Text('PU 账号', style: Theme.of(sheet).textTheme.titleLarge),
               const SizedBox(height: 12),
-              const Text('退出后将清除本机 PU 登录状态。下次查询需要重新登录。'),
+              const Text('退出后将清除本机 PU 会话和课表中的 PU 活动，并停止自动同步。'),
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () => Navigator.pop(sheet, true),
@@ -387,7 +387,12 @@ class _PuPageState extends State<_PuPage> {
           children: [
             if (!signed) ...[
               const Text('南京信息工程大学 · PU 独立登录'),
-              const Text('登录资料仅发送至 PU 口袋校园。密码仅用于本次验证，会话保存在本机安全存储，退出 PU 即可清除。'),
+              const Text(
+                '账号、密码及按需输入的短信验证码仅发送至 PU 口袋校园。本机安全保存 PU 会话，密码和验证码仅用于本次验证。',
+              ),
+              const Text(
+                '登录后，打开课表或刷新时会自动同步本人已通过报名的未开始活动。可在右上角「PU 账号」退出并清除本机会话和同步活动。',
+              ),
               if (challenge == null)
                 TextField(
                   controller: account,
