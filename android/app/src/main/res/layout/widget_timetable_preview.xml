@@ -103,7 +103,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="距下课"
+                android:text="下课"
                 android:textSize="10sp"
                 android:textColor="@color/wg_acc"
                 android:includeFontPadding="false"
@@ -112,7 +112,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="35:00"
+                android:text="11:50"
                 android:textSize="17sp"
                 android:textColor="@color/wg_acc"
                 android:includeFontPadding="false"

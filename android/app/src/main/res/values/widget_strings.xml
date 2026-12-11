@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wg_label">今日课表</string>
-    <string name="wg_description">显示今天的课程和下课倒计时</string>
+    <string name="wg_description">显示今天的课程和上课、下课时间</string>
     <string name="wg_initial">课表准备中…</string>
     <string name="wg_last_course">今天最后一节</string>
     <string name="wg_2x2_label">当前/下一节</string>

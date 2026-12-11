@@ -625,7 +625,6 @@ void main() {
         prefs: const WidgetPrefs(
           showTeacher: false,
           showLocation: false,
-          showCountdown: false,
           showCount: false,
           courseCount: 1,
         ),
@@ -645,7 +644,6 @@ void main() {
       expect(json['prefs'], {
         'showTeacher': false,
         'showLocation': false,
-        'showCountdown': false,
         'showCount': false,
         'showPeriod': true,
         'courseCount': 1,
@@ -800,25 +798,16 @@ void main() {
       var now = DateTime(2026, 10, 20, 6);
       for (final expected in boundaries) {
         expect(nextWidgetRefreshAt(now, [c]), expected);
-        expect(nextWidgetRefreshAt(now, [c], showCountdown: false), expected);
         now = expected;
       }
     });
 
-    test('倒计时开关不增加课前或进行中的刷新次数', () {
+    test('课前和进行中只在上下课边界刷新', () {
       final course = _c('示例晚课', DateTime(2026, 10, 28, 18, 45), minutes: 120);
       final before = DateTime(2026, 10, 28, 17, 56);
       final ongoing = DateTime(2026, 10, 28, 19, 56, 30);
       expect(nextWidgetRefreshAt(before, [course]), course.start);
-      expect(
-        nextWidgetRefreshAt(before, [course], showCountdown: false),
-        course.start,
-      );
       expect(nextWidgetRefreshAt(ongoing, [course]), course.end);
-      expect(
-        nextWidgetRefreshAt(ongoing, [course], showCountdown: false),
-        course.end,
-      );
       expect(nextWidgetRefreshAt(course.end, [course]), DateTime(2026, 10, 29));
     });
 
@@ -945,23 +934,19 @@ void main() {
       expect(plan.single.classStart.day, 9);
     });
 
-    test('小组件开关：倒计时固定关、其余默认开，setter 持久化并立即刷新', () async {
+    test('小组件显示开关默认开启，setter 持久化并立即刷新', () async {
       final b = _FakeBridge();
       final s = svc(b);
       expect(s.widgetPrefs(), const WidgetPrefs());
-      expect(s.widgetShowCountdown, isFalse);
       await s.setWidgetShowTeacher(false);
       await s.setWidgetShowLocation(false);
-      await s.setWidgetShowCountdown(true);
       await s.setWidgetShowCount(false);
       await s.setWidgetShowPeriod(false);
       await s.setWidgetCourseCount(3);
-      expect(b.widgets, hasLength(6));
+      expect(b.widgets, hasLength(5));
       expect(b.widgets.last['prefs'], {
         'showTeacher': false,
         'showLocation': false,
-        // 旧版本存下的 true 也不再下发，倒计时开关已隐藏。
-        'showCountdown': false,
         'showCount': false,
         'showPeriod': false,
         'courseCount': 3,
@@ -979,8 +964,13 @@ void main() {
       expect(c.settings.widgetShowCount, isFalse);
       final json = c.settings.toJson();
       expect(json.containsKey('widgetShowUpcoming'), isFalse);
-      expect(TimetableSettings.fromJson(json).widgetShowCountdown, isTrue);
-      expect(TimetableSettings.fromJson({}).widgetShowCountdown, isFalse);
+      expect(json.containsKey('widgetShowCountdown'), isFalse);
+      final legacy = TimetableSettings.fromJson({
+        ...json,
+        'widgetShowCountdown': true,
+      });
+      expect(legacy.widgetShowTeacher, isFalse);
+      expect(legacy.toJson().containsKey('widgetShowCountdown'), isFalse);
     });
 
     test('4×6 周末 payload 只在未单独设置时跟随外观', () async {

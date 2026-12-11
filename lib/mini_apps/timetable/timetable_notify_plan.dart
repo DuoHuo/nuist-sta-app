@@ -189,14 +189,8 @@ enum WidgetDataState {
 /// 小组件不可用时的原因；只有明确未绑定教务才提示登录。
 enum WidgetUpdateReason { noSchedule, jwxtUnbound, jwxtExpired }
 
-/// 小组件课程块样式：主块样式（大块，含倒计时或右侧开始时间）/ 紧凑行。
+/// 小组件课程块样式：主块样式（大块，含右侧上课／下课时间）/ 紧凑行。
 enum WidgetItemStyle { main, compact }
-
-/// 小组件下课倒计时是否可用。
-///
-/// 目前隐藏设置开关并固定为关：旧版本默认开启并已持久化 `true`，
-/// 不在此处屏蔽的话，这部分用户将无法关掉倒计时。
-const bool widgetCountdownEnabled = false;
 
 /// 小组件显示开关（默认全开），随 payload 的 `prefs` 交给原生端。
 @immutable
@@ -204,7 +198,6 @@ class WidgetPrefs {
   const WidgetPrefs({
     this.showTeacher = true,
     this.showLocation = true,
-    this.showCountdown = false,
     this.showCount = true,
     this.showPeriod = true,
     this.courseCount = 2,
@@ -215,9 +208,6 @@ class WidgetPrefs {
 
   /// 显示地点；关时 payload 中 location=''。
   final bool showLocation;
-
-  /// 4×2 主块进行中显示下课倒计时；关时显示静态下课 / 结束时间，默认关。
-  final bool showCountdown;
 
   /// 表头「+N」表示未展示的课程数量。
   final bool showCount;
@@ -238,7 +228,6 @@ class WidgetPrefs {
   Map<String, Object> toJson() => {
     'showTeacher': showTeacher,
     'showLocation': showLocation,
-    'showCountdown': showCountdown,
     'showCount': showCount,
     'showPeriod': showPeriod,
     'courseCount': courseCount,
@@ -250,7 +239,6 @@ class WidgetPrefs {
       other is WidgetPrefs &&
       other.showTeacher == showTeacher &&
       other.showLocation == showLocation &&
-      other.showCountdown == showCountdown &&
       other.showCount == showCount &&
       other.showPeriod == showPeriod &&
       other.courseCount == courseCount;
@@ -259,7 +247,6 @@ class WidgetPrefs {
   int get hashCode => Object.hash(
     showTeacher,
     showLocation,
-    showCountdown,
     showCount,
     showPeriod,
     courseCount,
@@ -497,19 +484,8 @@ String widgetAfterText(
   return '明天 ${formatHm(tomorrowFirst.start)} ${tomorrowFirst.name}';
 }
 
-/// 从课程开始／结束时间计算剩余分钟，向上取整；过期时返回 0。
-int widgetCountdownMinutes(DateTime now, DateTime target) {
-  final ms = target.difference(now).inMilliseconds;
-  return ms <= 0 ? 0 : (ms + 59999) ~/ 60000;
-}
-
-/// 下一次重绘仅在上下课和次日零点；开关不增加刷新次数。
-/// 实时倒计时由原生 Chronometer 运行，原生排闹钟时另加 50 毫秒避开边界。
-DateTime nextWidgetRefreshAt(
-  DateTime now,
-  List<NotifyClass> windowClasses, {
-  bool showCountdown = true,
-}) {
+/// 下一次重绘仅在上下课和次日零点，原生排闹钟另加 50 毫秒避开边界。
+DateTime nextWidgetRefreshAt(DateTime now, List<NotifyClass> windowClasses) {
   var next = DateTime(now.year, now.month, now.day + 1);
   for (final c in windowClasses) {
     for (final t in [c.start, c.end]) {

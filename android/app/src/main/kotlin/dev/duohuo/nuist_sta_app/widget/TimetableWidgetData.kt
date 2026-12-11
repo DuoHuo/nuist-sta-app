@@ -94,7 +94,6 @@ internal data class WidgetTheme(
 internal data class WidgetPreferences(
     val courseCount: Int = 2,
     val showCount: Boolean = true,
-    val showCountdown: Boolean = false,
     val showLocation: Boolean = true,
     val showTeacher: Boolean = true,
     val showPeriod: Boolean = true,
@@ -154,7 +153,6 @@ internal object TimetableWidgetData {
             val preferences = WidgetPreferences(
                 courseCount = p.optInt("courseCount", 2).takeIf { it in 1..3 } ?: 2,
                 showCount = p.optBoolean("showCount", true),
-                showCountdown = p.optBoolean("showCountdown", false),
                 showLocation = p.optBoolean("showLocation", true),
                 showTeacher = p.optBoolean("showTeacher", true),
                 showPeriod = p.optBoolean("showPeriod", true),

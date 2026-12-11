@@ -588,7 +588,6 @@ class TimetableSettings {
     this.showPeriodTimes = true,
     this.widgetShowTeacher = true,
     this.widgetShowLocation = true,
-    this.widgetShowCountdown = false,
     this.widgetShowCount = true,
     this.widgetShowPeriod = true,
     this.widgetCourseCount = 2,
@@ -686,9 +685,6 @@ class TimetableSettings {
   /// 4×2 / 2×2 小组件显示地点；默认开。
   final bool widgetShowLocation;
 
-  /// 4×2 主项进行中显示下课倒计时；关时显示静态下课 / 结束时间，默认关。
-  final bool widgetShowCountdown;
-
   /// 小组件显示「还有 N 节」行 / 头部「+N」；默认开。
   final bool widgetShowCount;
 
@@ -782,7 +778,6 @@ class TimetableSettings {
     bool? showPeriodTimes,
     bool? widgetShowTeacher,
     bool? widgetShowLocation,
-    bool? widgetShowCountdown,
     bool? widgetShowCount,
     bool? widgetShowPeriod,
     int? widgetCourseCount,
@@ -837,7 +832,6 @@ class TimetableSettings {
     showPeriodTimes: showPeriodTimes ?? this.showPeriodTimes,
     widgetShowTeacher: widgetShowTeacher ?? this.widgetShowTeacher,
     widgetShowLocation: widgetShowLocation ?? this.widgetShowLocation,
-    widgetShowCountdown: widgetShowCountdown ?? this.widgetShowCountdown,
     widgetShowCount: widgetShowCount ?? this.widgetShowCount,
     widgetShowPeriod: widgetShowPeriod ?? this.widgetShowPeriod,
     widgetCourseCount: widgetCourseCount ?? this.widgetCourseCount,
@@ -883,7 +877,6 @@ class TimetableSettings {
     showPeriodTimes: o.showPeriodTimes,
     widgetShowTeacher: o.widgetShowTeacher,
     widgetShowLocation: o.widgetShowLocation,
-    widgetShowCountdown: o.widgetShowCountdown,
     widgetShowCount: o.widgetShowCount,
     widgetShowPeriod: o.widgetShowPeriod,
     widgetCourseCount: o.widgetCourseCount,
@@ -931,7 +924,6 @@ class TimetableSettings {
     'showPeriodTimes': showPeriodTimes,
     'widgetShowTeacher': widgetShowTeacher,
     'widgetShowLocation': widgetShowLocation,
-    'widgetShowCountdown': widgetShowCountdown,
     'widgetShowCount': widgetShowCount,
     'widgetShowPeriod': widgetShowPeriod,
     'widgetCourseCount': widgetCourseCount,
@@ -1061,7 +1053,6 @@ class TimetableSettings {
     showPeriodTimes: _bool(json['showPeriodTimes'], true),
     widgetShowTeacher: _bool(json['widgetShowTeacher'], true),
     widgetShowLocation: _bool(json['widgetShowLocation'], true),
-    widgetShowCountdown: _bool(json['widgetShowCountdown'], false),
     widgetShowCount: _bool(json['widgetShowCount'], true),
     widgetShowPeriod: _bool(json['widgetShowPeriod'], true),
     widgetCourseCount: sanitizeCourseCount(json['widgetCourseCount']),
