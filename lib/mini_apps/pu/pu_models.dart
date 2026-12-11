@@ -102,6 +102,7 @@ class PuActivity {
     : id = int.tryParse('${json['id']}'),
       name = json['name'] as String?,
       category = categoryLabel(json['categoryName']),
+      hours = num.tryParse('${json['credit']}'),
       joinStartTime = json['joinStartTime'] as String?,
       joinEndTime = json['joinEndTime'] as String?,
       address = json['address'] as String?,
@@ -111,6 +112,7 @@ class PuActivity {
   final int? id;
   final String? name;
   final String? category;
+  final num? hours;
   final String? joinStartTime;
   final String? joinEndTime;
 

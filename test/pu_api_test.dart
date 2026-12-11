@@ -3,6 +3,39 @@ import 'package:nuist_sta_app/mini_apps/pu/pu_api.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 
 void main() {
+  test('大厅省略报名截止时间时从详情读取，保留零学时', () async {
+    final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
+      if (uri.path.endsWith('/list')) {
+        return {
+          'code': 0,
+          'data': {
+            'list': [
+              {'id': 7, 'credit': 0},
+            ],
+          },
+        };
+      }
+      expect(uri.path, '/apis/activity/info');
+      expect(body, {'id': 7});
+      return {
+        'code': 0,
+        'data': {
+          'baseInfo': {
+            'joinEndTime': '2030-05-01 10:00:00',
+            'endTime': '2030-05-02 17:00:00',
+            'credit': '0',
+          },
+        },
+      };
+    });
+    final row = (await api.catalog(1)).items.single;
+    expect(row.joinEndTime, isNull);
+    expect(row.hours, 0);
+    final detail = await api.activityDetail(row.id!);
+    expect(detail.joinEndTime, '2030-05-01 10:00:00');
+    expect(detail.hours, 0);
+  });
+
   test('按审核结果翻页，逐条读取已通过活动并分组', () async {
     final details = <int>[];
     final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {

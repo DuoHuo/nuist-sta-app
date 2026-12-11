@@ -37,11 +37,14 @@ class PuApi {
     return PuHours.fromJson(_unwrap(await _get(uri)));
   }
 
-  /// 列表缺少类别时，读取活动详情中的学校分类。
-  Future<String?> activityCategory(int id) async {
+  /// 补全活动列表里缺少的报名截止时间、类别和学时。
+  Future<PuActivity> activityDetail(int id) async {
     final detail = await _data('/apis/activity/info', {'id': id});
     final base = detail['baseInfo'];
-    return base is Map ? PuActivity.categoryLabel(base['categoryName']) : null;
+    if (base is! Map<String, dynamic>) {
+      throw const FormatException('PU 活动详情缺少基本信息');
+    }
+    return PuActivity.fromJson({...base, 'id': id});
   }
 
   /// 按网页默认顺序读取活动大厅。

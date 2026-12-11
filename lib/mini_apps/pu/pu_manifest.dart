@@ -136,13 +136,35 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
                     ],
                   ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  _session.value == null
-                      ? '登录 PU 查看学时'
-                      : 'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
-                  style: TextStyle(fontSize: 13, color: palette.labelText),
-                ),
+                if (_session.value == null) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '登录 PU 查看学时',
+                          style: TextStyle(fontSize: 14, color: palette.hint),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            AppNavigation.push(context, '/apps/pu'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('去登录'),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
+                    style: TextStyle(fontSize: 13, color: palette.labelText),
+                  ),
+                ],
               ],
             ),
           ),
@@ -162,11 +184,14 @@ class _PuPageState extends State<_PuPage> {
   final account = TextEditingController(), password = TextEditingController();
   final smsCode = TextEditingController();
   PuSmsRequired? challenge;
-  bool mine = false, busy = false, more = false;
+  bool mine = true, busy = false, more = false;
   int page = 0, revision = 0;
-  PuActivityStatus status = PuActivityStatus.upcoming;
+  PuActivityStatus? status;
+  List<PuActivity> get personalRows => status == null
+      ? [for (final group in _groups.values) ...group]
+      : _groups[status] ?? [];
   List<PuActivity> rows = [];
-  final categoryRequests = <int, Future<String?>>{};
+  final detailRequests = <int, Future<PuActivity>>{};
   String message = '';
   @override
   void initState() {
@@ -284,7 +309,9 @@ class _PuPageState extends State<_PuPage> {
       return;
     }
     _session.value = null;
-    categoryRequests.clear();
+    detailRequests.clear();
+    mine = true;
+    status = null;
     _hours.value = null;
     _groups = {};
     puCalendar.value = const [];
@@ -307,8 +334,8 @@ class _PuPageState extends State<_PuPage> {
       busy = true;
       message = '';
       if (!next) {
-        categoryRequests.clear();
-        rows = mine ? _groups[status] ?? [] : [];
+        detailRequests.clear();
+        rows = mine ? personalRows : [];
         more = false;
       }
     });
@@ -323,7 +350,7 @@ class _PuPageState extends State<_PuPage> {
         if (!next) _refreshAll(),
       ]);
       if (!mounted || id != revision) return;
-      final batch = catalog ?? PuActivityPage(_groups[status] ?? [], false);
+      final batch = catalog ?? PuActivityPage(personalRows, false);
       setState(() {
         rows = [if (next) ...rows, ...batch.items];
         more = batch.hasMore;
@@ -418,7 +445,7 @@ class _PuPageState extends State<_PuPage> {
               Wrap(
                 spacing: 8,
                 children: [
-                  for (final personal in [false, true])
+                  for (final personal in [true, false])
                     ChoiceChip(
                       label: Text(personal ? '我的活动' : '活动列表'),
                       selected: mine == personal,
@@ -432,25 +459,39 @@ class _PuPageState extends State<_PuPage> {
               if (mine)
                 DropdownButton<PuActivityStatus>(
                   value: status,
+                  hint: const Text('全部活动'),
                   items: [
+                    const DropdownMenuItem<PuActivityStatus>(
+                      child: Text('全部活动'),
+                    ),
                     for (final s in PuActivityStatus.values)
                       DropdownMenuItem(value: s, child: Text(s.label)),
                   ],
                   onChanged: (v) {
-                    if (v != null) {
-                      setState(() {
-                        status = v;
-                        rows = _groups[v] ?? [];
-                      });
-                    }
+                    setState(() {
+                      status = v;
+                      rows = personalRows;
+                    });
                   },
                 ),
               for (final row in rows)
-                _ActivityCard(
-                  activity: row,
-                  lookup: (id) => categoryRequests.putIfAbsent(
-                    id,
-                    () => _client.queries(_session.value!).activityCategory(id),
+                Builder(
+                  key: ValueKey(row),
+                  builder: (_) => FutureBuilder<PuActivity>(
+                    future:
+                        row.id != null &&
+                            (row.category == null ||
+                                row.joinEndTime == null ||
+                                row.hours == null)
+                        ? detailRequests.putIfAbsent(
+                            row.id!,
+                            () => _client
+                                .queries(_session.value!)
+                                .activityDetail(row.id!),
+                          )
+                        : null,
+                    builder: (_, snapshot) =>
+                        _ActivityCard(activity: row, detail: snapshot.data),
                   ),
                 ),
               if (rows.isEmpty && !busy && message.isEmpty) const Text('暂无活动'),
@@ -470,9 +511,9 @@ class _PuPageState extends State<_PuPage> {
 }
 
 class _ActivityCard extends StatelessWidget {
-  const _ActivityCard({required this.activity, required this.lookup});
+  const _ActivityCard({required this.activity, this.detail});
   final PuActivity activity;
-  final Future<String?> Function(int) lookup;
+  final PuActivity? detail;
 
   String _range(String? start, String? end) =>
       '${start ?? "待定"} ～ ${end ?? "待定"}';
@@ -525,16 +566,17 @@ class _ActivityCard extends StatelessWidget {
               style: theme.titleMedium?.copyWith(color: colors.titleText),
             ),
             const SizedBox(height: 6),
-            if (activity.category case final category?)
-              badge(category)
-            else if (activity.id case final id?)
-              FutureBuilder<String?>(
-                key: ValueKey(id),
-                future: lookup(id),
-                builder: (_, snapshot) => snapshot.hasData
-                    ? badge(snapshot.data!)
-                    : const SizedBox.shrink(),
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if ((activity.category ?? detail?.category)
+                    case final category?)
+                  badge(category),
+                Text('PU 学时　${activity.hours ?? detail?.hours ?? "暂无数据"}'),
+              ],
+            ),
             if (activity.address?.trim().isNotEmpty ?? false)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -552,7 +594,7 @@ class _ActivityCard extends StatelessWidget {
               ),
             const SizedBox(height: 10),
             Text(
-              '报名时间　${_range(activity.joinStartTime, activity.joinEndTime)}',
+              '报名时间　${_range(activity.joinStartTime ?? detail?.joinStartTime, detail?.joinEndTime ?? activity.joinEndTime)}',
             ),
             const SizedBox(height: 4),
             Text('活动时间　${_range(activity.startTime, activity.endTime)}'),
