@@ -16,6 +16,11 @@ class PuLoginPage extends StatefulWidget {
 
 class _PuLoginPageState extends State<PuLoginPage> {
   static const origin = 'https://class.pocketuni.net';
+  static const _nuistSchoolId = '223825283317760';
+  // PU 网页登录使用 PC 站，保持与已验证的桌面浏览器入口一致。
+  static const _desktopUserAgent =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
   late final WebViewController web;
   bool checking = false;
   String message = '';
@@ -30,8 +35,19 @@ class _PuLoginPageState extends State<PuLoginPage> {
   Future<void> _open() async {
     try {
       await web.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await web.setUserAgent(_desktopUserAgent);
       await web.setNavigationDelegate(
         NavigationDelegate(
+          onHttpError: (error) {
+            final uri = error.request?.uri;
+            final code = error.response?.statusCode;
+            if (mounted &&
+                uri?.host == 'apis.pocketuni.net' &&
+                uri?.path == '/uc/user/login' &&
+                code != null) {
+              setState(() => message = 'PU 网页登录请求失败（HTTP $code）');
+            }
+          },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
             return uri?.scheme == 'https' &&
@@ -43,7 +59,14 @@ class _PuLoginPageState extends State<PuLoginPage> {
           },
         ),
       );
-      await web.loadRequest(Uri.parse('$origin/#/home'));
+      // 官方登录页使用 sid 参数预选学校，按其公开的选校链接格式编码。
+      final id = ascii.encode(_nuistSchoolId);
+      final key = ascii.encode('sid');
+      final school = base64Encode([
+        for (var i = 0; i < id.length; i++) id[i] ^ key[i % key.length],
+      ]);
+      final login = Uri(path: '/login', queryParameters: {'sid': school});
+      await web.loadRequest(Uri.parse('$origin/#$login'));
     } catch (_) {
       if (mounted) setState(() => message = '无法打开 PU 登录页，请返回后重试');
     }
@@ -74,9 +97,9 @@ class _PuLoginPageState extends State<PuLoginPage> {
         if (mounted) setState(() => message = '请先在网页中完成登录和验证');
         return;
       }
-      await client.queries(session).totalHours();
+      final hours = await client.queries(session).totalHours();
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop(session);
+        Navigator.of(context).pop((session: session, hours: hours));
       }
     } catch (_) {
       if (mounted) setState(() => message = '未能验证 PU 会话，请检查网络或在网页中重新登录');

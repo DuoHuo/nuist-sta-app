@@ -9,7 +9,6 @@ import '../../core/schedule/pu_calendar.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/navigation/app_page.dart';
 import 'pu_login_page.dart';
 import 'pu_models.dart';
@@ -166,6 +165,21 @@ Future<void> _refreshAll() async {
 }
 
 Widget _page(BuildContext context) => const _PuPage();
+Future<bool> _openPuLogin(BuildContext context) async {
+  await _load();
+  if (!context.mounted) return false;
+  if (_session.value != null) return true;
+  final result = await Navigator.of(context)
+      .push<({PuSession session, PuHours hours})>(
+        AppPageRoute(builder: (_) => const PuLoginPage()),
+      );
+  if (result == null) return false;
+  _hours.value = result.hours;
+  _session.value = result.session;
+  await _saveCalendar();
+  return true;
+}
+
 Widget _card(BuildContext context) => FutureBuilder<void>(
   future: _load(),
   builder: (context, _) => ListenableBuilder(
@@ -210,7 +224,7 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
                       ),
                     ),
                     TextButton(
-                      onPressed: () => AppNavigation.push(context, '/apps/pu'),
+                      onPressed: () => _openPuLogin(context),
                       style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         minimumSize: Size.zero,
@@ -278,12 +292,8 @@ class _PuPageState extends State<_PuPage> {
 
   Future<void> _login() async {
     if (busy) return;
-    final session = await Navigator.of(context)
-        .push<PuSession>(AppPageRoute(builder: (_) => const PuLoginPage()));
-    if (!mounted || session == null) return;
-    _session.value = session;
-    await _saveCalendar();
-    if (mounted) await _query();
+    final signed = await _openPuLogin(context);
+    if (mounted && signed) await _query();
   }
 
   Future<void> _accountSheet() async {
