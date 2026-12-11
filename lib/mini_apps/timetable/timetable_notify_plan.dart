@@ -88,27 +88,34 @@ typedef NotifyClassesOn = List<NotifyClass> Function(DateTime date);
 /// 一条提醒闹钟：同一开始时间的多门课合并成一条。
 class ReminderAlarm {
   const ReminderAlarm({
+    this.includesActivity = false,
     required this.fireAt,
     required this.classStart,
     required this.names,
     required this.locations,
   });
 
+  final bool includesActivity;
   final DateTime fireAt;
   final DateTime classStart;
   final List<String> names;
   final List<String> locations;
 
   /// 通知标题。
-  String get title =>
-      names.length == 1 ? '${names.first} 即将上课' : '${names.length} 门课即将上课';
+  String get title => includesActivity
+      ? (names.length == 1 ? "${names.first} 即将开始" : "${names.length} 项安排即将开始")
+      : names.length == 1
+      ? '${names.first} 即将上课'
+      : '${names.length} 门课即将上课';
 
   /// 通知正文：`08:00 · 教室` / `08:00 上课`。
   String get body {
     final locs = locations.where((l) => l.isNotEmpty).toSet().join(' / ');
     final time = formatHm(classStart);
     if (names.length == 1) {
-      return locs.isEmpty ? '$time 上课' : '$time · $locs';
+      return locs.isEmpty
+          ? (includesActivity ? '$time 开始' : '$time 上课')
+          : '$time · $locs';
     }
     final list = names.join('、');
     return locs.isEmpty ? '$time · $list' : '$time · $list · $locs';
@@ -163,6 +170,7 @@ List<ReminderAlarm> planReminders({
     }
     result.add(
       ReminderAlarm(
+        includesActivity: list.any((c) => c.kind == WidgetItemKind.schedule),
         fireAt: fireAt,
         classStart: s,
         names: names,

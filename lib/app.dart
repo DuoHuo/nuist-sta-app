@@ -118,6 +118,8 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    preparePuCalendar = () => TimetableController.instance.ensureLocalReady();
+    flushPuCalendar = () => TimetableController.instance.flushPuEvents();
     refreshPuCalendar = syncPuActivities;
     if (_systemTimetableRoute case final route?) {
       final uri = _parseTimetableUri(route)!;

@@ -73,6 +73,9 @@ class PuActivity {
   PuActivity.fromJson(Map<String, dynamic> json)
     : id = int.tryParse('${json['id']}'),
       name = json['name'] as String?,
+      description = json['description']?.toString(),
+      contact = json['contact']?.toString(),
+      phone = json['contactPhone']?.toString(),
       category = categoryLabel(json['categoryName']),
       hours = num.tryParse('${json['credit']}'),
       joinStartTime = json['joinStartTime'] as String?,
@@ -83,6 +86,9 @@ class PuActivity {
 
   final int? id;
   final String? name;
+  final String? description;
+  final String? contact;
+  final String? phone;
   final String? category;
   final num? hours;
   final String? joinStartTime;
@@ -138,4 +144,21 @@ class PuActivityPage {
 
   final List<PuActivity> items;
   final bool hasMore;
+}
+
+/// 实践学时分类及其下级明细。
+class PuPractice {
+  PuPractice.fromJson(Map row)
+    : name = row['name']?.toString() ?? '实践记录',
+      hours = num.tryParse('${row['credit']}'),
+      ids = (row['ids'] as List? ?? const []).whereType<int>().toList(),
+      children = [
+        if (row['children'] case final List entries)
+          for (final child in entries.whereType<Map>())
+            PuPractice.fromJson(child),
+      ];
+  final String name;
+  final num? hours;
+  final List<int> ids;
+  final List<PuPractice> children;
 }

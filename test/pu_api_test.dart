@@ -3,6 +3,28 @@ import 'package:nuist_sta_app/mini_apps/pu/pu_api.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 
 void main() {
+  test('实践分类按官方分类编号查询，零条记录允许 list 为空', () async {
+    final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
+      expect(uri.path, '/apis/credit/applyList');
+      expect(body['ids'], [7]);
+      return {
+        'code': 0,
+        'data': {
+          'pageInfo': {'total': 0, 'count': 0},
+          'list': null,
+        },
+      };
+    });
+    expect(
+      await api.practiceRecords(
+        PuPractice.fromJson({
+          'name': '实践',
+          'ids': [7],
+        }),
+      ),
+      isEmpty,
+    );
+  });
   test('学习页明细跨页只保留已发放正学时的活动', () async {
     final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
       expect(uri.path, '/apis/credit/activityList');

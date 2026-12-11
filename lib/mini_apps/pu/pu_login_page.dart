@@ -6,7 +6,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'pu_models.dart';
 import 'pu_web_client.dart';
 
-/// 用户在 PU 官方网页完成验证后，主动选择使用当前账号。
+/// 用户在 PU 官方网页完成验证后，自动返回当前账号。
 class PuLoginPage extends StatefulWidget {
   const PuLoginPage({super.key});
 
@@ -38,6 +38,8 @@ class _PuLoginPageState extends State<PuLoginPage> {
       await web.setUserAgent(_desktopUserAgent);
       await web.setNavigationDelegate(
         NavigationDelegate(
+          onUrlChange: (change) => _checkHome(change.url),
+          onPageFinished: _checkHome,
           onHttpError: (error) {
             final uri = error.request?.uri;
             final code = error.response?.statusCode;
@@ -72,6 +74,17 @@ class _PuLoginPageState extends State<PuLoginPage> {
     }
   }
 
+  void _checkHome(String? url) {
+    final uri = Uri.tryParse(url ?? '');
+    if (mounted &&
+        uri?.scheme == 'https' &&
+        uri?.host == 'class.pocketuni.net' &&
+        uri?.port == 443 &&
+        uri?.fragment.split('?').first == '/home') {
+      _confirm();
+    }
+  }
+
   Future<void> _confirm() async {
     if (checking) return;
     setState(() {
@@ -82,7 +95,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
     try {
       final raw = await web.runJavaScriptReturningResult(r'''
         (() => {
-          if (location.origin !== 'https://class.pocketuni.net') return '{}';
+          if (location.origin !== 'https://class.pocketuni.net' || location.hash.split('?')[0] !== '#/home') return '{}';
           for (const store of [localStorage, sessionStorage]) {
             const u = JSON.parse(store.getItem('user') || '{}');
             if (u && u.token && u.sid) return JSON.stringify({token:u.token,sid:u.sid});
@@ -94,11 +107,17 @@ class _PuLoginPageState extends State<PuLoginPage> {
       if (fields is String) fields = jsonDecode(fields);
       final session = PuSession.fromWebFields(fields);
       if (session == null) {
-        if (mounted) setState(() => message = '请先在网页中完成登录和验证');
+        if (mounted) setState(() => message = '正在等待官网登录信息，点此重试');
         return;
       }
       final hours = await client.queries(session).totalHours();
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      final current = Uri.tryParse(await web.currentUrl() ?? '');
+      if (mounted &&
+          ModalRoute.of(context)?.isCurrent == true &&
+          current?.scheme == 'https' &&
+          current?.host == 'class.pocketuni.net' &&
+          current?.port == 443 &&
+          current?.fragment.split('?').first == '/home') {
         Navigator.of(context).pop((session: session, hours: hours));
       }
     } catch (_) {
@@ -111,19 +130,15 @@ class _PuLoginPageState extends State<PuLoginPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('PU 官方登录'),
-      actions: [
-        TextButton(
-          onPressed: checking ? null : _confirm,
-          child: Text(checking ? '验证中' : '使用此账号'),
-        ),
-      ],
-    ),
+    appBar: AppBar(title: const Text('PU 官方登录')),
     body: Column(
       children: [
+        if (checking) const LinearProgressIndicator(),
         if (message.isNotEmpty)
-          Padding(padding: const EdgeInsets.all(12), child: Text(message)),
+          TextButton(
+            onPressed: () async => _checkHome(await web.currentUrl()),
+            child: Text(message),
+          ),
         Expanded(child: WebViewWidget(controller: web)),
       ],
     ),

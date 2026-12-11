@@ -75,7 +75,7 @@ class PuApi {
   }
 
   /// 查询实践学时分类。
-  Future<List<({String name, num hours})>> practiceHours() async {
+  Future<List<PuPractice>> practiceHours() async {
     final data = _unwrap(
       await _get(
         Uri.https('apis.pocketuni.net', '/apis/credit/apply', {
@@ -86,11 +86,34 @@ class PuApi {
     );
     final list = data['list'];
     if (list is! List) throw const FormatException('PU 实践学时分类缺失');
-    return [
-      for (final row in list.whereType<Map>())
-        if (row['name'] is String && num.tryParse('${row['credit']}') != null)
-          (name: row['name'] as String, hours: num.parse('${row['credit']}')),
-    ];
+    return list.whereType<Map>().map(PuPractice.fromJson).toList();
+  }
+
+  /// 按官网分类编号分页读取实践明细。
+  Future<List<PuPractice>> practiceRecords(PuPractice category) async {
+    final result = <PuPractice>[];
+    for (var page = 1; ; page++) {
+      final data = await _data('/apis/credit/applyList', {
+        'page': page,
+        'limit': 10,
+        'year': 0,
+        'name': '',
+        'type': 1,
+        'ids': category.ids,
+        'puType': 0,
+      });
+      final info = data['pageInfo'];
+      if (info is! Map) throw const FormatException('实践明细缺少分页信息');
+      final rows = data['list'];
+      if (rows == null && info['count'].toString() == '0') return result;
+      if (rows is! List) throw const FormatException('实践明细格式异常');
+      for (final row in rows.cast<Map>()) {
+        final record = PuPractice.fromJson(row);
+        if ((record.hours ?? 0) > 0) result.add(record);
+      }
+      if (page >= (int.tryParse('${info['total']}') ?? 1)) return result;
+      if (rows.isEmpty) throw const FormatException('实践明细分页中断');
+    }
   }
 
   /// 补全活动列表里缺少的报名截止时间、类别和学时。

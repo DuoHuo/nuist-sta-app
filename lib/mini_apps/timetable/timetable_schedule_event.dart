@@ -74,6 +74,8 @@ class ScheduleEvent {
   final String? courseCode;
 
   bool get isExam => kind == ScheduleKind.exam;
+  bool get isPuStart => source == ScheduleSource.pu && id.endsWith('-0');
+
   bool get isFromJwxt => source == ScheduleSource.jwxt;
 
   /// 教务考试的唯一键：课程号 + 日期 + 开始时间。手动日程返回 null。
@@ -137,6 +139,8 @@ class ScheduleEvent {
       kind: json['kind'] == 'exam' ? ScheduleKind.exam : ScheduleKind.other,
       source: json['source'] == 'jwxt'
           ? ScheduleSource.jwxt
+          : json['source'] == 'pu'
+          ? ScheduleSource.pu
           : ScheduleSource.manual,
       title: '${json['title'] ?? ''}',
       date: date,

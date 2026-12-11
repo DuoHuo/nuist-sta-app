@@ -1,5 +1,3 @@
-import '../../core/schedule/pu_calendar.dart';
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -91,11 +89,6 @@ class _TimetablePageState extends State<TimetablePage> {
   @override
   void initState() {
     super.initState();
-    final sync = refreshPuCalendar;
-    if (sync != null) {
-      // 自动刷新沿用课表的静默策略，保留上次成功的结果。
-      unawaited(sync().catchError((Object _) {}));
-    }
     TimetablePerf.start();
     _changeAlertCoordinator = TimetableChangeAlertCoordinator(
       resolveContext: () => mounted ? context : null,

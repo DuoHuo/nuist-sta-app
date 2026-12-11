@@ -185,10 +185,20 @@ void main() {
       start: DateTime(2030, 5, 1, 9),
       end: DateTime(2030, 5, 1, 11),
     );
-    addTearDown(() => puCalendar.value = const []);
+    addTearDown(() async {
+      puCalendar.value = const [];
+      await _c.flushPuEvents();
+    });
     puCalendar.value = [entry('讲座', '甲楼')];
     final raw = _c.scheduleEvents.singleWhere(
       (e) => e.source == ScheduleSource.pu,
+    );
+    await _c.flushPuEvents();
+    expect(
+      (await ScheduleStore.readEvents())
+          .singleWhere((e) => e.id == raw.id)
+          .source,
+      ScheduleSource.pu,
     );
     expect(
       await _c.updateScheduleEvent(raw.copyWith(title: '我的讲座', note: '带笔')),
@@ -209,6 +219,13 @@ void main() {
     expect(_c.scheduleEventById(raw.id)!.note, '来自第二课堂 PU');
     puCalendar.value = const [];
     expect(_c.scheduleEventById(raw.id), isNull);
+    await _c.flushPuEvents();
+    expect(
+      (await ScheduleStore.readEvents()).where(
+        (e) => e.source == ScheduleSource.pu,
+      ),
+      isEmpty,
+    );
   });
   late Directory tmp;
   final origClock = TimetableController.clock;
