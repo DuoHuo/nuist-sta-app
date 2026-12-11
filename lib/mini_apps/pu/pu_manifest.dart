@@ -5,6 +5,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/colors.dart';
+import '../../core/schedule/pu_calendar.dart';
+import '../../core/pull_to_refresh.dart';
+import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/navigation/app_navigation.dart';
 import 'pu_models.dart';
 import 'pu_web_client.dart';
@@ -19,7 +22,7 @@ const puManifest = AppManifest(
   studyCard: StudyCardContribution(
     order: 60,
     builder: _card,
-    onRefresh: _refresh,
+    onRefresh: _refreshAll,
   ),
 );
 
@@ -27,7 +30,7 @@ const _storage = FlutterSecureStorage();
 const _key = 'pu_web_session';
 final _client = PuWebClient();
 final _session = ValueNotifier<PuSession?>(null);
-final _hours = ValueNotifier<num?>(null);
+final _hours = ValueNotifier<PuHours?>(null);
 Future<void>? _initial;
 Future<void> _load() => _initial ??= _restore();
 Future<void> _restore() async {
@@ -42,12 +45,58 @@ Future<void> _restore() async {
   }
 }
 
+Map<PuActivityStatus, List<PuActivity>> _groups = {};
+Future<void>? _pendingSync;
+PuSession? _syncOwner;
+
+/// 在打开课表或刷新 PU 时，合并同一账号的并发同步。
+Future<void> syncPuActivities() async {
+  await _load();
+  final session = _session.value;
+  if (session == null) return;
+  if (identical(session, _syncOwner) && _pendingSync != null) {
+    return _pendingSync!;
+  }
+  _syncOwner = session;
+  final pending = _sync(session);
+  _pendingSync = pending;
+  try {
+    await pending;
+  } finally {
+    if (identical(pending, _pendingSync)) _pendingSync = null;
+  }
+}
+
+Future<void> _sync(PuSession session) async {
+  final groups = await _client.queries(session).myActivities();
+  if (!identical(session, _session.value)) return;
+  final entries = <PuCalendarEntry>[];
+  for (final item in groups[PuActivityStatus.upcoming]!) {
+    final start = DateTime.parse(item.startTime!);
+    final end = DateTime.parse(item.endTime!);
+    if (!end.isAfter(start)) throw const FormatException('活动结束时间无效');
+    entries.add((
+      id: item.id!,
+      title: item.name ?? 'PU 活动',
+      address: item.address ?? '',
+      start: start,
+      end: end,
+    ));
+  }
+  _groups = groups;
+  puCalendar.value = List.unmodifiable(entries);
+}
+
 Future<void> _refresh() async {
   await _load();
   final s = _session.value;
   if (s == null) return;
   final value = await _client.queries(s).totalHours();
   if (identical(s, _session.value)) _hours.value = value;
+}
+
+Future<void> _refreshAll() async {
+  await Future.wait([_refresh(), syncPuActivities()]);
 }
 
 Widget _page(BuildContext context) => const _PuPage();
@@ -66,7 +115,7 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
           subtitle: Text(
             _session.value == null
                 ? '登录 PU 查看实践学时'
-                : 'PU 总学时  ${_hours.value ?? "待刷新"}',
+                : 'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
           ),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => AppNavigation.push(context, '/apps/pu'),
@@ -167,6 +216,37 @@ class _PuPageState extends State<_PuPage> {
     }
   }
 
+  Future<void> _accountSheet() async {
+    final confirm = await showAppModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('PU 账号', style: Theme.of(sheet).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              const Text('退出后将清除本机 PU 登录状态。下次查询需要重新登录。'),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: () => Navigator.pop(sheet, true),
+                child: const Text('确认退出 PU'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(sheet, false),
+                child: const Text('取消'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirm == true && mounted) await _logout();
+  }
+
   Future<void> _logout() async {
     revision++;
     try {
@@ -177,6 +257,8 @@ class _PuPageState extends State<_PuPage> {
     }
     _session.value = null;
     _hours.value = null;
+    _groups = {};
+    puCalendar.value = const [];
     if (mounted) {
       setState(() {
         rows = [];
@@ -196,18 +278,24 @@ class _PuPageState extends State<_PuPage> {
       busy = true;
       message = '';
       if (!next) {
-        rows = [];
+        rows = mine ? _groups[status] ?? [] : [];
         more = false;
       }
     });
     final api = _client.queries(s);
     try {
-      final list = mine ? api.activities(status, n) : api.catalog(n);
-      final result = await Future.wait<dynamic>([list, if (!next) _refresh()]);
+      PuActivityPage? catalog;
+      await Future.wait<void>([
+        if (!mine)
+          api.catalog(n).then((value) {
+            catalog = value;
+          }),
+        if (!next) _refreshAll(),
+      ]);
       if (!mounted || id != revision) return;
-      final batch = result.first as PuActivityPage;
+      final batch = catalog ?? PuActivityPage(_groups[status] ?? [], false);
       setState(() {
-        rows = [...rows, ...batch.items];
+        rows = [if (next) ...rows, ...batch.items];
         more = batch.hasMore;
         page = n;
       });
@@ -227,112 +315,128 @@ class _PuPageState extends State<_PuPage> {
         actions: [
           if (signed)
             TextButton(
-              onPressed: busy ? null : _logout,
-              child: const Text('退出 PU'),
+              onPressed: busy ? null : _accountSheet,
+              child: const Text('PU 账号'),
             ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (!signed) ...[
-            const Text('南京信息工程大学 · PU 独立登录'),
-            const Text('登录资料仅发送至 PU 口袋校园。密码仅用于本次验证，会话保存在本机安全存储，退出 PU 即可清除。'),
-            if (challenge == null)
-              TextField(
-                controller: account,
-                decoration: const InputDecoration(labelText: 'PU 学号或手机号'),
-              ),
-            if (challenge == null)
-              TextField(
-                controller: password,
-                obscureText: true,
-                enableSuggestions: false,
-                autocorrect: false,
-                decoration: const InputDecoration(labelText: 'PU 密码'),
-              ),
-            if (challenge != null) ...[
-              TextField(
-                controller: smsCode,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '短信验证码'),
-              ),
-              TextButton(
-                onPressed: busy ? null : _sendCode,
-                child: const Text('发送验证码'),
-              ),
-              TextButton(
-                onPressed: busy
-                    ? null
-                    : () => setState(() {
-                        challenge = null;
-                        smsCode.clear();
-                        message = '';
-                      }),
-                child: const Text('返回账号登录'),
-              ),
-            ],
-            FilledButton(
-              onPressed: busy ? null : _login,
-              child: Text(challenge == null ? '同意并登录 PU' : '验证并登录'),
-            ),
-          ] else ...[
-            ValueListenableBuilder<num?>(
-              valueListenable: _hours,
-              builder: (_, h, _) => Text(
-                'PU 总学时  ${h ?? "暂无数据"}',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final personal in [false, true])
-                  ChoiceChip(
-                    label: Text(personal ? '我的活动' : '活动列表'),
-                    selected: mine == personal,
-                    onSelected: (_) {
-                      mine = personal;
-                      _query();
-                    },
-                  ),
+      body: PullToRefresh(
+        onRefresh: () async {
+          if (signed && !busy) await _query();
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (!signed) ...[
+              const Text('南京信息工程大学 · PU 独立登录'),
+              const Text('登录资料仅发送至 PU 口袋校园。密码仅用于本次验证，会话保存在本机安全存储，退出 PU 即可清除。'),
+              if (challenge == null)
+                TextField(
+                  controller: account,
+                  decoration: const InputDecoration(labelText: 'PU 学号或手机号'),
+                ),
+              if (challenge == null)
+                TextField(
+                  controller: password,
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: const InputDecoration(labelText: 'PU 密码'),
+                ),
+              if (challenge != null) ...[
+                TextField(
+                  controller: smsCode,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: '短信验证码'),
+                ),
+                TextButton(
+                  onPressed: busy ? null : _sendCode,
+                  child: const Text('发送验证码'),
+                ),
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          challenge = null;
+                          smsCode.clear();
+                          message = '';
+                        }),
+                  child: const Text('返回账号登录'),
+                ),
               ],
-            ),
-            if (mine)
-              DropdownButton<PuActivityStatus>(
-                value: status,
-                items: [
-                  for (final s in PuActivityStatus.values)
-                    DropdownMenuItem(value: s, child: Text(s.label)),
-                ],
-                onChanged: (v) {
-                  if (v != null) {
-                    status = v;
-                    _query();
-                  }
-                },
+              FilledButton(
+                onPressed: busy ? null : _login,
+                child: Text(challenge == null ? '同意并登录 PU' : '验证并登录'),
               ),
-            for (final row in rows)
-              ListTile(
-                title: Text(row.name ?? '活动'),
-                subtitle: Text(
-                  [
-                    row.startTime,
-                    row.endTime,
-                    row.address,
-                  ].whereType<String>().join('  '),
+            ] else ...[
+              ValueListenableBuilder<PuHours?>(
+                valueListenable: _hours,
+                builder: (_, h, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'PU 总学时  ${h?.total ?? "暂无数据"}',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    Text(
+                      '活动学时  ${h?.activity ?? "暂无数据"}　实践学时  ${h?.practice ?? "暂无数据"}',
+                    ),
+                  ],
                 ),
               ),
-            if (rows.isEmpty && !busy && message.isEmpty) const Text('暂无活动'),
-            if (!busy)
-              TextButton(
-                onPressed: () => _query(next: more && message.isEmpty),
-                child: Text(more && message.isEmpty ? '加载更多' : '刷新'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final personal in [false, true])
+                    ChoiceChip(
+                      label: Text(personal ? '我的活动' : '活动列表'),
+                      selected: mine == personal,
+                      onSelected: (_) {
+                        mine = personal;
+                        _query();
+                      },
+                    ),
+                ],
               ),
+              if (mine)
+                DropdownButton<PuActivityStatus>(
+                  value: status,
+                  items: [
+                    for (final s in PuActivityStatus.values)
+                      DropdownMenuItem(value: s, child: Text(s.label)),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() {
+                        status = v;
+                        rows = _groups[v] ?? [];
+                      });
+                    }
+                  },
+                ),
+              for (final row in rows)
+                ListTile(
+                  title: Text(row.name ?? '活动'),
+                  subtitle: Text(
+                    [
+                      row.startTime,
+                      row.endTime,
+                      row.address,
+                    ].whereType<String>().join('  '),
+                  ),
+                ),
+              if (rows.isEmpty && !busy && message.isEmpty) const Text('暂无活动'),
+              if (!busy)
+                TextButton(
+                  onPressed: () => _query(next: more && message.isEmpty),
+                  child: Text(more && message.isEmpty ? '加载更多' : '刷新'),
+                ),
+            ],
+            if (busy) const LinearProgressIndicator(),
+            if (message.isNotEmpty) Text(message),
           ],
-          if (busy) const LinearProgressIndicator(),
-          if (message.isNotEmpty) Text(message),
-        ],
+        ),
       ),
     );
   }

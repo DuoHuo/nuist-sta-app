@@ -1,3 +1,5 @@
+import '../../core/schedule/pu_calendar.dart';
+
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:isolate';
@@ -59,7 +61,9 @@ enum ScheduleChangeReason {
 
 /// 课表全局状态：首页卡片与周视图共用。
 class TimetableController extends ChangeNotifier {
-  TimetableController._([this._scopedId, this._manager]);
+  TimetableController._([this._scopedId, this._manager]) {
+    puCalendar.addListener(notifyListeners);
+  }
 
   TimetableController._forReminderCompute({
     required TimetableSnapshot snapshot,
@@ -5488,6 +5492,33 @@ class TimetableController extends ChangeNotifier {
     ];
   }
 
+  /// 跨日活动分日投影在周视图中，不写入用户手动日程。
+  Iterable<ScheduleEvent> _calendarEvents(PuCalendarEntry activity) sync* {
+    final start = activity.start, end = activity.end;
+    for (
+      var day = DateTime(start.year, start.month, start.day);
+      day.isBefore(end);
+      day = DateTime(day.year, day.month, day.day + 1)
+    ) {
+      final tomorrow = DateTime(day.year, day.month, day.day + 1);
+      yield ScheduleEvent(
+        id: 'pu-${activity.id}-${day.toIso8601String()}',
+        kind: ScheduleKind.other,
+        source: ScheduleSource.pu,
+        title: activity.title,
+        location: activity.address,
+        date: day,
+        note: '来自第二课堂 PU',
+        start: start.isBefore(day)
+            ? const TimeOfDayMinutes(0, 0)
+            : TimeOfDayMinutes(start.hour, start.minute),
+        end: !end.isBefore(tomorrow)
+            ? const TimeOfDayMinutes(23, 59)
+            : TimeOfDayMinutes(end.hour, end.minute),
+      );
+    }
+  }
+
   Object? _effectiveEventSources;
   List<ScheduleEvent> _effectiveEventCache = const [];
   Map<String, ScheduleEvent> _effectiveEventById = const {};
@@ -5507,10 +5538,11 @@ class TimetableController extends ChangeNotifier {
   /// 套用考试覆盖后的日程（删除的教务考试不在其中），id 不变。
   /// 日程与覆盖记录都按新集合替换，翻周等界面通知不重复套用和排序。
   List<ScheduleEvent> get _effectiveEvents {
-    final sources = (_scheduleEvents, _examOverrides);
+    final sources = (_scheduleEvents, _examOverrides, puCalendar.value);
     if (_effectiveEventSources != sources) {
       _effectiveEventSources = sources;
       _effectiveEventCache = List.unmodifiable([
+        for (final activity in puCalendar.value) ..._calendarEvents(activity),
         for (final e in _scheduleEvents)
           if (!e.isFromJwxt)
             e
@@ -7315,6 +7347,7 @@ class TimetableController extends ChangeNotifier {
 
   @override
   void dispose() {
+    puCalendar.removeListener(notifyListeners);
     _viewingWeekNotifier.dispose();
     super.dispose();
   }

@@ -7,7 +7,7 @@ library;
 
 enum ScheduleKind { exam, other }
 
-enum ScheduleSource { jwxt, manual }
+enum ScheduleSource { jwxt, manual, pu }
 
 /// 一天内的时刻（分钟精度）。
 class TimeOfDayMinutes implements Comparable<TimeOfDayMinutes> {

@@ -1,3 +1,5 @@
+import '../../core/schedule/pu_calendar.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -89,6 +91,18 @@ class _TimetablePageState extends State<TimetablePage> {
   @override
   void initState() {
     super.initState();
+    final sync = refreshPuCalendar;
+    if (sync != null) {
+      unawaited(
+        sync().catchError((Object _) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              AppSnackBar(content: const Text('PU 活动同步失败，请稍后在第二课堂刷新')),
+            );
+          }
+        }),
+      );
+    }
     TimetablePerf.start();
     _changeAlertCoordinator = TimetableChangeAlertCoordinator(
       resolveContext: () => mounted ? context : null,

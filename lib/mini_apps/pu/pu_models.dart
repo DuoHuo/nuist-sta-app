@@ -72,27 +72,40 @@ class PuSummary {
   }
 }
 
-/// “我的活动”查询状态，参数使用 PU 返回的分类编号。
-enum PuActivityStatus {
-  pending(5, '待审核'),
-  upcoming(1, '未开始'),
-  ongoing(2, '进行中'),
-  ended(3, '已结束'),
-  completed(4, '已完结');
+/// PU 全年总学时及平台核算的活动、实践分项。
+class PuHours {
+  PuHours.fromJson(Map<String, dynamic> data)
+    : total = num.tryParse('${data['totalCredit']}'),
+      activity = num.tryParse('${data['activityCredit']}'),
+      practice = num.tryParse('${data['applyCredit']}');
 
-  const PuActivityStatus(this.value, this.label);
-  final int value;
+  final num? total;
+  final num? activity;
+  final num? practice;
+}
+
+/// “我的活动”按报名审核结果和活动进度展示的分类。
+enum PuActivityStatus {
+  pending('报名待审核'),
+  upcoming('未开始'),
+  ongoing('进行中'),
+  ended('已结束'),
+  completed('已完结');
+
+  const PuActivityStatus(this.label);
   final String label;
 }
 
 /// 本人活动列表中的展示信息。
 class PuActivity {
   PuActivity.fromJson(Map<String, dynamic> json)
-    : name = json['name'] as String?,
+    : id = int.tryParse('${json['id']}'),
+      name = json['name'] as String?,
       address = json['address'] as String?,
       startTime = json['startTime'] as String?,
       endTime = json['endTime'] as String?;
 
+  final int? id;
   final String? name;
   final String? address;
   final String? startTime;

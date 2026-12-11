@@ -1,3 +1,6 @@
+import 'core/schedule/pu_calendar.dart';
+import 'mini_apps/pu/pu_manifest.dart' show syncPuActivities;
+
 import 'dart:async';
 import 'dart:io' show Platform;
 
@@ -115,6 +118,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    refreshPuCalendar = syncPuActivities;
     if (_systemTimetableRoute case final route?) {
       final uri = _parseTimetableUri(route)!;
       final focusTomorrow = uri.queryParameters['focus'] == 'tomorrow';

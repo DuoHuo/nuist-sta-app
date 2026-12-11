@@ -218,47 +218,50 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              key: const Key('schedule_detail_edit'),
-                              tooltip: '编辑日程',
-                              padding: const EdgeInsets.all(6),
-                              onPressed: () => _edit(e),
-                              constraints: const BoxConstraints.tightFor(
-                                width: 44,
-                                height: 36,
+                        if (e.source != ScheduleSource.pu)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                key: const Key('schedule_detail_edit'),
+                                tooltip: '编辑日程',
+                                padding: const EdgeInsets.all(6),
+                                onPressed: () => _edit(e),
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 44,
+                                  height: 36,
+                                ),
+                                style: IconButton.styleFrom(
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                icon: Icon(
+                                  Icons.edit_outlined,
+                                  size: 20,
+                                  color: colors.labelText,
+                                ),
                               ),
-                              style: IconButton.styleFrom(
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              IconButton(
+                                key: const Key('schedule_detail_delete'),
+                                tooltip: '删除日程',
+                                padding: const EdgeInsets.all(6),
+                                onPressed: () => _delete(e),
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 44,
+                                  height: 36,
+                                ),
+                                style: IconButton.styleFrom(
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                icon: Icon(
+                                  Icons.delete_outline,
+                                  size: 20,
+                                  color: colors.danger,
+                                ),
                               ),
-                              icon: Icon(
-                                Icons.edit_outlined,
-                                size: 20,
-                                color: colors.labelText,
-                              ),
-                            ),
-                            IconButton(
-                              key: const Key('schedule_detail_delete'),
-                              tooltip: '删除日程',
-                              padding: const EdgeInsets.all(6),
-                              onPressed: () => _delete(e),
-                              constraints: const BoxConstraints.tightFor(
-                                width: 44,
-                                height: 36,
-                              ),
-                              style: IconButton.styleFrom(
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              icon: Icon(
-                                Icons.delete_outline,
-                                size: 20,
-                                color: colors.danger,
-                              ),
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
                       ],
                     ),
                     const SizedBox(height: 8),
