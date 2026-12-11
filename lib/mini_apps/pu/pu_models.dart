@@ -1,54 +1,26 @@
-/// 网页登录结果。需要短信确认时，不接受本次返回的令牌作为登录态。
-sealed class PuLoginResult {
-  const PuLoginResult();
-
-  factory PuLoginResult.fromData(Map<String, dynamic> data, int schoolId) {
-    final mobile = data['mobileLogin'];
-    if (mobile is! Map) throw const FormatException('PU 登录响应缺少验证状态');
-    switch (mobile['needCheck']) {
-      case true || 1 || '1':
-        final phone = mobile['phone'];
-        final username = mobile['username'];
-        if (phone is! String || phone.isEmpty || username is! String) {
-          throw const FormatException('PU 返回的短信验证信息不完整');
-        }
-        return PuSmsRequired(
-          phone,
-          username,
-          int.tryParse('${mobile['sid']}') ?? schoolId,
-        );
-      case false || 0 || '0':
-        final token = data['token'];
-        if (token is! String || token.trim().isEmpty) {
-          throw const FormatException('PU 登录响应缺少会话');
-        }
-        final sid = data['sid'];
-        return PuSession(
-          token,
-          sid == null || sid == '' ? '$schoolId' : '$sid',
-        );
-      default:
-        throw const FormatException('PU 登录响应包含未知验证状态');
-    }
-  }
-}
-
 /// 当前账户的独立 PU 网页会话。
-final class PuSession extends PuLoginResult {
+final class PuSession {
   const PuSession(this.token, this.schoolId);
+
+  /// 仅接受官方页面已登录会话中的令牌与学校标识。
+  static PuSession? fromWebFields(Object? data) {
+    if (data is! Map) return null;
+    final token = data['token'];
+    final sid = data['sid']?.toString() ?? '';
+    if (token is! String ||
+        token.isEmpty ||
+        token.contains(RegExp(r'[\s:]')) ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(sid)) {
+      return null;
+    }
+    return PuSession(token, sid);
+  }
+
   final String token;
   final String schoolId;
 
   /// 按网页协议组合当前登录会话的认证头。
   String get authorization => 'Bearer $token:$schoolId';
-}
-
-/// PU 要求用户完成短信二次验证。
-final class PuSmsRequired extends PuLoginResult {
-  const PuSmsRequired(this.phone, this.username, this.sid);
-  final String phone;
-  final String username;
-  final int sid;
 }
 
 /// PU 个人中心展示的三个指标。未返回与实际为零需要分别展示。
@@ -127,6 +99,19 @@ class PuActivity {
   final String? address;
   final String? startTime;
   final String? endTime;
+
+  /// 保存已完结活动的展示字段，重启后可跳过详情查询。
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'categoryName': category,
+    'credit': hours,
+    'joinStartTime': joinStartTime,
+    'joinEndTime': joinEndTime,
+    'address': address,
+    'startTime': startTime,
+    'endTime': endTime,
+  };
 }
 
 /// PU 活动页的 total 表示总页数。

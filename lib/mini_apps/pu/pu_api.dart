@@ -38,6 +38,25 @@ class PuApi {
   }
 
   /// 补全活动列表里缺少的报名截止时间、类别和学时。
+  Future<List<({String name, num hours})>> practiceHours() async {
+    final data = _unwrap(
+      await _get(
+        Uri.https('apis.pocketuni.net', '/apis/credit/apply', {
+          'puType': '0',
+          'year': '0',
+        }),
+      ),
+    );
+    final list = data['list'];
+    if (list is! List) throw const FormatException('PU 实践学时分类缺失');
+    return [
+      for (final row in list.whereType<Map>())
+        if (row['name'] is String && num.tryParse('${row['credit']}') != null)
+          (name: row['name'] as String, hours: num.parse('${row['credit']}')),
+    ];
+  }
+
+  /// 补全活动列表里缺少的报名截止时间、类别和学时。
   Future<PuActivity> activityDetail(int id) async {
     final detail = await _data('/apis/activity/info', {'id': id});
     final base = detail['baseInfo'];
@@ -82,6 +101,7 @@ class PuApi {
   /// 只展开审核通过的活动，使用详情中的完结标记、状态和起止时间。
   Future<Map<PuActivityStatus, List<PuActivity>>> myActivities({
     DateTime? now,
+    Map<int, PuActivity> completed = const {},
   }) async {
     final groups = {
       for (final status in PuActivityStatus.values) status: <PuActivity>[],
@@ -97,7 +117,9 @@ class PuApi {
       time.minute,
       time.second,
     );
-    for (final row in approved) {
+    Future<(PuActivityStatus, PuActivity)?> classify(PuActivity row) async {
+      final cached = completed[row.id];
+      if (cached != null) return (PuActivityStatus.completed, cached);
       final detail = await _data('/apis/activity/info', {'id': row.id!});
       final base = detail['baseInfo'];
       if (base is! Map<String, dynamic>) {
@@ -107,11 +129,11 @@ class PuApi {
       final flags = detail['userStatus'];
       if (flags is Map &&
           (flags['hasJoin'] == false || '${flags['hasJoin']}' == '0')) {
-        continue;
+        return null;
       }
       final finish = flags is Map ? flags['hasFinish'] : null;
       final label = base['statusName'];
-      if (label == '已取消' || label == '已撤销') continue;
+      if (label == '已取消' || label == '已撤销') return null;
       final PuActivityStatus status;
       if (label == '已完结' || finish == 1 || finish == true || finish == '1') {
         status = PuActivityStatus.completed;
@@ -133,7 +155,15 @@ class PuApi {
             ? PuActivityStatus.ongoing
             : PuActivityStatus.ended;
       }
-      groups[status]!.add(activity);
+      return (status, activity);
+    }
+
+    // 两个请求一组，保持服务端顺序，并限制同时访问详情的数量。
+    for (var i = 0; i < approved.length; i += 2) {
+      final results = await Future.wait(approved.skip(i).take(2).map(classify));
+      for (final result in results.nonNulls) {
+        groups[result.$1]!.add(result.$2);
+      }
     }
     return groups;
   }

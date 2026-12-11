@@ -49,16 +49,19 @@ AppManifest _card(
 );
 
 void main() {
-  test('PU 即使返回令牌也必须先完成短信验证', () {
-    final result = PuLoginResult.fromData({
-      'token': 'example',
-      'mobileLogin': {
-        'needCheck': true,
-        'username': 'example',
-        'phone': 'example',
-      },
-    }, 1);
-    expect(result, isA<PuSmsRequired>());
+  test('PU 网页会话需要完整令牌及学校标识', () {
+    expect(
+      PuSession.fromWebFields({'token': 'example', 'sid': 42})?.schoolId,
+      '42',
+    );
+    expect(PuSession.fromWebFields({'token': 'example'}), isNull);
+    expect(
+      PuSession.fromWebFields({
+        'oldInfo': {'oauth_token': 'example'},
+        'sid': 42,
+      }),
+      isNull,
+    );
   });
   test('PU 我的活动空列表不再请求下一页', () {
     final page = PuActivityPage.fromJson({

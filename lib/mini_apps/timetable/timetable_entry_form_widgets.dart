@@ -35,7 +35,9 @@ Future<bool> confirmDeleteScheduleEvent(
   ScheduleEvent event,
 ) {
   final String text;
-  if (event.isFromJwxt) {
+  if (event.source == ScheduleSource.pu) {
+    text = '在本地课表隐藏这个 PU 活动？你在 PU 的报名会保留。';
+  } else if (event.isFromJwxt) {
     text = '删除这场考试？同步后也不会恢复，可在设置里一键恢复。';
   } else if (event.isExam) {
     text = '删除这场考试？';
@@ -46,7 +48,7 @@ Future<bool> confirmDeleteScheduleEvent(
     context,
     message: text,
     messageKey: const Key('schedule_delete_message'),
-    confirmLabel: '删除',
+    confirmLabel: event.source == ScheduleSource.pu ? '隐藏' : '删除',
     cancelLabel: '取消',
     destructive: true,
     cancelKey: const Key('schedule_delete_cancel'),

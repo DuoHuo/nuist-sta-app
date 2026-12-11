@@ -93,15 +93,8 @@ class _TimetablePageState extends State<TimetablePage> {
     super.initState();
     final sync = refreshPuCalendar;
     if (sync != null) {
-      unawaited(
-        sync().catchError((Object _) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              AppSnackBar(content: const Text('PU 活动同步失败，请稍后在第二课堂刷新')),
-            );
-          }
-        }),
-      );
+      // 自动刷新沿用课表的静默策略，保留上次成功的结果。
+      unawaited(sync().catchError((Object _) {}));
     }
     TimetablePerf.start();
     _changeAlertCoordinator = TimetableChangeAlertCoordinator(

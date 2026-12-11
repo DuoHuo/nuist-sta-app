@@ -8,7 +8,10 @@ import '../../core/colors.dart';
 import '../../core/schedule/pu_calendar.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/ui/app_bottom_sheet.dart';
+import '../../core/ui/miuix_dialog.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/navigation/app_page.dart';
+import 'pu_login_page.dart';
 import 'pu_models.dart';
 import 'pu_web_client.dart';
 
@@ -17,7 +20,6 @@ const puManifest = AppManifest(
   label: '第二课堂 PU',
   color: Colors.deepOrange,
   icon: Icons.school_outlined,
-  showInHomeGrid: false,
   entry: _page,
   studyCard: StudyCardContribution(
     order: 60,
@@ -32,13 +34,68 @@ final _client = PuWebClient();
 final _session = ValueNotifier<PuSession?>(null);
 final _hours = ValueNotifier<PuHours?>(null);
 Future<void>? _initial;
+Future<void> _writes = Future.value();
+Future<void> _saveCalendar() {
+  final s = _session.value;
+  if (s == null) return Future.value();
+  final payload = jsonEncode({
+    'token': s.token,
+    'sid': s.schoolId,
+    'calendar': [
+      for (final e in puCalendar.value)
+        {
+          'id': e.id,
+          'title': e.title,
+          'address': e.address,
+          'start': e.start.toIso8601String(),
+          'end': e.end.toIso8601String(),
+        },
+    ],
+    'overrides': puCalendarOverrides,
+    'completed': [
+      for (final row in _groups[PuActivityStatus.completed] ?? <PuActivity>[])
+        row.toJson(),
+    ],
+  });
+  return _writes = _writes.then((_) async {
+    if (!identical(s, _session.value)) return;
+    try {
+      await _storage.write(key: _key, value: payload);
+    } catch (_) {
+      return;
+    }
+  });
+}
+
 Future<void> _load() => _initial ??= _restore();
 Future<void> _restore() async {
+  persistPuCalendar = _saveCalendar;
   try {
     final raw = await _storage.read(key: _key);
     if (raw != null) {
       final json = jsonDecode(raw);
       _session.value = PuSession(json['token'], json['sid']);
+      if (json['completed'] case final List rows) {
+        _groups[PuActivityStatus.completed] = rows
+            .whereType<Map<String, dynamic>>()
+            .map(PuActivity.fromJson)
+            .toList();
+      }
+      if (json['overrides'] case final Map<String, dynamic> stored) {
+        puCalendarOverrides.addAll(stored);
+      }
+      if (json['calendar'] case final List entries) {
+        puCalendar.value = [
+          for (final e in entries)
+            (
+              id: e['id'] as int,
+              title: e['title'] as String,
+              address: e['address'] as String,
+              start: DateTime.parse(e['start']),
+              end: DateTime.parse(e['end']),
+            ),
+        ];
+      }
     }
   } catch (_) {
     return;
@@ -68,7 +125,15 @@ Future<void> syncPuActivities() async {
 }
 
 Future<void> _sync(PuSession session) async {
-  final groups = await _client.queries(session).myActivities();
+  final groups = await _client
+      .queries(session)
+      .myActivities(
+        completed: {
+          for (final item
+              in _groups[PuActivityStatus.completed] ?? <PuActivity>[])
+            if (item.id != null) item.id!: item,
+        },
+      );
   if (!identical(session, _session.value)) return;
   final entries = <PuCalendarEntry>[];
   for (final item in groups[PuActivityStatus.upcoming]!) {
@@ -85,6 +150,7 @@ Future<void> _sync(PuSession session) async {
   }
   _groups = groups;
   puCalendar.value = List.unmodifiable(entries);
+  await _saveCalendar();
 }
 
 Future<void> _refresh() async {
@@ -109,64 +175,68 @@ Widget _card(BuildContext context) => FutureBuilder<void>(
       return Material(
         color: palette.surface,
         borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => AppNavigation.push(context, '/apps/pu'),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 32),
-                  child: Row(
-                    children: [
-                      Icon(puManifest.icon, size: 18, color: puManifest.color),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          puManifest.label,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: palette.titleText,
-                          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 32),
+                child: Row(
+                  children: [
+                    Icon(puManifest.icon, size: 18, color: puManifest.color),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        puManifest.label,
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: palette.titleText,
                         ),
                       ),
-                    ],
+                    ),
+                  ],
+                ),
+              ),
+              if (_session.value == null) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '登录 PU 查看学时',
+                        style: TextStyle(fontSize: 14, color: palette.hint),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => AppNavigation.push(context, '/apps/pu'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('去登录'),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Text(
+                  'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: palette.titleText,
                   ),
                 ),
-                if (_session.value == null) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '登录 PU 查看学时',
-                          style: TextStyle(fontSize: 14, color: palette.hint),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () =>
-                            AppNavigation.push(context, '/apps/pu'),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: const Text('去登录'),
-                      ),
-                    ],
-                  ),
-                ] else ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    'PU 总学时  ${_hours.value?.total ?? "待刷新"}',
-                    style: TextStyle(fontSize: 13, color: palette.labelText),
-                  ),
-                ],
+                const SizedBox(height: 4),
+                Text(
+                  '活动学时  ${_hours.value?.activity ?? "待刷新"}　实践学时  ${_hours.value?.practice ?? "待刷新"}',
+                  style: TextStyle(fontSize: 13, color: palette.labelText),
+                ),
               ],
-            ),
+            ],
           ),
         ),
       );
@@ -181,11 +251,11 @@ class _PuPage extends StatefulWidget {
 }
 
 class _PuPageState extends State<_PuPage> {
-  final account = TextEditingController(), password = TextEditingController();
-  final smsCode = TextEditingController();
-  PuSmsRequired? challenge;
-  bool mine = true, busy = false, more = false;
-  int page = 0, revision = 0;
+  bool busy = false;
+  bool practice = false;
+  List<({String name, num hours})> practiceRows = [];
+  Map<PuActivity, PuActivityStatus> rowStatuses = {};
+  int revision = 0;
   PuActivityStatus? status;
   List<PuActivity> get personalRows => status == null
       ? [for (final group in _groups.values) ...group]
@@ -206,67 +276,14 @@ class _PuPageState extends State<_PuPage> {
     if (_session.value != null) await _query();
   }
 
-  @override
-  void dispose() {
-    smsCode.dispose();
-    account.dispose();
-    password.dispose();
-    super.dispose();
-  }
-
   Future<void> _login() async {
-    setState(() {
-      busy = true;
-      message = '';
-    });
-    try {
-      final current = challenge;
-      final result = current == null
-          ? await _client.login(account.text.trim(), password.text)
-          : await _client.verify(current, smsCode.text.trim());
-      if (!mounted) return;
-      password.clear();
-      if (result is! PuSession) {
-        setState(() {
-          challenge = result as PuSmsRequired;
-          message = 'PU 要求短信验证';
-        });
-        return;
-      }
-      try {
-        await _storage.write(
-          key: _key,
-          value: jsonEncode({'token': result.token, 'sid': result.schoolId}),
-        );
-      } catch (_) {
-        if (mounted) setState(() => message = '本机未能保存会话');
-      }
-      challenge = null;
-      smsCode.clear();
-      _session.value = result;
-      if (mounted) await _query();
-    } catch (_) {
-      if (mounted) setState(() => message = '登录失败，请检查网络和 PU 账号后重试');
-    } finally {
-      if (mounted) {
-        password.clear();
-        setState(() => busy = false);
-      }
-    }
-  }
-
-  Future<void> _sendCode() async {
-    final current = challenge;
-    if (current == null || busy) return;
-    setState(() => busy = true);
-    try {
-      await _client.sendCode(current);
-      if (mounted) setState(() => message = '验证码已发送');
-    } catch (_) {
-      if (mounted) setState(() => message = '验证码发送失败，请稍后重试');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+    if (busy) return;
+    final session = await Navigator.of(context)
+        .push<PuSession>(AppPageRoute(builder: (_) => const PuLoginPage()));
+    if (!mounted || session == null) return;
+    _session.value = session;
+    await _saveCalendar();
+    if (mounted) await _query();
   }
 
   Future<void> _accountSheet() async {
@@ -303,58 +320,58 @@ class _PuPageState extends State<_PuPage> {
   Future<void> _logout() async {
     revision++;
     try {
-      await _storage.delete(key: _key);
+      final deletion = _writes.then((_) => _storage.delete(key: _key));
+      _writes = deletion.catchError((Object _) {});
+      await deletion;
     } catch (_) {
       if (mounted) setState(() => message = '清除本机会话失败，请重试');
       return;
     }
     _session.value = null;
     detailRequests.clear();
-    mine = true;
     status = null;
     _hours.value = null;
     _groups = {};
+    practiceRows = [];
+    rowStatuses = {};
+    puCalendarOverrides.clear();
     puCalendar.value = const [];
     if (mounted) {
       setState(() {
         rows = [];
         message = '';
         busy = false;
-        account.clear();
       });
     }
   }
 
-  Future<void> _query({bool next = false}) async {
-    final s = _session.value;
-    if (s == null) return;
+  Future<void> _query() async {
+    if (_session.value == null) return;
     final id = ++revision;
-    final n = next ? page + 1 : 1;
     setState(() {
       busy = true;
       message = '';
-      if (!next) {
-        detailRequests.clear();
-        rows = mine ? personalRows : [];
-        more = false;
-      }
+      detailRequests.clear();
+      rows = personalRows;
+      rowStatuses = {
+        for (final g in _groups.entries)
+          for (final r in g.value) r: g.key,
+      };
     });
-    final api = _client.queries(s);
     try {
-      PuActivityPage? catalog;
-      await Future.wait<void>([
-        if (!mine)
-          api.catalog(n).then((value) {
-            catalog = value;
-          }),
-        if (!next) _refreshAll(),
-      ]);
+      if (practice) {
+        final values = await _client.queries(_session.value!).practiceHours();
+        if (mounted && id == revision) setState(() => practiceRows = values);
+      } else {
+        await _refreshAll();
+      }
       if (!mounted || id != revision) return;
-      final batch = catalog ?? PuActivityPage(personalRows, false);
       setState(() {
-        rows = [if (next) ...rows, ...batch.items];
-        more = batch.hasMore;
-        page = n;
+        rows = personalRows;
+        rowStatuses = {
+          for (final g in _groups.entries)
+            for (final r in g.value) r: g.key,
+        };
       });
     } catch (_) {
       if (mounted && id == revision) setState(() => message = '获取 PU 数据失败，请重试');
@@ -386,125 +403,112 @@ class _PuPageState extends State<_PuPage> {
           padding: const EdgeInsets.all(16),
           children: [
             if (!signed) ...[
-              const Text('南京信息工程大学 · PU 独立登录'),
               const Text(
-                '账号、密码及按需输入的短信验证码仅发送至 PU 口袋校园。本机安全保存 PU 会话，密码和验证码仅用于本次验证。',
+                '在 PU 官方页面完成登录和短信验证。点击「使用此账号」后，应用会在本机安全存储会话，用于查询学时和同步课表。',
               ),
-              const Text(
-                '登录后，打开课表或刷新时会自动同步本人已通过报名的未开始活动。可在右上角「PU 账号」退出并清除本机会话和同步活动。',
-              ),
-              if (challenge == null)
-                TextField(
-                  controller: account,
-                  decoration: const InputDecoration(labelText: 'PU 学号或手机号'),
-                ),
-              if (challenge == null)
-                TextField(
-                  controller: password,
-                  obscureText: true,
-                  enableSuggestions: false,
-                  autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'PU 密码'),
-                ),
-              if (challenge != null) ...[
-                TextField(
-                  controller: smsCode,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '短信验证码'),
-                ),
-                TextButton(
-                  onPressed: busy ? null : _sendCode,
-                  child: const Text('发送验证码'),
-                ),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          challenge = null;
-                          smsCode.clear();
-                          message = '';
-                        }),
-                  child: const Text('返回账号登录'),
-                ),
-              ],
-              FilledButton(
+              TextButton(
                 onPressed: busy ? null : _login,
-                child: Text(challenge == null ? '同意并登录 PU' : '验证并登录'),
+                child: const Text('前往 PU 官方登录'),
               ),
             ] else ...[
               ValueListenableBuilder<PuHours?>(
                 valueListenable: _hours,
-                builder: (_, h, _) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'PU 总学时  ${h?.total ?? "暂无数据"}',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    Text(
-                      '活动学时  ${h?.activity ?? "暂无数据"}　实践学时  ${h?.practice ?? "暂无数据"}',
-                    ),
-                  ],
+                builder: (_, h, _) => Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: AppPalette.of(context).surface,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'PU 总学时  ${h?.total ?? "暂无数据"}',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      Text(
+                        '活动学时  ${h?.activity ?? "暂无数据"}　实践学时  ${h?.practice ?? "暂无数据"}',
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Wrap(
-                spacing: 8,
                 children: [
-                  for (final personal in [true, false])
-                    ChoiceChip(
-                      label: Text(personal ? '我的活动' : '活动列表'),
-                      selected: mine == personal,
-                      onSelected: (_) {
-                        mine = personal;
-                        _query();
-                      },
+                  for (final option in [false, true])
+                    TextButton(
+                      onPressed: practice == option
+                          ? null
+                          : () {
+                              setState(() => practice = option);
+                              _query();
+                            },
+                      child: Text(option ? '实践学时' : '活动学时'),
                     ),
                 ],
               ),
-              if (mine)
-                DropdownButton<PuActivityStatus>(
-                  value: status,
-                  hint: const Text('全部活动'),
-                  items: [
-                    const DropdownMenuItem<PuActivityStatus>(
-                      child: Text('全部活动'),
-                    ),
-                    for (final s in PuActivityStatus.values)
-                      DropdownMenuItem(value: s, child: Text(s.label)),
-                  ],
-                  onChanged: (v) {
-                    setState(() {
-                      status = v;
-                      rows = personalRows;
-                    });
-                  },
-                ),
-              for (final row in rows)
+              if (practice) ...[
+                for (final item in practiceRows)
+                  ListTile(
+                    title: Text(item.name),
+                    trailing: Text('${item.hours} 学时'),
+                  ),
+                if (!busy && message.isEmpty && practiceRows.isEmpty)
+                  const Text('暂无实践记录'),
+              ] else ...[
                 Builder(
-                  key: ValueKey(row),
-                  builder: (_) => FutureBuilder<PuActivity>(
-                    future:
-                        row.id != null &&
-                            (row.category == null ||
-                                row.joinEndTime == null ||
-                                row.hours == null)
-                        ? detailRequests.putIfAbsent(
-                            row.id!,
-                            () => _client
-                                .queries(_session.value!)
-                                .activityDetail(row.id!),
-                          )
-                        : null,
-                    builder: (_, snapshot) =>
-                        _ActivityCard(activity: row, detail: snapshot.data),
+                  builder: (anchor) => Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.filter_list),
+                      label: Text(status?.label ?? '全部活动'),
+                      onPressed: () async {
+                        final choice = await showMiuixOptionMenu<int>(
+                          anchor,
+                          anchorBounds: miuixAnchorRect(anchor),
+                          items: [
+                            const MiuixOptionItem(value: -1, label: '全部活动'),
+                            for (final s in PuActivityStatus.values)
+                              MiuixOptionItem(value: s.index, label: s.label),
+                          ],
+                        );
+                        if (!mounted || choice == null) return;
+                        setState(() {
+                          status = choice < 0
+                              ? null
+                              : PuActivityStatus.values[choice];
+                          rows = personalRows;
+                        });
+                      },
+                    ),
                   ),
                 ),
-              if (rows.isEmpty && !busy && message.isEmpty) const Text('暂无活动'),
-              if (!busy)
-                TextButton(
-                  onPressed: () => _query(next: more && message.isEmpty),
-                  child: Text(more && message.isEmpty ? '加载更多' : '刷新'),
-                ),
+                for (final row in rows)
+                  Builder(
+                    key: ValueKey(row),
+                    builder: (_) => FutureBuilder<PuActivity>(
+                      future:
+                          row.id != null &&
+                              (row.category == null ||
+                                  row.joinEndTime == null ||
+                                  row.hours == null)
+                          ? detailRequests.putIfAbsent(
+                              row.id!,
+                              () => _client
+                                  .queries(_session.value!)
+                                  .activityDetail(row.id!),
+                            )
+                          : null,
+                      builder: (_, snapshot) => _ActivityCard(
+                        activity: row,
+                        detail: snapshot.data,
+                        status: rowStatuses[row],
+                      ),
+                    ),
+                  ),
+                if (rows.isEmpty && !busy && message.isEmpty)
+                  const Text('暂无活动'),
+              ],
             ],
             if (busy) const LinearProgressIndicator(),
             if (message.isNotEmpty) Text(message),
@@ -516,9 +520,14 @@ class _PuPageState extends State<_PuPage> {
 }
 
 class _ActivityCard extends StatelessWidget {
-  const _ActivityCard({required this.activity, this.detail});
+  const _ActivityCard({
+    required this.activity,
+    required this.status,
+    this.detail,
+  });
   final PuActivity activity;
   final PuActivity? detail;
+  final PuActivityStatus? status;
 
   String _range(String? start, String? end) =>
       '${start ?? "待定"} ～ ${end ?? "待定"}';
@@ -545,8 +554,8 @@ class _ActivityCard extends StatelessWidget {
       ),
     );
     return Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(14),
         gradient: LinearGradient(
@@ -576,6 +585,7 @@ class _ActivityCard extends StatelessWidget {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (status case final value?) badge(value.label),
                 if ((activity.category ?? detail?.category)
                     case final category?)
                   badge(category),

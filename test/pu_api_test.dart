@@ -81,6 +81,14 @@ void main() {
     for (final status in PuActivityStatus.values) {
       expect(groups[status]!.single.id, status.index + 1);
     }
+    details.clear();
+    final completed = groups[PuActivityStatus.completed]!.single;
+    final refreshed = await api.myActivities(
+      now: DateTime.utc(2030, 1, 1),
+      completed: {completed.id!: completed},
+    );
+    expect(details, [2, 3, 4, 6]);
+    expect(refreshed[PuActivityStatus.completed], [completed]);
   });
 
   test('活动学时为零与实践学时缺失分别处理', () {
