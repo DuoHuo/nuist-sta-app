@@ -72,6 +72,8 @@ Future<bool> confirmWithdrawPrivacyConsent(
     messageBuilder: (_) => const _PolicyMessage(
       before: '如果您撤回对',
       after: '的同意，则视为您不同意我们继续向您提供的网络服务。撤回后不影响您使用 $kAppName 的大部分功能，确认撤回？',
+      // 介于常规与细体之间；可变字体按 350 渲染，非可变字体会就近取档。
+      fontWeight: FontWeight(350),
     ),
     confirmLabel: '撤回',
     cancelLabel: '取消',
@@ -86,10 +88,17 @@ Future<bool> confirmWithdrawPrivacyConsent(
 
 /// 弹窗正文：`before` + 可点击的《隐私政策》 + `after`，点击链接打开隐私政策页。
 class _PolicyMessage extends StatefulWidget {
-  const _PolicyMessage({required this.before, required this.after});
+  const _PolicyMessage({
+    required this.before,
+    required this.after,
+    this.fontWeight,
+  });
 
   final String before;
   final String after;
+
+  /// 正文字重；为空时沿用默认。
+  final FontWeight? fontWeight;
 
   @override
   State<_PolicyMessage> createState() => _PolicyMessageState();
@@ -110,6 +119,7 @@ class _PolicyMessageState extends State<_PolicyMessage> {
     final theme = MiuixTheme.of(context);
     final style = theme.textStyles.body1.copyWith(
       color: theme.colors.onSurfaceSecondary,
+      fontWeight: widget.fontWeight,
     );
     return Text.rich(
       TextSpan(

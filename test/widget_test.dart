@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:nuist_sta_app/app.dart';
@@ -104,28 +105,33 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
 
+    final dropdown = find.byKey(const Key('settings_theme_mode'));
+    Finder option(String label) => find.descendant(
+      of: find.byType(MiuixPopupHost),
+      matching: find.text(label),
+    );
+
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
     for (final label in ['跟随系统', '浅色', '深色']) {
-      expect(find.text(label), findsOneWidget);
+      expect(option(label), findsOneWidget);
     }
 
-    await tester.tap(find.text('深色'));
+    await tester.tap(option('深色'));
     await tester.pumpAndSettle();
     expect(AppThemeMode.instance.value, ThemeMode.dark);
     expect(
       tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
       ThemeMode.dark,
     );
-    expect(
-      Theme.of(tester.element(find.text('深色'))).brightness,
-      Brightness.dark,
-    );
+    expect(Theme.of(tester.element(dropdown)).brightness, Brightness.dark);
 
-    await tester.tap(find.text('浅色'));
+    await tester.tap(dropdown);
     await tester.pumpAndSettle();
-    expect(
-      Theme.of(tester.element(find.text('浅色'))).brightness,
-      Brightness.light,
-    );
+    await tester.tap(option('浅色'));
+    await tester.pumpAndSettle();
+    expect(AppThemeMode.instance.value, ThemeMode.light);
+    expect(Theme.of(tester.element(dropdown)).brightness, Brightness.light);
   });
 
   testWidgets('深色模式下从首页打开图书馆并取消、完成预测性返回', (tester) async {

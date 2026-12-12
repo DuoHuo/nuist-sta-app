@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/navigation/app_navigation.dart';
@@ -37,6 +38,20 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 下拉菜单需要页面内的 Miuix 弹层宿主；弹层与设置行共用同一套紧凑主题。
+    return MiuixTheme(
+      data: _settingsMiuixTheme(Theme.of(context).brightness),
+      child: MiuixPopupScope(
+        establishRoot: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [_buildPage(context), const MiuixPopupHost()],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final palette = AppPalette.of(context);
     final modes = themeModeLabels.entries.toList();
     final isAndroid =
@@ -45,150 +60,175 @@ class SettingsPage extends StatelessWidget {
     // 预测性返回只在 Android 生效，其他平台不显示开关。
     final showPredictiveBack = isAndroid;
     return Scaffold(
+      backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
           16,
-          8,
+          0,
           16,
           16 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-            child: Semantics(
-              header: true,
-              child: Text(
-                '深色模式',
-                style: TextStyle(color: palette.labelText, fontSize: 13),
-              ),
-            ),
-          ),
-          Material(
-            color: palette.surface,
-            borderRadius: BorderRadius.circular(12),
-            clipBehavior: Clip.antiAlias,
-            child: ValueListenableBuilder<ThemeMode>(
-              valueListenable: AppThemeMode.instance,
-              builder: (context, current, _) => Column(
-                children: [
-                  for (var i = 0; i < modes.length; i++)
-                    _OptionRow(
-                      key: Key('settings_theme_${modes[i].key.name}'),
-                      label: modes[i].value,
-                      selected: modes[i].key == current,
-                      showDivider: i < modes.length - 1,
-                      onTap: () => AppThemeMode.instance.set(modes[i].key),
+          const _SectionTitle('外观', first: true),
+          _SettingsCard(
+            children: [
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: AppThemeMode.instance,
+                builder: (context, current, _) =>
+                    MiuixOverlayDropdownPreference(
+                      key: const Key('settings_theme_mode'),
+                      title: '深色模式',
+                      insideMargin: _settingsRowMargin,
+                      items: [for (final mode in modes) mode.value],
+                      selectedIndex: math.max(
+                        0,
+                        modes.indexWhere((mode) => mode.key == current),
+                      ),
+                      onSelectedIndexChange: (index) =>
+                          AppThemeMode.instance.set(modes[index].key),
                     ),
-                ],
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-            child: Text(
-              '选择「跟随系统」时，App 会随手机的深色模式自动切换。',
-              style: TextStyle(color: palette.labelText, fontSize: 12),
-            ),
+            ],
           ),
           if (showPredictiveBack) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  '返回手势',
-                  style: TextStyle(color: palette.labelText, fontSize: 13),
+            const _SectionTitle('返回手势'),
+            _SettingsCard(
+              children: [
+                ValueListenableBuilder<bool>(
+                  valueListenable: AppPredictiveBack.instance,
+                  builder: (context, enabled, _) => MiuixSwitchPreference(
+                    key: const Key('settings_predictive_back'),
+                    title: '预测性返回动画',
+                    insideMargin: _settingsRowMargin,
+                    value: enabled,
+                    onChanged: AppPredictiveBack.instance.set,
+                  ),
                 ),
-              ),
-            ),
-            Material(
-              color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: AppPredictiveBack.instance,
-                builder: (context, enabled, _) => SwitchListTile(
-                  key: const Key('settings_predictive_back'),
-                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-                  title: const Text('预测性返回动画'),
-                  value: enabled,
-                  onChanged: AppPredictiveBack.instance.set,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-              child: Text(
-                '开启后，侧滑返回时页面会跟随手指预览上一页；关闭后松手直接返回。',
-                style: TextStyle(color: palette.labelText, fontSize: 12),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  '动画速率',
-                  style: TextStyle(color: palette.labelText, fontSize: 13),
-                ),
-              ),
-            ),
-            Material(
-              color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
-              clipBehavior: Clip.antiAlias,
-              child: ValueListenableBuilder<BackAnimationSpeed>(
-                valueListenable: AppBackAnimationSpeed.instance,
-                builder: (context, current, _) => Column(
-                  children: [
-                    for (final speed in BackAnimationSpeed.values)
-                      _OptionRow(
-                        key: Key('settings_back_speed_${speed.name}'),
-                        label: speed.label,
-                        selected: speed == current,
-                        showDivider: speed != BackAnimationSpeed.values.last,
-                        onTap: () => AppBackAnimationSpeed.instance.set(speed),
+                ValueListenableBuilder<BackAnimationSpeed>(
+                  valueListenable: AppBackAnimationSpeed.instance,
+                  builder: (context, current, _) =>
+                      MiuixOverlayDropdownPreference(
+                        key: const Key('settings_back_speed'),
+                        title: '动画速率',
+                        insideMargin: _settingsRowMargin,
+                        items: [
+                          for (final speed in BackAnimationSpeed.values)
+                            speed.label,
+                        ],
+                        selectedIndex: current.index,
+                        onSelectedIndexChange: (index) => AppBackAnimationSpeed
+                            .instance
+                            .set(BackAnimationSpeed.values[index]),
                       ),
-                  ],
                 ),
-              ),
+              ],
             ),
           ],
           if (showAppIcon) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
-              child: Semantics(
-                header: true,
-                child: Text(
-                  '应用图标',
-                  style: TextStyle(color: palette.labelText, fontSize: 13),
-                ),
-              ),
-            ),
+            const _SectionTitle('应用图标'),
             const _AppIconEntry(),
           ],
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
-            child: Semantics(
-              header: true,
-              child: Text(
-                '隐私',
-                style: TextStyle(color: palette.labelText, fontSize: 13),
-              ),
-            ),
-          ),
+          const _SectionTitle('隐私'),
           const _PrivacyConsentEntry(),
           ValueListenableBuilder<bool>(
             valueListenable: AppLog.diagnosticsVisible,
             builder: (context, visible, _) => visible
-                ? const Padding(
-                    padding: EdgeInsets.only(top: 20),
-                    child: _DiagnosticLogSection(),
-                  )
+                ? const _DiagnosticLogSection()
                 : const SizedBox.shrink(),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 设置行统一内边距：比 Miuix 默认的四周 16 更紧凑一些。
+const _settingsRowMargin = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
+
+/// 设置页的 Miuix 主题：字号比默认小一档，字重整体降 100。
+///
+/// 基础行标题、下拉项等处的 w500 写死在组件内，只能用全局字重偏移降下来；
+/// 未指定字重的正文先补到 w500，偏移后仍是常规字重，不会变细。
+MiuixThemeData _settingsMiuixTheme(Brightness brightness) {
+  final base = MiuixThemeData.of(brightness);
+  final styles = base.textStyles;
+  return base.copyWith(
+    fontWeightAdjustment: base.fontWeightAdjustment - 100,
+    textStyles: styles.copy(
+      main: styles.main.copyWith(fontSize: 15, fontWeight: FontWeight.w500),
+      button: styles.button.copyWith(fontSize: 15, fontWeight: FontWeight.w500),
+      headline1: styles.headline1.copyWith(fontSize: 15),
+      body1: styles.body1.copyWith(fontSize: 15),
+      body2: styles.body2.copyWith(fontSize: 13),
+      subtitle: styles.subtitle.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+}
+
+/// 分组标题，文字与卡片内的行标题左对齐。
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.text, {this.first = false});
+
+  final String text;
+
+  /// 首个分组上方留白更小。
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: MiuixSmallTitle(
+      text,
+      insideMargin: EdgeInsets.fromLTRB(16, first ? 8 : 20, 16, 8),
+    ),
+  );
+}
+
+/// 分组下方的说明文字。
+class _SectionNote extends StatelessWidget {
+  const _SectionNote(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+    child: Text(
+      text,
+      style: TextStyle(color: AppPalette.of(context).labelText, fontSize: 12),
+    ),
+  );
+}
+
+/// Miuix 圆角卡片；按压高亮按卡片形状裁剪。
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({required this.children});
+
+  final List<Widget> children;
+
+  static const _radius = 16.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return ClipPath(
+      clipper: const ShapeBorderClipper(
+        shape: MiuixSquircleBorder(cornerRadius: _radius),
+      ),
+      child: MiuixCard(
+        cornerRadius: _radius,
+        colors: MiuixCardColors(
+          color: palette.surface,
+          contentColor: palette.titleText,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
       ),
     );
   }
@@ -200,26 +240,23 @@ class _PrivacyConsentEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Material(
-      color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: ValueListenableBuilder<PrivacyDecision>(
-        valueListenable: PrivacyConsent.instance,
-        builder: (context, decision, _) {
-          final accepted = decision == PrivacyDecision.accepted;
-          return ListTile(
-            key: const Key('settings_privacy_consent'),
-            contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-            title: Text(accepted ? '撤回隐私政策同意' : '同意隐私政策'),
-            trailing: Icon(Icons.chevron_right, color: palette.chevron),
-            onTap: () => accepted
-                ? confirmWithdrawPrivacyConsent(context)
-                : PrivacyConsent.instance.set(PrivacyDecision.accepted),
-          );
-        },
-      ),
+    return _SettingsCard(
+      children: [
+        ValueListenableBuilder<PrivacyDecision>(
+          valueListenable: PrivacyConsent.instance,
+          builder: (context, decision, _) {
+            final accepted = decision == PrivacyDecision.accepted;
+            return MiuixArrowPreference(
+              key: const Key('settings_privacy_consent'),
+              title: accepted ? '撤回隐私政策同意' : '同意隐私政策',
+              insideMargin: _settingsRowMargin,
+              onClick: () => accepted
+                  ? confirmWithdrawPrivacyConsent(context)
+                  : PrivacyConsent.instance.set(PrivacyDecision.accepted),
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -265,73 +302,47 @@ class _AppIconEntryState extends State<_AppIconEntry>
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    const iconSize = 40.0;
     final iconCacheSize = math.max(
       1,
-      (44 * MediaQuery.devicePixelRatioOf(context)).round(),
+      (iconSize * MediaQuery.devicePixelRatioOf(context)).round(),
     );
-    return Material(
-      color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          final choice = _controller.state.choice;
-          return InkWell(
-            key: const Key('settings_app_icon'),
-            onTap: _open,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(11),
-                    child: Image.asset(
-                      choice.assetPath,
-                      width: 44,
-                      height: 44,
-                      cacheWidth: iconCacheSize,
-                      cacheHeight: iconCacheSize,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 44,
-                        height: 44,
-                        color: palette.pageBg,
-                        child: Icon(Icons.apps_rounded, color: palette.hint),
-                      ),
+    return _SettingsCard(
+      children: [
+        ListenableBuilder(
+          listenable: _controller,
+          builder: (context, _) {
+            final choice = _controller.state.choice;
+            return MiuixArrowPreference(
+              key: const Key('settings_app_icon'),
+              title: '应用图标',
+              summary: '当前：${choice.label}',
+              insideMargin: _settingsRowMargin,
+              startAction: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 12),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset(
+                    choice.assetPath,
+                    width: iconSize,
+                    height: iconSize,
+                    cacheWidth: iconCacheSize,
+                    cacheHeight: iconCacheSize,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: iconSize,
+                      height: iconSize,
+                      color: palette.pageBg,
+                      child: Icon(Icons.apps_rounded, color: palette.hint),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '应用图标',
-                          style: TextStyle(
-                            color: palette.titleText,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '当前：${choice.label}',
-                          style: TextStyle(
-                            color: palette.labelText,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right, color: palette.chevron),
-                ],
+                ),
               ),
-            ),
-          );
-        },
-      ),
+              onClick: _open,
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -538,71 +549,64 @@ class _DiagnosticLogSectionState extends State<_DiagnosticLogSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-          child: Semantics(
-            header: true,
-            child: Text(
-              '诊断与日志',
-              style: TextStyle(color: palette.labelText, fontSize: 13),
+        const _SectionTitle('诊断与日志'),
+        _SettingsCard(
+          children: [
+            MiuixBasicComponent(
+              title: mode,
+              summary: !AppLog.storageAvailable.value
+                  ? '日志存储暂不可用'
+                  : _statsFailed
+                  ? '日志统计失败，请稍后重试'
+                  : (stats?.unreadableFileCount ?? 0) > 0
+                  ? '部分文件不可读，其余日志仍可查看和导出'
+                  : detail,
+              insideMargin: _settingsRowMargin,
+              startAction: _SettingsRowIcon(
+                Icons.bug_report_outlined,
+                enabled: true,
+              ),
+              endActions: verbose
+                  ? [
+                      MiuixTextButton(
+                        '关闭',
+                        minHeight: 32,
+                        insideMargin: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        enabled: !_working,
+                        onPressed: AppLog.disableVerbose,
+                      ),
+                    ]
+                  : null,
+              onClick: !verbose && !_working ? _enableVerbose : null,
             ),
-          ),
-        ),
-        Material(
-          color: palette.surface,
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              ListTile(
-                onTap: !verbose && !_working ? _enableVerbose : null,
-                leading: Icon(Icons.bug_report_outlined, color: palette.accent),
-                title: Text(mode),
-                subtitle: Text(
-                  !AppLog.storageAvailable.value
-                      ? '日志存储暂不可用'
-                      : _statsFailed
-                      ? '日志统计失败，请稍后重试'
-                      : (stats?.unreadableFileCount ?? 0) > 0
-                      ? '部分文件不可读，其余日志仍可查看和导出'
-                      : detail,
-                ),
-                trailing: verbose
-                    ? TextButton(
-                        onPressed: _working ? null : AppLog.disableVerbose,
-                        child: const Text('关闭'),
-                      )
-                    : null,
-              ),
-              Divider(height: 1, indent: 52, color: palette.rowDivider),
-              _SettingsActionRow(
-                icon: Icons.subject_outlined,
-                title: '查看日志',
-                subtitle: '按模块与级别筛选，展开查看堆栈',
-                enabled: !_working && (stats?.bytes ?? 0) > 0,
-                onTap: _preview,
-              ),
-              Divider(height: 1, indent: 52, color: palette.rowDivider),
-              _SettingsActionRow(
-                icon: Icons.ios_share_outlined,
-                title: '导出诊断日志',
-                subtitle: '生成诊断文件，通过系统分享',
-                enabled: !_working && (stats?.bytes ?? 0) > 0,
-                onTap: _export,
-              ),
-              Divider(height: 1, indent: 52, color: palette.rowDivider),
-              _SettingsActionRow(
-                icon: Icons.delete_outline,
-                title: '清除诊断日志',
-                enabled:
-                    !_working &&
-                    ((stats?.bytes ?? 0) > 0 ||
-                        (stats?.unreadableFileCount ?? 0) > 0 ||
-                        (stats?.exportFileCount ?? 0) > 0),
-                onTap: _clear,
-              ),
-            ],
-          ),
+            _SettingsActionRow(
+              icon: Icons.subject_outlined,
+              title: '查看日志',
+              subtitle: '按模块与级别筛选，展开查看堆栈',
+              enabled: !_working && (stats?.bytes ?? 0) > 0,
+              onTap: _preview,
+            ),
+            _SettingsActionRow(
+              icon: Icons.ios_share_outlined,
+              title: '导出诊断日志',
+              subtitle: '生成诊断文件，通过系统分享',
+              enabled: !_working && (stats?.bytes ?? 0) > 0,
+              onTap: _export,
+            ),
+            _SettingsActionRow(
+              icon: Icons.delete_outline,
+              title: '清除诊断日志',
+              enabled:
+                  !_working &&
+                  ((stats?.bytes ?? 0) > 0 ||
+                      (stats?.unreadableFileCount ?? 0) > 0 ||
+                      (stats?.exportFileCount ?? 0) > 0),
+              onTap: _clear,
+            ),
+          ],
         ),
         if (_progress != null) ...[
           const SizedBox(height: 12),
@@ -613,13 +617,7 @@ class _DiagnosticLogSectionState extends State<_DiagnosticLogSection> {
             child: Text(_progress!, style: TextStyle(color: palette.labelText)),
           ),
         ],
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-          child: Text(
-            '日志仅保存在本机，不会自动上传。',
-            style: TextStyle(color: palette.labelText, fontSize: 12),
-          ),
-        ),
+        const _SectionNote('日志仅保存在本机，不会自动上传。'),
       ],
     );
   }
@@ -1076,74 +1074,32 @@ class _SettingsActionRow extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return ListTile(
-      enabled: enabled,
-      leading: Icon(icon, color: enabled ? palette.accent : palette.hint),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: enabled ? onTap : null,
-    );
-  }
+  Widget build(BuildContext context) => MiuixArrowPreference(
+    title: title,
+    summary: subtitle,
+    insideMargin: _settingsRowMargin,
+    enabled: enabled,
+    startAction: _SettingsRowIcon(icon, enabled: enabled),
+    onClick: enabled ? onTap : null,
+  );
 }
 
-/// 单选行：文字 + 选中时右侧对勾。
-class _OptionRow extends StatelessWidget {
-  const _OptionRow({
-    super.key,
-    required this.label,
-    required this.selected,
-    required this.showDivider,
-    required this.onTap,
-  });
+/// 设置行左侧的功能图标，禁用时置灰。
+class _SettingsRowIcon extends StatelessWidget {
+  const _SettingsRowIcon(this.icon, {required this.enabled});
 
-  final String label;
-  final bool selected;
-  final bool showDivider;
-  final VoidCallback onTap;
+  final IconData icon;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    return Semantics(
-      inMutuallyExclusiveGroup: true,
-      selected: selected,
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          color: palette.titleText,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                    if (selected)
-                      Icon(Icons.check, color: palette.accent, size: 20),
-                  ],
-                ),
-              ),
-            ),
-            if (showDivider)
-              Divider(height: 1, indent: 16, color: palette.rowDivider),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: 12),
+      child: Icon(
+        icon,
+        size: 24,
+        color: enabled ? palette.accent : palette.hint,
       ),
     );
   }
