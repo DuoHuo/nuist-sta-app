@@ -6671,8 +6671,10 @@ class TimetableController extends ChangeNotifier {
   /// 远程手动同步（周课表顶栏用，不受节流限制）。未绑定返回 false（页面跳转登录）。
   Future<bool> manualSync() async {
     final sync = refreshPuCalendar;
-    final (started, _) = await (
-      _trigger(armOfflineRetry: false),
+    final (started, puUpdated) = await (
+      isImportedSchedule
+          ? Future.value(false)
+          : _trigger(armOfflineRetry: false),
       sync != null && _isPrimaryHost
           ? SilentRefresh.run(
               'pu.timetable',
@@ -6682,7 +6684,7 @@ class TimetableController extends ChangeNotifier {
             )
           : Future.value(false),
     ).wait;
-    return started;
+    return started || puUpdated;
   }
 
   Future<void> _setOverrides(
