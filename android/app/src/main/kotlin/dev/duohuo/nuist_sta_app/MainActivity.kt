@@ -65,6 +65,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // 串行后台队列只接收 Dart 已清洗的摘要，避免 Logcat 切片输出占用 UI 线程。
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "nuist/build_info").setMethodCallHandler { call, result ->
+            if (call.method == "commitLabel") result.success(BuildConfig.COMMIT_LABEL)
+            else result.notImplemented()
+        }
         MethodChannel(messenger, "nuist/pu_site").setMethodCallHandler { call, result ->
             if (call.method != "clear") {
                 result.notImplemented()
