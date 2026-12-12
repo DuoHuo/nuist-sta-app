@@ -51,6 +51,7 @@ Future<void> showTimetableChangeAlert(
   try {
     sheetResult = await showAppModalBottomSheet<Object?>(
       context: context,
+      enablePredictiveBackScale: true,
       isScrollControlled: true,
       routeSettings: const RouteSettings(name: kTimetableChangeAlertRouteName),
       backgroundColor: TimetableTheme.colorsOf(context).surface,

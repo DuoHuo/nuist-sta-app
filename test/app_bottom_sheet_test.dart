@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
+import 'package:nuist_sta_app/core/predictive_back_setting.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/core/ui/app_bottom_sheet.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -55,6 +56,7 @@ void main() {
                 onPressed: () {
                   showAppModalBottomSheet<String>(
                     context: context,
+                    enablePredictiveBackScale: true,
                     builder: (_) => const Padding(
                       padding: EdgeInsets.all(16),
                       child: Column(
@@ -126,6 +128,53 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
+  testWidgets('设置里关闭预测性返回后，弹层与页面均不接手手势，松手直接返回', (tester) async {
+    AppPredictiveBack.instance.value = false;
+    addTearDown(() => AppPredictiveBack.instance.value = true);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appLightTheme(predictiveBack: false),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => Scaffold(
+                    body: TextButton(
+                      onPressed: () => showAppModalBottomSheet<void>(
+                        context: context,
+                        enablePredictiveBackScale: true,
+                        builder: (_) =>
+                            const SizedBox(height: 160, child: Text('普通弹层')),
+                      ),
+                      child: const Text('打开弹层'),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('进入详情'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('进入详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('打开弹层'));
+    await tester.pumpAndSettle();
+
+    expect(await _backGesture(tester, 'startBackGesture'), isFalse);
+    await _backGesture(tester, 'commitBackGesture');
+    expect(find.text('普通弹层'), findsNothing);
+    expect(find.text('打开弹层'), findsOneWidget);
+
+    expect(await _backGesture(tester, 'startBackGesture'), isFalse);
+    await _backGesture(tester, 'commitBackGesture');
+    expect(find.text('打开弹层'), findsNothing);
+    expect(find.text('进入详情'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('底部弹层内部 PopScope(canPop: false) 时不接手缩放，保留拦截回调', (tester) async {
     var intercepted = 0;
     await tester.pumpWidget(
@@ -137,6 +186,7 @@ void main() {
               onPressed: () {
                 showAppModalBottomSheet<void>(
                   context: context,
+                  enablePredictiveBackScale: true,
                   builder: (_) => PopScope(
                     canPop: false,
                     onPopInvokedWithResult: (didPop, _) {
@@ -227,6 +277,7 @@ void main() {
                 onPressed: () {
                   showAppModalBottomSheet<void>(
                     context: context,
+                    enablePredictiveBackScale: true,
                     useRootNavigator: false,
                     builder: (_) =>
                         const SizedBox(height: 160, child: Text('右栏弹层')),

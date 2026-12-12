@@ -16,12 +16,13 @@ import '../../../core/logging/app_log.dart';
 import '../../../core/logging/log_export_service.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import '../../../core/logging/log_store.dart';
+import '../../../core/predictive_back_setting.dart';
 import '../../../core/privacy/privacy_consent.dart';
 import '../../../core/privacy/privacy_consent_dialog.dart';
 import '../../../core/theme_mode.dart';
 import 'app_icon_controller.dart';
 
-/// App 级设置页：外观模式、应用图标，以及本地诊断日志的导出、详细模式与清理。
+/// App 级设置页：外观模式、预测性返回、应用图标，以及本地诊断日志的导出、详细模式与清理。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, this.showAppIconEntry});
 
@@ -38,9 +39,11 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final modes = themeModeLabels.entries.toList();
-    final showAppIcon =
-        showAppIconEntry ??
-        (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final showAppIcon = showAppIconEntry ?? isAndroid;
+    // 预测性返回只在 Android 生效，其他平台不显示开关。
+    final showPredictiveBack = isAndroid;
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
@@ -88,6 +91,40 @@ class SettingsPage extends StatelessWidget {
               style: TextStyle(color: palette.labelText, fontSize: 12),
             ),
           ),
+          if (showPredictiveBack) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  '返回手势',
+                  style: TextStyle(color: palette.labelText, fontSize: 13),
+                ),
+              ),
+            ),
+            Material(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: AppPredictiveBack.instance,
+                builder: (context, enabled, _) => SwitchListTile(
+                  key: const Key('settings_predictive_back'),
+                  contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+                  title: const Text('预测性返回动画'),
+                  value: enabled,
+                  onChanged: AppPredictiveBack.instance.set,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+              child: Text(
+                '开启后，侧滑返回时页面会跟随手指预览上一页；关闭后松手直接返回。',
+                style: TextStyle(color: palette.labelText, fontSize: 12),
+              ),
+            ),
+          ],
           if (showAppIcon) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),

@@ -6,21 +6,27 @@ import 'app.dart';
 import 'core/auth/portal_http.dart';
 import 'core/config/campus_config.dart';
 import 'core/logging/app_log.dart';
+import 'core/predictive_back_setting.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
 import 'shell/profile/about/native_licenses.dart';
 
-/// 首帧前并行预加载手动明暗设置、隐私政策选择与系统栏全面屏配置，
+/// 首帧前并行预加载手动明暗设置、预测性返回开关、隐私政策选择与系统栏全面屏配置，
 /// 各自独立限时放行、互不拖累。
 @visibleForTesting
 Future<void> preloadBeforeFirstFrame({
   Future<void> Function()? loadThemeMode,
+  Future<void> Function()? loadPredictiveBack,
   Future<void> Function()? loadPrivacyConsent,
   Future<void> Function()? initializeSystemBars,
   Duration timeout = const Duration(milliseconds: 300),
 }) => Future.wait<void>([
   (loadThemeMode ?? AppThemeMode.instance.load)().timeout(
+    timeout,
+    onTimeout: () {},
+  ),
+  (loadPredictiveBack ?? AppPredictiveBack.instance.load)().timeout(
     timeout,
     onTimeout: () {},
   ),

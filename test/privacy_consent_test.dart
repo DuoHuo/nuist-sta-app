@@ -271,6 +271,7 @@ void main() {
       );
       final entry = find.byKey(const Key('settings_privacy_consent'));
       await tester.scrollUntilVisible(entry, 200);
+      await tester.pumpAndSettle();
       expect(find.text('撤回隐私政策同意'), findsOneWidget);
       await tester.tap(entry);
       await tester.pumpAndSettle();

@@ -71,7 +71,7 @@ lib/
 
 `AppPaneLayout` 只按扣除安全区后的逻辑宽度判断，不看机型或横竖屏。宽度达到 656 dp 起左右分栏（左首页、右学习，每栏至少 320 dp，中间间距 16 dp）；折叠屏有竖向铰链且两侧都够宽时分居两侧，展开后的平面折痕不裁剪窗口。「我的」页及其详情始终占满全屏。三个分支固定在同一个 `Stack` 里，切换宽窄时只改布局和显隐，不重建路由树，滚动位置和表单输入都会保留。
 
-Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback="true"`）和 `lib/core/theme.dart`（`PredictiveBackPageTransitionsBuilder`）全局开启。写页面时注意两点：
+Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback="true"`）和 `lib/core/theme.dart`（`PredictiveBackPageTransitionsBuilder`）全局开启。用户可在「我的 → 设置 → 返回手势」关闭（`lib/core/predictive_back_setting.dart` 的 `AppPredictiveBack`），关闭后页面换成同款普通转场、弹层不再跟手，松手按普通系统返回处理，返回拦截与顺序不变；系统层的返回桌面预览由 Manifest 决定，不受此开关影响。底部弹层默认不接入预测性返回，需要跟手缩放的弹层向 `showAppModalBottomSheet` 显式传 `enablePredictiveBackScale: true`。写页面时注意两点：
 
 - 在 Android 上不要为全屏表单设置 `fullscreenDialog: true`，否则会禁用预测性返回手势；如需关闭按钮直接在顶栏配置即可，iOS 的模态语义按平台单独处理。
 - 需要拦截返回时用 `PopScope`，提前用状态算好 `canPop`（比如有未保存内容、正在写入、网页有历史、地图开着选中面板），条件消失就立刻放开；不要用已废弃的 `WillPopScope`，也不要一直把 `canPop` 设为 `false`。

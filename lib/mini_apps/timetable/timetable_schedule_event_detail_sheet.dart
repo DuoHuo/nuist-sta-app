@@ -82,7 +82,6 @@ Future<void> showScheduleEventDetailSheet(
   return showAppModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    enablePredictiveBackScale: false,
     backgroundColor: Colors.transparent,
     constraints: const BoxConstraints(maxWidth: 560),
     builder: (_) => detail,

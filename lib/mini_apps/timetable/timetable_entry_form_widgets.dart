@@ -772,7 +772,6 @@ Future<DateTime?> showScheduleDatePickerSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    enablePredictiveBackScale: false,
     backgroundColor: Colors.transparent,
     constraints: const BoxConstraints(maxWidth: 520),
     builder: (sheetContext) {
@@ -829,7 +828,6 @@ Future<TimeOfDayMinutes?> showScheduleTimePickerSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    enablePredictiveBackScale: false,
     backgroundColor: Colors.transparent,
     constraints: const BoxConstraints(maxWidth: 440),
     builder: (_) => _ScheduleTimePickerSheet(title: title, initial: initial),
@@ -997,7 +995,6 @@ Future<CourseSlotEditorResult?> showCourseSlotEditorSheet(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  enablePredictiveBackScale: false,
   backgroundColor: Colors.transparent,
   constraints: const BoxConstraints(maxWidth: 540),
   builder: (_) => _CourseSlotEditorSheet(

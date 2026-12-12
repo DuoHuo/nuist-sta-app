@@ -24,7 +24,6 @@ Future<List<int>?> showCourseWeeksSheet(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
-  enablePredictiveBackScale: false,
   backgroundColor: Colors.transparent,
   constraints: const BoxConstraints(maxWidth: 500),
   builder: (_) => _CourseWeeksSheet(totalWeeks: totalWeeks, initial: initial),
@@ -105,7 +104,6 @@ Future<bool> confirmCourseWeekChange(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    enablePredictiveBackScale: false,
     backgroundColor: Colors.transparent,
     constraints: const BoxConstraints(maxWidth: 500),
     builder: (context) => _SheetFrame(

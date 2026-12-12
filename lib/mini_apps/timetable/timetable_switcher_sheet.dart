@@ -28,6 +28,7 @@ Future<void> showTimetableSwitcherSheet(
   final host = controller ?? TimetableController.instance;
   return showAppModalBottomSheet<void>(
     context: context,
+    enablePredictiveBackScale: true,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black38,

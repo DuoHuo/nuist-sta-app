@@ -4,15 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../navigation/app_navigation.dart';
+import '../predictive_back_setting.dart';
 
 const double _kDefaultScrollControlDisabledMaxHeightRatio = 9.0 / 16.0;
 
 /// 显示模态底部弹层。
 ///
 /// 参数与 [showModalBottomSheet] 保持一致，内部使用 [AppModalBottomSheetRoute]。
-/// [enablePredictiveBackScale] 为 `true`（默认）时，在 Android 预测性返回推进阶段
-/// 对弹层卡片做跟手缩放反馈；设为 `false` 时不接入预测性返回手势（`startBackGesture`
-/// 返回 `false`），按普通系统返回直接关闭弹层。
+/// [enablePredictiveBackScale] 默认 `false`：不接入预测性返回手势（`startBackGesture`
+/// 返回 `false`），按普通系统返回直接关闭弹层。需要跟手反馈的弹层显式传 `true`，
+/// 在 Android 预测性返回推进阶段对弹层卡片做跟手缩放；用户在设置里关闭预测性返回
+/// （[AppPredictiveBack]）时同样不接入。
 Future<T?> showAppModalBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -36,7 +38,7 @@ Future<T?> showAppModalBottomSheet<T>({
   Offset? anchorPoint,
   AnimationStyle? sheetAnimationStyle,
   bool? requestFocus,
-  bool enablePredictiveBackScale = true,
+  bool enablePredictiveBackScale = false,
 }) {
   assert(debugCheckHasMediaQuery(context));
   assert(debugCheckHasMaterialLocalizations(context));
@@ -102,7 +104,7 @@ class AppModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.useSafeArea = false,
     super.sheetAnimationStyle,
     super.requestFocus,
-    this.enablePredictiveBackScale = true,
+    this.enablePredictiveBackScale = false,
   });
 
   /// 是否在预测性返回推进阶段执行卡片缩放反馈。
@@ -166,7 +168,8 @@ class _PredictiveBackSheetFeedbackState
   bool handleStartBackGesture(PredictiveBackEvent backEvent) {
     final route = widget.route;
     final navigator = route.navigator;
-    if (backEvent.isButtonEvent ||
+    if (!AppPredictiveBack.instance.value ||
+        backEvent.isButtonEvent ||
         navigator == null ||
         !route.isCurrent ||
         !route.isDismissible ||

@@ -18,6 +18,7 @@ import 'core/privacy/privacy_consent_dialog.dart';
 import 'core/navigation/app_navigation.dart';
 import 'core/refresh/silent_refresh.dart';
 import 'core/schedule/weekly_classes.dart';
+import 'core/predictive_back_setting.dart';
 import 'core/theme.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
@@ -140,6 +141,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     WeeklyClasses.source ??= const TimetableWeeklyClasses();
     StudentAcademics.source ??= StudentInfoAcademicSource.instance;
     AppThemeMode.instance.load();
+    AppPredictiveBack.instance.load();
     PrivacyConsent.openPolicy = (context) => Navigator.of(
       context,
       rootNavigator: true,
@@ -456,15 +458,20 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    // 明暗模式由「我的 → 设置」选择，默认跟随系统。
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: AppThemeMode.instance,
-      builder: (context, themeMode, _) => MaterialApp.router(
+    // 明暗模式与预测性返回由「我的 → 设置」选择，默认跟随系统、开启预测性返回。
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AppThemeMode.instance,
+        AppPredictiveBack.instance,
+      ]),
+      builder: (context, _) => MaterialApp.router(
         title: kAppName,
         scaffoldMessengerKey: _messengerKey,
-        theme: appLightTheme(),
-        darkTheme: appDarkTheme(),
-        themeMode: themeMode,
+        theme: appLightTheme(predictiveBack: AppPredictiveBack.instance.value),
+        darkTheme: appDarkTheme(
+          predictiveBack: AppPredictiveBack.instance.value,
+        ),
+        themeMode: AppThemeMode.instance.value,
         routerConfig: _router,
         // 课表同步时机：冷启动（远程）/ 回前台（本地）/ 网络恢复（远程）。
         // 系统栏默认样式随当前主题明暗；AppBar 和个别页面在其上覆盖自身区域。

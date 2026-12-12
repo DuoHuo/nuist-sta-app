@@ -937,6 +937,7 @@ class _CampusMapPageState extends State<CampusMapPage>
     } else {
       request = await showAppModalBottomSheet<CampusRouteRequest>(
         context: context,
+        enablePredictiveBackScale: true,
         isScrollControlled: true,
         backgroundColor: colors.surface,
         shape: const RoundedRectangleBorder(
@@ -2073,6 +2074,7 @@ class _CampusMapPageState extends State<CampusMapPage>
   Future<void> _showLayers() async {
     await showAppModalBottomSheet<void>(
       context: context,
+      enablePredictiveBackScale: true,
       backgroundColor: colors.surface,
       showDragHandle: true,
       builder: (context) {
