@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:nuist_sta_app/app.dart';
-import 'package:nuist_sta_app/core/colors.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_sheet.dart';
@@ -200,10 +199,8 @@ void main() {
         .pageTransitionsTheme
         .builders[TargetPlatform.android];
     expect(builder, isA<PredictiveBackPageTransitionsBuilder>());
-    expect(
-      (builder! as PredictiveBackPageTransitionsBuilder).fallbackColor,
-      AppPalette.of(context).pageBg,
-    );
+    // 默认转场速度为「优雅」。
+    expect(builder!.transitionDuration, Durations.extralong1);
     Future<void> gesture(String method, {double progress = 0}) async {
       ByteData? response;
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(

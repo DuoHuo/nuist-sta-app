@@ -200,7 +200,11 @@ class _PredictiveBackSheetFeedbackState
   void handleCancelBackGesture() {
     if (!_previewing) return;
     _previewing = false;
-    _progress.animateBack(0.0, curve: Curves.easeOutCubic);
+    _progress.animateBack(
+      0.0,
+      duration: AppBackAnimationSpeed.instance.value.sheetCancelDuration,
+      curve: Curves.easeOutCubic,
+    );
   }
 
   @override

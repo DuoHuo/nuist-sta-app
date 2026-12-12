@@ -12,12 +12,13 @@ import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
 import 'shell/profile/about/native_licenses.dart';
 
-/// 首帧前并行预加载手动明暗设置、预测性返回开关、隐私政策选择与系统栏全面屏配置，
+/// 首帧前并行预加载手动明暗设置、预测性返回开关与转场速度、隐私政策选择与系统栏全面屏配置，
 /// 各自独立限时放行、互不拖累。
 @visibleForTesting
 Future<void> preloadBeforeFirstFrame({
   Future<void> Function()? loadThemeMode,
   Future<void> Function()? loadPredictiveBack,
+  Future<void> Function()? loadBackAnimationSpeed,
   Future<void> Function()? loadPrivacyConsent,
   Future<void> Function()? initializeSystemBars,
   Duration timeout = const Duration(milliseconds: 300),
@@ -27,6 +28,10 @@ Future<void> preloadBeforeFirstFrame({
     onTimeout: () {},
   ),
   (loadPredictiveBack ?? AppPredictiveBack.instance.load)().timeout(
+    timeout,
+    onTimeout: () {},
+  ),
+  (loadBackAnimationSpeed ?? AppBackAnimationSpeed.instance.load)().timeout(
     timeout,
     onTimeout: () {},
   ),

@@ -142,6 +142,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     StudentAcademics.source ??= StudentInfoAcademicSource.instance;
     AppThemeMode.instance.load();
     AppPredictiveBack.instance.load();
+    AppBackAnimationSpeed.instance.load();
     PrivacyConsent.openPolicy = (context) => Navigator.of(
       context,
       rootNavigator: true,
@@ -458,18 +459,24 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    // 明暗模式与预测性返回由「我的 → 设置」选择，默认跟随系统、开启预测性返回。
+    // 明暗模式、预测性返回与转场速度由「我的 → 设置」选择，
+    // 默认跟随系统、开启预测性返回、速度为「优雅」。
     return ListenableBuilder(
       listenable: Listenable.merge([
         AppThemeMode.instance,
         AppPredictiveBack.instance,
+        AppBackAnimationSpeed.instance,
       ]),
       builder: (context, _) => MaterialApp.router(
         title: kAppName,
         scaffoldMessengerKey: _messengerKey,
-        theme: appLightTheme(predictiveBack: AppPredictiveBack.instance.value),
+        theme: appLightTheme(
+          predictiveBack: AppPredictiveBack.instance.value,
+          transitionDuration: AppBackAnimationSpeed.instance.value.duration,
+        ),
         darkTheme: appDarkTheme(
           predictiveBack: AppPredictiveBack.instance.value,
+          transitionDuration: AppBackAnimationSpeed.instance.value.duration,
         ),
         themeMode: AppThemeMode.instance.value,
         routerConfig: _router,

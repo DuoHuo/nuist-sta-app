@@ -75,16 +75,12 @@ class _AppPageBasedRoute<T> extends PageRoute<T>
       _page.directLaunch ? Duration.zero : super.transitionDuration;
 
   @override
-  Duration get reverseTransitionDuration => _page.directLaunch
-      ? const Duration(milliseconds: 300)
-      : super.reverseTransitionDuration;
-
-  @override
   TickerFuture didPush() {
     final result = super.didPush();
     if (_page.directLaunch) {
       // 入场已完成（transitionDuration 为 zero），将 controller.duration
       // 恢复为标准转场时长，确保后续取消预测性返回手势时平滑回弹。
+      // 返回时长不单独覆盖，与普通页面一样跟随「动画速率」。
       controller?.duration = super.transitionDuration;
     }
     return result;

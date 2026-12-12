@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import 'app_directories.dart';
 import 'logging/app_log.dart';
@@ -58,6 +58,94 @@ class AppPredictiveBack extends ValueNotifier<bool> {
     if (file == null) return;
     try {
       await file.writeAsString(enabled ? 'on' : 'off', flush: true);
+    } catch (error, stackTrace) {
+      _log.warning('save_failed', error: error, stackTrace: stackTrace);
+    }
+  }
+}
+
+/// 页面转场速度，时长取自 Material 3 的时长令牌（Flutter [Durations]）。
+///
+/// 页面进入、返回、手势松手后的收尾与取消回弹都按 [duration] 播放，系统入口直接打开的
+/// 页面返回时同样如此；底部弹层取消返回手势后的回弹按 [sheetCancelDuration]。
+/// 预测性返回开关不影响它。
+enum BackAnimationSpeed {
+  /// 页面 700ms（`extralong1`）；弹层回弹 350ms（`medium3`）。
+  graceful('优雅', Durations.extralong1, Durations.medium3),
+
+  /// 页面 600ms（`long4`）；弹层回弹 300ms（`medium2`）。
+  balanced('均衡', Durations.long4, Durations.medium2),
+
+  /// 页面 200ms（`short4`）；弹层回弹 100ms（`short2`）。
+  swift('快速', Durations.short4, Durations.short2);
+
+  const BackAnimationSpeed(this.label, this.duration, this.sheetCancelDuration);
+
+  final String label;
+
+  /// 页面转场时长。
+  final Duration duration;
+
+  /// 底部弹层取消返回手势后回弹到原尺寸的时长。
+  final Duration sheetCancelDuration;
+}
+
+/// 页面转场速度选择，默认 [BackAnimationSpeed.graceful]。
+///
+/// 全局单例，[NuistApp] 监听它更新页面转场时长。选择存在应用支持目录的
+/// `settings/back_animation_speed`，内容就是 [BackAnimationSpeed.name]。
+class AppBackAnimationSpeed extends ValueNotifier<BackAnimationSpeed> {
+  AppBackAnimationSpeed._() : super(BackAnimationSpeed.graceful);
+
+  static final instance = AppBackAnimationSpeed._();
+  static final _log = AppLog.logger('core.back_animation_speed');
+
+  static const _fileName = 'back_animation_speed';
+
+  static Future<File?> _file() async {
+    try {
+      final base = await AppDirectories.applicationSupport();
+      final dir = Directory('${base.path}${Platform.pathSeparator}settings');
+      if (!await dir.exists()) await dir.create(recursive: true);
+      return File('${dir.path}${Platform.pathSeparator}$_fileName');
+    } catch (error) {
+      _log.debug(
+        'storage.unavailable',
+        fields: {'error_type': error.runtimeType.toString()},
+      );
+      // widget 测试等没有平台通道的环境，退化成「没有存储」。
+      return null;
+    }
+  }
+
+  Future<void>? _loading;
+
+  /// 冷启动读一次本地选择；读不到保持默认。重复调用共用同一次读取。
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
+    final file = await _file();
+    if (file == null || !await file.exists()) return;
+    try {
+      final name = (await file.readAsString()).trim();
+      value = BackAnimationSpeed.values.firstWhere(
+        (s) => s.name == name,
+        orElse: () => BackAnimationSpeed.graceful,
+      );
+    } catch (error, stackTrace) {
+      _log.warning('load_failed', error: error, stackTrace: stackTrace);
+      // 文件损坏就当没选过。
+    }
+  }
+
+  /// 切换并落盘。界面先变，写盘失败不回滚。
+  Future<void> set(BackAnimationSpeed speed) async {
+    if (speed == value) return;
+    value = speed;
+    final file = await _file();
+    if (file == null) return;
+    try {
+      await file.writeAsString(speed.name, flush: true);
     } catch (error, stackTrace) {
       _log.warning('save_failed', error: error, stackTrace: stackTrace);
     }

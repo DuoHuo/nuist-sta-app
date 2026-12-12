@@ -3,35 +3,55 @@ import 'package:flutter/material.dart';
 import 'app_snack_bar.dart';
 import 'colors.dart';
 
-/// 浅色主题。[predictiveBack] 见 [_buildTheme]。
-ThemeData appLightTheme({bool predictiveBack = true}) =>
-    _buildTheme(Brightness.light, predictiveBack: predictiveBack);
+/// 浅色主题。[predictiveBack]、[transitionDuration] 见 [_buildTheme]。
+ThemeData appLightTheme({
+  bool predictiveBack = true,
+  Duration transitionDuration = Durations.extralong1,
+}) => _buildTheme(
+  Brightness.light,
+  predictiveBack: predictiveBack,
+  transitionDuration: transitionDuration,
+);
 
-/// 深色主题。[predictiveBack] 见 [_buildTheme]。
-ThemeData appDarkTheme({bool predictiveBack = true}) =>
-    _buildTheme(Brightness.dark, predictiveBack: predictiveBack);
+/// 深色主题。[predictiveBack]、[transitionDuration] 见 [_buildTheme]。
+ThemeData appDarkTheme({
+  bool predictiveBack = true,
+  Duration transitionDuration = Durations.extralong1,
+}) => _buildTheme(
+  Brightness.dark,
+  predictiveBack: predictiveBack,
+  transitionDuration: transitionDuration,
+);
 
 /// 按明暗构造主题。
 ///
 /// 两套主题只有色板不同，结构保持一致，避免明暗下控件尺寸、圆角出现差异。
 /// 色板挂在 `extensions` 上，业务代码用 [AppPalette.of] 取。
 /// [predictiveBack] 为 `false` 时 Android 页面只保留普通进出转场，返回手势不再跟手。
-ThemeData _buildTheme(Brightness brightness, {required bool predictiveBack}) {
+/// [transitionDuration] 是 Android 页面进出与返回的转场时长，见 `AppBackAnimationSpeed`。
+ThemeData _buildTheme(
+  Brightness brightness, {
+  required bool predictiveBack,
+  required Duration transitionDuration,
+}) {
   final palette = AppPalette.forBrightness(brightness);
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
-    // Android 默认全局启用预测性返回，覆盖 go_router 与直接 push 的 Material 路由。
-    // 关闭时换成预测性返回在非手势导航下使用的同款转场，进出页观感不变。
+    // Android 全局使用 Flutter 内置的 Material 转场，覆盖 go_router 与直接 push 的
+    // Material 路由；默认接入预测性返回手势跟手，关闭时换成预测性返回在非手势导航下
+    // 使用的同款转场，进出页观感不变。两者时长都按 [transitionDuration]。
     // 明暗主题共用配置，其余平台沿用 Flutter 默认转场。
     pageTransitionsTheme: PageTransitionsTheme(
       builders: {
         ...const PageTransitionsTheme().builders,
         TargetPlatform.android: predictiveBack
-            ? PredictiveBackPageTransitionsBuilder(
+            ? _PredictiveBackTransitions(
+                duration: transitionDuration,
                 fallbackColor: palette.pageBg,
               )
-            : FadeForwardsPageTransitionsBuilder(
+            : _FadeForwardsTransitions(
+                duration: transitionDuration,
                 backgroundColor: palette.pageBg,
               ),
       },
@@ -83,4 +103,30 @@ ThemeData _buildTheme(Brightness brightness, {required bool predictiveBack}) {
     ),
     extensions: <ThemeExtension<dynamic>>[palette],
   );
+}
+
+/// 时长可调的 [PredictiveBackPageTransitionsBuilder]，动画本身沿用 Flutter 内置实现。
+class _PredictiveBackTransitions extends PredictiveBackPageTransitionsBuilder {
+  const _PredictiveBackTransitions({
+    required this.duration,
+    super.fallbackColor,
+  });
+
+  final Duration duration;
+
+  @override
+  Duration get transitionDuration => duration;
+}
+
+/// 时长可调的 [FadeForwardsPageTransitionsBuilder]，动画本身沿用 Flutter 内置实现。
+class _FadeForwardsTransitions extends FadeForwardsPageTransitionsBuilder {
+  const _FadeForwardsTransitions({
+    required this.duration,
+    super.backgroundColor,
+  });
+
+  final Duration duration;
+
+  @override
+  Duration get transitionDuration => duration;
 }

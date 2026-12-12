@@ -124,6 +124,36 @@ class SettingsPage extends StatelessWidget {
                 style: TextStyle(color: palette.labelText, fontSize: 12),
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 20, 4, 6),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  '动画速率',
+                  style: TextStyle(color: palette.labelText, fontSize: 13),
+                ),
+              ),
+            ),
+            Material(
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: ValueListenableBuilder<BackAnimationSpeed>(
+                valueListenable: AppBackAnimationSpeed.instance,
+                builder: (context, current, _) => Column(
+                  children: [
+                    for (final speed in BackAnimationSpeed.values)
+                      _OptionRow(
+                        key: Key('settings_back_speed_${speed.name}'),
+                        label: speed.label,
+                        selected: speed == current,
+                        showDivider: speed != BackAnimationSpeed.values.last,
+                        onTap: () => AppBackAnimationSpeed.instance.set(speed),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ],
           if (showAppIcon) ...[
             Padding(
