@@ -1,7 +1,8 @@
 allprojects {
     repositories {
-        google()
-        mavenCentral()
+        // 引擎构件由 Flutter 插件配置的仓库提供，避免向公共仓库请求后触发限流。
+        google { content { excludeGroup("io.flutter") } }
+        mavenCentral { content { excludeGroup("io.flutter") } }
     }
 }
 

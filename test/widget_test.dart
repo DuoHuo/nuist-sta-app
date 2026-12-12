@@ -44,11 +44,19 @@ void main() {
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
     expect(find.text('学习通作业'), findsOneWidget);
-    expect(find.byType(AppGridItem), findsNWidgets(10));
+    expect(find.text('第二课堂 PU'), findsOneWidget);
+    expect(find.byType(AppGridItem), findsNWidgets(11));
 
     await tester.tap(find.text('学习'));
     await tester.pumpAndSettle();
-    for (final label in const ['本学期', '学业概览', '成绩查询', '双创学分', '劳动积分']) {
+    for (final label in const [
+      '本学期',
+      '学业概览',
+      '成绩查询',
+      '双创学分',
+      '劳动积分',
+      '第二课堂 PU',
+    ]) {
       expect(find.text(label), findsOneWidget);
     }
 

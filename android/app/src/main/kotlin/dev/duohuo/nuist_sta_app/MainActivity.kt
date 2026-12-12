@@ -65,6 +65,21 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // 串行后台队列只接收 Dart 已清洗的摘要，避免 Logcat 切片输出占用 UI 线程。
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "nuist/build_info").setMethodCallHandler { call, result ->
+            if (call.method == "commitLabel") result.success(BuildConfig.COMMIT_LABEL)
+            else result.notImplemented()
+        }
+        MethodChannel(messenger, "nuist/pu_site").setMethodCallHandler { call, result ->
+            if (call.method != "clear") {
+                result.notImplemented()
+            } else if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DELETE_BROWSING_DATA)) {
+                androidx.webkit.WebStorageCompat.deleteBrowsingDataForSite(
+                    android.webkit.WebStorage.getInstance(), "pocketuni.net"
+                ) { result.success(null) }
+            } else {
+                result.error("unsupported", "当前系统 WebView 不支持按站点清理，请更新 Android System WebView", null)
+            }
+        }
         MethodChannel(
             messenger,
             "nuist/diagnostic_logging",

@@ -4,6 +4,8 @@
 // 全部为虚构数据（「测试课甲」「张老师」「测试楼 A101」），不读真实样例。
 import 'dart:io';
 
+import 'package:nuist_sta_app/core/schedule/pu_calendar.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -175,6 +177,56 @@ Finder _eventCell(String title) =>
     find.widgetWithText(ScheduleEventCell, title);
 
 void main() {
+  test('PU 同步逐字段处理本地编辑，隐藏和取消只影响课表展示', () async {
+    PuCalendarEntry entry(String title, String address) => (
+      id: 7,
+      title: title,
+      address: address,
+      start: DateTime(2030, 5, 1, 9),
+      end: DateTime(2030, 5, 1, 11),
+    );
+    addTearDown(() async {
+      puCalendar.value = const [];
+      await _c.flushPuEvents();
+    });
+    puCalendar.value = [entry('讲座', '甲楼')];
+    final raw = _c.scheduleEvents.singleWhere(
+      (e) => e.source == ScheduleSource.pu,
+    );
+    await _c.flushPuEvents();
+    expect(
+      (await ScheduleStore.readEvents())
+          .singleWhere((e) => e.id == raw.id)
+          .source,
+      ScheduleSource.pu,
+    );
+    expect(
+      await _c.updateScheduleEvent(raw.copyWith(title: '我的讲座', note: '带笔')),
+      isTrue,
+    );
+    puCalendar.value = [entry('讲座', '乙楼')];
+    expect(_c.scheduleEventById(raw.id)!.title, '我的讲座');
+    expect(_c.scheduleEventById(raw.id)!.location, '乙楼');
+    puCalendar.value = [entry('专题讲座', '乙楼')];
+    expect(_c.scheduleEventById(raw.id)!.title, '专题讲座');
+    expect(_c.scheduleEventById(raw.id)!.note, '带笔');
+    expect(await _c.deleteScheduleEvent(raw.id), isTrue);
+    puCalendar.value = [entry('专题讲座', '丙楼')];
+    expect(_c.scheduleEventById(raw.id), isNull);
+    expect(puCalendar.value.single.id, 7);
+    puCalendar.value = const [];
+    puCalendar.value = [entry('新报名', '甲楼')];
+    expect(_c.scheduleEventById(raw.id)!.note, '来自第二课堂 PU');
+    puCalendar.value = const [];
+    expect(_c.scheduleEventById(raw.id), isNull);
+    await _c.flushPuEvents();
+    expect(
+      (await ScheduleStore.readEvents()).where(
+        (e) => e.source == ScheduleSource.pu,
+      ),
+      isEmpty,
+    );
+  });
   late Directory tmp;
   final origClock = TimetableController.clock;
   final origBinding = TimetableController.bindingCheck;

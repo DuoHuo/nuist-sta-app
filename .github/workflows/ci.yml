@@ -164,6 +164,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -235,9 +237,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build debug APK
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           BASE_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)"
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          SHORT_SHA="$(git rev-parse --short=7 "${PR_HEAD_SHA:-HEAD}")"
           test -n "$BASE_VERSION"
           flutter build apk --debug --target-platform android-arm64 \
             --build-name="${BASE_VERSION}+${SHORT_SHA}" --dart-define=APP_CHANNEL=ci

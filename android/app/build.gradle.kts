@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import java.net.URI
 import java.util.zip.ZipFile
@@ -22,6 +23,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {
@@ -61,6 +63,15 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // 从本次构建的检出版本读取；Gradle 配置缓存也会跟踪命令输出。
+        val revision = providers.environmentVariable("PR_HEAD_SHA").orNull?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "HEAD"
+        val commitLabel = providers.exec {
+            workingDir(rootDir.parentFile)
+            commandLine("git", "-c", "i18n.logOutputEncoding=UTF-8", "log", "-1", "--abbrev=7", "--format=%h %s", revision, "--")
+            isIgnoreExitValue = true
+        }.standardOutput.asBytes.map { it.toString(Charsets.UTF_8).trimEnd() }
+        buildConfigField("String", "COMMIT_LABEL", JsonOutput.toJson(commitLabel.get()))
 
         ndk {
             // 清空 Flutter Gradle Plugin 默认注入的三个架构

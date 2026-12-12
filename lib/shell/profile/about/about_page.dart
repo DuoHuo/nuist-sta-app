@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../core/app_snack_bar.dart';
@@ -58,6 +59,7 @@ class _AboutPageState extends State<AboutPage> {
       widget.contributors ?? ContributorController();
   late final bool _ownsController = widget.contributors == null;
   String? _version;
+  String? _commitLabel;
   int _versionTapCount = 0;
   Timer? _versionTapReset;
   bool _checkingUpdate = false;
@@ -72,6 +74,7 @@ class _AboutPageState extends State<AboutPage> {
       _controller.load();
     }
     _loadVersion();
+    _loadCommitLabel();
     unawaited(_updates.ensureStarted());
   }
 
@@ -85,6 +88,20 @@ class _AboutPageState extends State<AboutPage> {
       }
     } catch (_) {
       // 没有平台通道时不显示版本号。
+    }
+  }
+
+  Future<void> _loadCommitLabel() async {
+    try {
+      final label = await const MethodChannel('nuist/build_info')
+          .invokeMethod<String>('commitLabel');
+      if (mounted && label != null && label.isNotEmpty) {
+        setState(() => _commitLabel = label);
+      }
+    } on MissingPluginException {
+      // 仅 APK 提供构建提交信息。
+    } on PlatformException {
+      // 版本号仍独立展示。
     }
   }
 
@@ -209,6 +226,12 @@ class _AboutPageState extends State<AboutPage> {
               ),
             ),
           ),
+          if (_commitLabel case final label?)
+            Text(
+              '构建提交　$label',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: palette.labelText, fontSize: 13),
+            ),
           const SizedBox(height: 24),
           if (!_updates.disabled) ...[
             // 底色与水波纹画在卡片自己的 Material 上：tileColor 会画到 Scaffold 的

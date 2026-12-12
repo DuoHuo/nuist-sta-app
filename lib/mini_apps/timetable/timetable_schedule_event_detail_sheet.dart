@@ -268,7 +268,11 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         SchedulePill(text: schedulePillLabel(e), color: accent),
-                        const _ScheduleTag(label: '手动添加'),
+                        _ScheduleTag(
+                          label: e.source == ScheduleSource.pu
+                              ? '第二课堂 PU'
+                              : '手动添加',
+                        ),
                       ],
                     ),
                     const SizedBox(height: 12),

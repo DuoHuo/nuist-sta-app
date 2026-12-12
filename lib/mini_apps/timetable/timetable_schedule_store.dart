@@ -94,6 +94,18 @@ class ScheduleStore {
           ExamParser.cleanImportedExam(event),
   ];
 
+  /// 原子替换 PU 日程，保留同一课表的其他来源与用户配色。
+  static Future<void> replacePuEvents(List<ScheduleEvent> events) =>
+      TimetableStore.modifyNamedJsonFile(scheduleEventsFile, (raw) {
+        raw['events'] = [
+          for (final e in _list(raw, 'events'))
+            if (e is! Map || e['source'] != 'pu') e,
+          for (final e in events) e.toJson(),
+        ];
+        raw['schemaVersion'] = schemaVersion;
+        return true;
+      });
+
   /// 只写 `events`（合并写：`otherColors` 与未知顶层键保留）。
   /// 只写日程；文件里已有的 `otherColors` 原样保留（不丢「其他」固定色）。
   static Future<void> saveEvents(List<ScheduleEvent> events) =>

@@ -6,6 +6,7 @@ import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_models.dart';
 import 'package:nuist_sta_app/mini_apps/free_classroom/free_classroom_models.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
 import 'package:nuist_sta_app/mini_apps/score/score_models.dart';
 
@@ -48,6 +49,28 @@ AppManifest _card(
 );
 
 void main() {
+  test('PU 网页会话需要完整令牌及学校标识', () {
+    expect(
+      PuSession.fromWebFields({'token': 'example', 'sid': 42})?.schoolId,
+      '42',
+    );
+    expect(PuSession.fromWebFields({'token': 'example'}), isNull);
+    expect(
+      PuSession.fromWebFields({
+        'oldInfo': {'oauth_token': 'example'},
+        'sid': 42,
+      }),
+      isNull,
+    );
+  });
+  test('PU 我的活动空列表不再请求下一页', () {
+    final page = PuActivityPage.fromJson({
+      'list': null,
+      'pageInfo': {'count': 0},
+    }, 1);
+    expect(page.items, isEmpty);
+    expect(page.hasMore, isFalse);
+  });
   group('AcademicSummary', () {
     test('新生空串、全零、null 与缺失字段均安全归零', () {
       final empty = _parseAcademic(_allAcademic(''));
@@ -479,18 +502,20 @@ void main() {
       expect(() => registry.byId.clear(), throwsUnsupportedError);
     });
 
-    test('实际学习页保持五卡及三个详情入口', () {
+    test('学习页注册六张卡片，第二课堂同时提供首页入口和详情', () {
       expect(appRegistry.studyApps.map((app) => app.id), [
         'student-info',
         'academic',
         'scores',
         'innovation-credit',
         'labor-score',
+        'pu',
       ]);
-      expect(appRegistry.homeGridApps, hasLength(10));
+      expect(appRegistry.homeGridApps, hasLength(11));
+      expect(appRegistry.homeGridApps.map((app) => app.id), contains('pu'));
       expect(appRegistry.byId.containsKey('student-info'), isFalse);
       expect(appRegistry.byId.containsKey('academic'), isFalse);
-      for (final id in ['scores', 'innovation-credit', 'labor-score']) {
+      for (final id in ['scores', 'innovation-credit', 'labor-score', 'pu']) {
         expect(appRegistry.byId[id]?.hasEntry, isTrue);
       }
     });
