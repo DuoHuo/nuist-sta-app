@@ -379,6 +379,8 @@ class _TimetablePageState extends State<TimetablePage> {
   /// 顶栏同步图标：[TimetableController.manualSync]（不受节流）；未绑定门户时直接去登录，
   /// 不发请求也不弹网络失败。导入课表不支持教务同步。
   Future<void> _manualSync() async {
+    final started = await _controller.manualSync();
+    if (!mounted || started) return;
     if (_controller.isImportedSchedule) {
       ScaffoldMessenger.of(context).showSnackBar(
         AppSnackBar(
@@ -388,8 +390,7 @@ class _TimetablePageState extends State<TimetablePage> {
       );
       return;
     }
-    final started = await _controller.manualSync();
-    if (!started && !_host.portalBound && mounted) await _openLogin();
+    if (!_host.portalBound) await _openLogin();
   }
 
   Future<void> _openPendingCourse() async {

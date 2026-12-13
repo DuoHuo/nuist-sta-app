@@ -59,7 +59,9 @@ class TimetableNotifyService {
   Future<void> _start() async {
     await _ctl.ensureStarted();
     _changeSub = _ctl.scheduleChanged.listen((r) {
-      if (r == ScheduleChangeReason.unbind && !_ctl.hasReminderScheduleSource) {
+      if (r == ScheduleChangeReason.unbind &&
+          !_ctl.hasReminderScheduleSource &&
+          !_ctl.hasPuActivities) {
         // 解绑：取消全部提醒，开关保留；若主课表为导入课表则由后续重排保留。
         unawaited(_bridge.cancelReminders());
       }
@@ -364,11 +366,18 @@ class TimetableNotifyService {
 
   /// 当前应排的提醒（关闭 / 无可用课表来源 → 空）。
   List<ReminderAlarm> currentPlan() {
-    if (!reminderEnabled || !_ctl.hasReminderScheduleSource) return const [];
+    if (!reminderEnabled ||
+        (!_ctl.hasReminderScheduleSource && !_ctl.hasPuActivities)) {
+      return const [];
+    }
     return planReminders(
       now: _clock(),
       leadMinutes: reminderLeadMinutes,
-      classesOn: classesOn,
+      classesOn: (date) => [
+        if (_ctl.hasReminderScheduleSource) ...classesOn(date),
+        for (final event in _ctl.scheduleEventsOn(date))
+          if (event.isPuStart) _widgetEvent(date, event),
+      ],
     );
   }
 

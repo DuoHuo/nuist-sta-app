@@ -1,3 +1,5 @@
+import '../../core/schedule/pu_calendar.dart';
+
 import 'dart:async';
 import 'dart:io' show Platform;
 import 'dart:isolate';
@@ -397,6 +399,9 @@ class TimetableController extends ChangeNotifier {
       _portalBound || primaryScheduleMeta?.isImportedSchedule == true;
 
   /// 当前主课表是否有可用作课表提醒的数据源（已绑定门户，或主课表为导入课表）。
+  bool get hasPuActivities =>
+      _scheduleEvents.any((e) => e.source == ScheduleSource.pu);
+
   bool get hasReminderScheduleSource => _loggedInForReminder;
 
   /// 当前控制器或其宿主是否为 [TimetableController.instance]。
@@ -413,6 +418,7 @@ class TimetableController extends ChangeNotifier {
       _courseEdits,
       _daySwaps,
       _dateEdits,
+      _scheduleEvents,
       settings.termStartDate,
       settings.maxWeeks,
       _loggedInForReminder,
@@ -485,11 +491,12 @@ class TimetableController extends ChangeNotifier {
     Object inputs,
     int generation,
   ) async {
-    final enabled =
-        settings.nextDayReminderEnabled &&
+    final courseReminders =
         _loggedInForReminder &&
         settings.termStartDate != null &&
         (_snapshot.syncedAt != null || hasCourses);
+    final enabled =
+        settings.nextDayReminderEnabled && (courseReminders || hasPuActivities);
     var payloads = <String, Object?>{};
     if (enabled) {
       // 用 syncClock（测试可注入），覆盖未来 400 个本机自然日。
@@ -506,7 +513,8 @@ class TimetableController extends ChangeNotifier {
       final courseEditsArg = _courseEdits;
       final daySwapsArg = _daySwaps;
       final dateEditsArg = _dateEdits;
-      final loggedIn = _loggedInForReminder;
+      final loggedIn = courseReminders;
+      final activities = _scheduleEvents.where((e) => e.isPuStart).toList();
       final total = totalWeeks;
       if (!Platform.environment.containsKey('FLUTTER_TEST') ||
           debugBuildNextDayReminderInBackground) {
@@ -521,6 +529,7 @@ class TimetableController extends ChangeNotifier {
             courseEdits: courseEditsArg,
             daySwaps: daySwapsArg,
             dateEdits: dateEditsArg,
+            activities: activities,
           ),
         );
         if (generation != _nextDayReminderGeneration ||
@@ -552,6 +561,7 @@ class TimetableController extends ChangeNotifier {
           courseEdits: courseEditsArg,
           daySwaps: daySwapsArg,
           dateEdits: dateEditsArg,
+          activities: activities,
         );
       }
     }
@@ -565,6 +575,7 @@ class TimetableController extends ChangeNotifier {
   }
 
   static Map<String, Object?> _computeNextDayReminderPayloads({
+    required List<ScheduleEvent> activities,
     required DateTime today,
     required int totalWeeks,
     required bool loggedIn,
@@ -585,12 +596,17 @@ class TimetableController extends ChangeNotifier {
     );
     try {
       final payloads = <String, Object?>{};
+      final byDate = <String, List<ScheduleEvent>>{};
+      for (final event in activities) {
+        byDate
+            .putIfAbsent(nextDayReminderDateKey(event.date), () => [])
+            .add(event);
+      }
       for (var offset = 0; offset < 400; offset++) {
         final eve = DateTime(today.year, today.month, today.day + offset);
         final tomorrow = DateTime(eve.year, eve.month, eve.day + 1);
         final week = helper.actualWeek(tomorrow);
-        if (week == null) break;
-        final outsideTerm = week < 1 || week > totalWeeks;
+        final outsideTerm = week == null || week < 1 || week > totalWeeks;
         final payload = buildNextDayReminder(
           tomorrow: tomorrow,
           courses: outsideTerm ? const [] : helper.coursesOnDate(tomorrow),
@@ -601,7 +617,22 @@ class TimetableController extends ChangeNotifier {
           hasCache: true,
           outsideTerm: outsideTerm,
         );
-        if (payload != null) {
+        final items = byDate[nextDayReminderDateKey(tomorrow)];
+        if (items != null) {
+          items.sort((a, b) => a.start.compareTo(b.start));
+          final summary = items
+              .map((e) => '${e.start.format()} ${e.title}')
+              .join('、');
+          final withCourses =
+              loggedIn &&
+              !outsideTerm &&
+              helper.coursesOnDate(tomorrow).isNotEmpty &&
+              payload != null;
+          payloads[nextDayReminderDateKey(eve)] = NextDayReminderPayload(
+            withCourses ? payload.title : '明天有 PU 活动',
+            withCourses ? '${payload.body}；PU 活动：$summary' : summary,
+          ).toJson();
+        } else if (payload != null) {
           payloads[nextDayReminderDateKey(eve)] = payload.toJson();
         }
       }
@@ -5191,7 +5222,7 @@ class TimetableController extends ChangeNotifier {
   /// 教务课编辑 / 删除记录（按 courseId），`course_edits.json`。
   Map<String, CourseEdit> _courseEdits = const {};
 
-  /// 教务考试覆盖（按原始 examKey），`exam_overrides.json`。
+  /// 远程日程覆盖（教务按原始 examKey，PU 按稳定 id），`exam_overrides.json`。
   Map<String, ExamOverride> _examOverrides = const {};
 
   /// 考试安排页轻量本地存储（展示元信息、暂未安排考务课程、本地已考标注），`exam_meta.json`。
@@ -5490,6 +5521,59 @@ class TimetableController extends ChangeNotifier {
     ];
   }
 
+  /// 跨日活动分日投影在周视图中，不写入用户手动日程。
+  Iterable<ScheduleEvent> _calendarEvents(PuCalendarEntry activity) sync* {
+    final start = activity.start, end = activity.end;
+    for (
+      var day = DateTime(start.year, start.month, start.day);
+      day.isBefore(end);
+      day = DateTime(day.year, day.month, day.day + 1)
+    ) {
+      final tomorrow = DateTime(day.year, day.month, day.day + 1);
+      yield ScheduleEvent(
+        id: 'pu-${activity.id}-${DateTime.utc(day.year, day.month, day.day).difference(DateTime.utc(start.year, start.month, start.day)).inDays}',
+        kind: ScheduleKind.other,
+        source: ScheduleSource.pu,
+        title: activity.title,
+        location: activity.address,
+        date: day,
+        note: '来自第二课堂 PU',
+        start: start.isBefore(day)
+            ? const TimeOfDayMinutes(0, 0)
+            : TimeOfDayMinutes(start.hour, start.minute),
+        end: !end.isBefore(tomorrow)
+            ? const TimeOfDayMinutes(23, 59)
+            : TimeOfDayMinutes(end.hour, end.minute),
+      );
+    }
+  }
+
+  /// 将完整 PU 活动列表分日展开，替换本课表的 PU 日程与过期覆盖。
+  Future<void> replacePuEvents(List<PuCalendarEntry> entries) async {
+    await ensureLocalReady();
+    final fresh = [for (final entry in entries) ..._calendarEvents(entry)];
+    final keys = {for (final event in fresh) event.remoteKey};
+    final keptOverrides = {
+      for (final override in _examOverrides.values)
+        if (!override.key.startsWith('pu-') || keys.contains(override.key))
+          override.key: override,
+    };
+    if (keptOverrides.length != _examOverrides.length) {
+      await _inScope(() => ScheduleStore.saveExamOverrides(keptOverrides));
+      _examOverrides = Map.unmodifiable(keptOverrides);
+    }
+    _scheduleEvents = List.unmodifiable([
+      for (final event in _scheduleEvents)
+        if (!event.isFromPu) event,
+      ...fresh,
+    ]);
+    await _inScope(
+      () =>
+          ScheduleStore.saveEventsAndOtherColors(_scheduleEvents, _otherColors),
+    );
+    _notifyEvents(ScheduleChangeReason.sync);
+  }
+
   Object? _effectiveEventSources;
   List<ScheduleEvent> _effectiveEventCache = const [];
   Map<String, ScheduleEvent> _effectiveEventById = const {};
@@ -5506,7 +5590,7 @@ class TimetableController extends ChangeNotifier {
   List<ScheduleEvent> _upcomingExamsCache = const [];
   List<ScheduleEvent> _pastExamsCache = const [];
 
-  /// 套用考试覆盖后的日程（删除的教务考试不在其中），id 不变。
+  /// 套用远程覆盖后的日程（已删除的远程日程不在其中），id 不变。
   /// 日程与覆盖记录都按新集合替换，翻周等界面通知不重复套用和排序。
   List<ScheduleEvent> get _effectiveEvents {
     final sources = (_scheduleEvents, _examOverrides);
@@ -5514,9 +5598,9 @@ class TimetableController extends ChangeNotifier {
       _effectiveEventSources = sources;
       _effectiveEventCache = List.unmodifiable([
         for (final e in _scheduleEvents)
-          if (!e.isFromJwxt)
+          if (e.remoteKey == null)
             e
-          else if (_examOverrides[e.jwxtKey] case final o?)
+          else if (_examOverrides[e.remoteKey] case final o?)
             ?o.applyTo(e)
           else
             e,
@@ -5685,13 +5769,13 @@ class TimetableController extends ChangeNotifier {
     return saved;
   }
 
-  /// 编辑日程（按 [event].id 找）：手动的直接改；教务考试写覆盖层（按原 examKey，
+  /// 编辑日程（按 [event].id 找）：手动的直接改；远程日程写覆盖层（按 remoteKey，
   /// 只记与教务原值不同的字段；若改回与教务原值完全一致，则移除覆盖记录）。id 不存在返回 false。
   Future<bool> updateScheduleEvent(ScheduleEvent event) async {
     final raw = _rawEvent(event.id);
     if (raw == null) return false;
-    if (raw.isFromJwxt) {
-      final key = raw.jwxtKey!;
+    if (raw.isFromJwxt || raw.isFromPu) {
+      final key = raw.remoteKey!;
       final diff = ExamOverride.diff(raw, event);
       if (diff.isNoOp) {
         if (!_examOverrides.containsKey(key)) return true;
@@ -5730,15 +5814,24 @@ class TimetableController extends ChangeNotifier {
     return true;
   }
 
-  /// 删除日程：手动的直接删；教务考试写「已删除」覆盖。id 不存在返回 false。
+  /// 删除日程：手动直接删；远程写删除覆盖，跨日 PU 整场隐藏。id 不存在返回 false。
   Future<bool> deleteScheduleEvent(String id) async {
     final raw = _rawEvent(id);
     if (raw == null) return false;
-    if (raw.isFromJwxt) {
-      final key = raw.jwxtKey!;
+    if (raw.isFromJwxt || raw.isFromPu) {
       final next = Map<String, ExamOverride>.unmodifiable({
         ..._examOverrides,
-        key: ExamOverride(key: key, deleted: true),
+        for (final event in _scheduleEvents)
+          if (raw.isFromPu
+              ? event.isFromPu &&
+                    event.id.startsWith(
+                      id.substring(0, id.lastIndexOf('-') + 1),
+                    )
+              : event.id == id)
+            event.remoteKey!: ExamOverride(
+              key: event.remoteKey!,
+              deleted: true,
+            ),
       });
       await _inScope(() => ScheduleStore.saveExamOverrides(next));
       _examOverrides = next;
@@ -5770,7 +5863,7 @@ class TimetableController extends ChangeNotifier {
     ]);
     final keptOverrides = {
       for (final o in _examOverrides.values)
-        if (keys.contains(o.key)) o.key: o,
+        if (o.key.startsWith('pu-') || keys.contains(o.key)) o.key: o,
     };
     if (keptOverrides.length != _examOverrides.length) {
       await _inScope(() => ScheduleStore.saveExamOverrides(keptOverrides));
@@ -6281,12 +6374,16 @@ class TimetableController extends ChangeNotifier {
   /// 什么都没有时返回 false。
   /// 教务课的单日修改（第 1 条）一并清掉；手动课的单日修改与整天调课记录不动。
   Future<bool> restoreAllJwxt() async {
+    final puOverrides = {
+      for (final entry in _examOverrides.entries)
+        if (entry.key.startsWith('pu-')) entry.key: entry.value,
+    };
     final jwxtDateEdits = _dateEdits.where(
       (e) => manualCourseById(e.courseId) == null,
     );
     if (_overrides.isEmpty &&
         _courseEdits.isEmpty &&
-        _examOverrides.isEmpty &&
+        _examOverrides.length == puOverrides.length &&
         jwxtDateEdits.isEmpty) {
       return false;
     }
@@ -6296,9 +6393,9 @@ class TimetableController extends ChangeNotifier {
           if (manualCourseById(e.courseId) != null) e,
       ], fire: false);
     }
-    if (_examOverrides.isNotEmpty) {
-      await _inScope(() => ScheduleStore.saveExamOverrides(const {}));
-      _examOverrides = const {};
+    if (_examOverrides.length != puOverrides.length) {
+      await _inScope(() => ScheduleStore.saveExamOverrides(puOverrides));
+      _examOverrides = Map.unmodifiable(puOverrides);
     }
     if (_courseEdits.isNotEmpty) await _setCourseEdits(const {});
     await _setOverrides(const [], ScheduleChangeReason.restore);
@@ -6377,10 +6474,25 @@ class TimetableController extends ChangeNotifier {
   );
 
   /// App 冷启动：距上次成功 ≥90 分钟（或从未成功，即首次安装）才同步。
-  Future<bool> onAppStart() => _trigger(
-    due: () => _elapsedSinceSuccess(autoSyncInterval),
-    automatic: true,
-  );
+  Future<bool> onAppStart() {
+    final fetch = fetchPuCalendarEntries;
+    if (_isPrimaryHost && fetch != null) {
+      unawaited(
+        SilentRefresh.run(
+          'pu.timetable',
+          action: () async {
+            final entries = await fetch(automatic: true);
+            if (entries != null) await replacePuEvents(entries);
+          },
+          rethrowNonNetwork: false,
+        ),
+      );
+    }
+    return _trigger(
+      due: () => _elapsedSinceSuccess(autoSyncInterval),
+      automatic: true,
+    );
+  }
 
   /// 登录成功后立即同步（不受节流限制）。
   /// 同时清除 [portalSessionExpired]（登录已成功，会话已更新；若随后的同步仍报
@@ -6456,7 +6568,26 @@ class TimetableController extends ChangeNotifier {
   );
 
   /// 远程手动同步（周课表顶栏用，不受节流限制）。未绑定返回 false（页面跳转登录）。
-  Future<bool> manualSync() => _trigger(armOfflineRetry: false);
+  Future<bool> manualSync() async {
+    final fetch = fetchPuCalendarEntries;
+    final (started, puUpdated) = await (
+      isImportedSchedule
+          ? Future.value(false)
+          : _trigger(armOfflineRetry: false),
+      fetch != null && _isPrimaryHost
+          ? SilentRefresh.run(
+              'pu.timetable',
+              action: () async {
+                final entries = await fetch(automatic: false);
+                if (entries != null) await replacePuEvents(entries);
+              },
+              userInitiated: true,
+              rethrowNonNetwork: false,
+            )
+          : Future.value(false),
+    ).wait;
+    return started || puUpdated;
+  }
 
   Future<void> _setOverrides(
     List<SlotOverride> next,

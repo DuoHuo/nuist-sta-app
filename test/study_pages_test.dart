@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -29,12 +31,179 @@ import 'package:nuist_sta_app/mini_apps/score/score_page.dart';
 import 'package:nuist_sta_app/mini_apps/student_info/student_info_card.dart';
 import 'package:nuist_sta_app/mini_apps/student_info/student_info_controller.dart';
 import 'package:nuist_sta_app/mini_apps/student_info/student_info_models.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_api.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_card.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_hours_page.dart';
 import 'package:nuist_sta_app/router.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_api.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_controller.dart';
 import 'package:nuist_sta_app/shell/deferred_while_hidden.dart';
 
 void main() {
+  setUpAll(() async {
+    await PuController.instance.ensureStarted();
+  });
+
+  testWidgets('学习页 PU 大卡片窄屏显示学时并可整卡进入明细', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 800);
+    addTearDown(tester.view.reset);
+    final controller = PuController.instance;
+    controller.session.value = const PuSession('test-token', '223825283317760');
+    controller.hours.value = PuHours.fromJson({
+      'totalCredit': 6,
+      'activityCredit': 4,
+      'applyCredit': 2,
+    });
+    addTearDown(() {
+      controller.session.value = null;
+      controller.hours.value = null;
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appLightTheme(),
+        home: const Scaffold(
+          body: Padding(padding: EdgeInsets.all(16), child: PuStudyCard()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('6'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    await tester.tap(find.text('总学时'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PuHoursPage), findsOneWidget);
+    expect(find.text('PU 学时明细'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PU 学时明细刷新保留内容、合并请求，失败后可再次刷新', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    var count = 0;
+    Completer<void>? gate;
+    var fail = false;
+    final api = PuApi(
+      (uri) async {
+        if (uri.path.endsWith('/index')) {
+          count++;
+          await gate?.future;
+          if (fail) throw StateError('查询失败');
+          return {
+            'code': 0,
+            'data': {
+              'totalCredit': count * 3,
+              'activityCredit': count * 3,
+              'applyCredit': 0,
+            },
+          };
+        }
+        return {
+          'code': 0,
+          'data': {'list': <Object>[]},
+        };
+      },
+      (uri, body) async => {
+        'code': 0,
+        'data': {
+          'list': [
+            {'id': 7, 'name': '示例活动', 'credit': 3, 'finishStatus': '已完结发分'},
+          ],
+          'pageInfo': {'total': 1},
+        },
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appLightTheme(),
+        home: PuHoursPage(
+          session: const PuSession('test-token', '223825283317760'),
+          api: api,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(count, 1);
+    expect(find.text('示例活动'), findsOneWidget);
+    await tester.tap(find.text('示例活动'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('示例活动'), findsOneWidget);
+    gate = Completer<void>();
+    fail = true;
+    await tester.tap(find.byTooltip('刷新学时明细'));
+    await tester.pump();
+    expect(find.text('示例活动'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(count, 2);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('刷新失败，请稍后再试'), findsOneWidget);
+    expect(find.text('示例活动'), findsOneWidget);
+    gate = null;
+    fail = false;
+    await tester.tap(find.byTooltip('刷新学时明细'));
+    await tester.pumpAndSettle();
+    expect(count, 3);
+    expect(find.text('刷新失败，请稍后再试'), findsNothing);
+    expect(find.text('9'), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PU 学时明细首屏失败可重试并切换实践明细', (tester) async {
+    var fail = true;
+    final api = PuApi(
+      (uri) async {
+        if (fail) throw StateError('查询失败');
+        if (uri.path.endsWith('/index')) {
+          return {
+            'code': 0,
+            'data': {'totalCredit': 0},
+          };
+        }
+        return {
+          'code': 0,
+          'data': {'list': <Object>[]},
+        };
+      },
+      (uri, body) async => {
+        'code': 0,
+        'data': {
+          'list': <Object>[],
+          'pageInfo': {'total': 0},
+        },
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appDarkTheme(),
+        home: PuHoursPage(
+          session: const PuSession('test-token', '223825283317760'),
+          api: api,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('暂无学时数据'), findsOneWidget);
+    fail = false;
+    await tester.tap(find.text('暂无学时数据'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无已获学时的活动'), findsOneWidget);
+    await tester.tap(find.text('活动学时').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('实践学时').last);
+    await tester.pumpAndSettle();
+    expect(find.text('暂无已获实践学时明细'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   group('学习页懒加载与状态恢复', () {
     testWidgets('根壳键盘与无障碍更新透传隐藏分支，切到双栏保留输入', (tester) async {
       tester.view.devicePixelRatio = 1;
