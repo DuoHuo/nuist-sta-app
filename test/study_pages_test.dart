@@ -241,7 +241,11 @@ void main() {
             'code': 0,
             'data': {
               'list': [
-                {'name': '示例实践记录', 'credit': 2},
+                {
+                  'name': '示例实践记录',
+                  'credit': 2,
+                  'auditTime': '2026-12-01 10:30:00',
+                },
               ],
               'pageInfo': {'total': 1},
             },
@@ -288,6 +292,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(recordRequests, 2);
     expect(find.text('示例实践记录'), findsOneWidget);
+    expect(find.text('审核时间　2026-12-01 10:30:00'), findsOneWidget);
     await tester.tap(find.text('实践子分类'));
     await tester.pumpAndSettle();
     expect(find.text('示例实践记录'), findsNothing);

@@ -214,7 +214,11 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
 
   Future<void> _open({required bool sheet, bool keyboard = false}) async {
     if (!_active || _opened) return;
-    _focus.requestFocus();
+    if (keyboard) {
+      _focus.requestFocus();
+    } else {
+      _focus.unfocus();
+    }
     setState(() => _opened = true);
     try {
       final picked = sheet
@@ -237,7 +241,11 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
     } finally {
       if (mounted) {
         setState(() => _opened = false);
-        if (_active) _focus.requestFocus();
+        if (keyboard && _active) {
+          _focus.requestFocus();
+        } else {
+          _focus.unfocus();
+        }
       }
     }
   }

@@ -57,6 +57,15 @@ Future<void> _open(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+FocusNode _fieldFocus(WidgetTester tester) => tester
+    .widget<InkWell>(
+      find.descendant(
+        of: find.byKey(_fieldKey),
+        matching: find.byType(InkWell),
+      ),
+    )
+    .focusNode!;
+
 Finder _searchField() => find.byWidgetPredicate(
   (widget) =>
       widget is TextField &&
@@ -130,6 +139,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected.value, 2);
     expect(changes, [2]);
+    expect(_fieldFocus(tester).hasFocus, isFalse);
 
     blockPagePop.value = false;
     await tester.pumpAndSettle();
@@ -167,6 +177,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected.value, 8);
     expect(changes, [8]);
+    expect(_fieldFocus(tester).hasFocus, isFalse);
 
     final blockedChanges = <int>[];
     await tester.pumpWidget(
@@ -268,5 +279,6 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(selected.value, 2);
+    expect(_fieldFocus(tester).hasFocus, isTrue);
   });
 }
