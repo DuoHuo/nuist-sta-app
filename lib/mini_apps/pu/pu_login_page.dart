@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/navigation/app_page.dart';
+import '../../core/ui/miuix_dialog.dart';
+import 'pu_controller.dart';
 import 'pu_models.dart';
 import 'pu_web_client.dart';
 
@@ -143,4 +146,34 @@ class _PuLoginPageState extends State<PuLoginPage> {
       ],
     ),
   );
+}
+
+/// 打开官方登录页并保存已验证的 PU 会话。
+Future<bool> openPuLogin(BuildContext context, {bool showNotice = true}) async {
+  await PuController.instance.ensureStarted();
+  if (!context.mounted) return false;
+  if (PuController.instance.session.value != null) return true;
+  if (showNotice) {
+    final proceed = await showMiuixConfirmDialog(
+      context,
+      title: 'PU 登录',
+      message: '首次使用需登录 PU，账号为学号。',
+      confirmLabel: '继续',
+    );
+    if (!proceed || !context.mounted) return false;
+  }
+  final result = await Navigator.of(context)
+      .push<({PuSession session, PuHours hours})>(
+        AppPageRoute(builder: (_) => const PuLoginPage()),
+      );
+  if (result == null) return false;
+  PuController.instance.hours.value = result.hours;
+  PuController.instance.session.value = result.session;
+  await PuController.instance.saveCache();
+  try {
+    await PuController.instance.syncActivities();
+  } catch (_) {
+    // 会话已验证，活动可稍后刷新。
+  }
+  return true;
 }

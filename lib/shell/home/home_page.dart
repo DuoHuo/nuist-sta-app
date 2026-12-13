@@ -47,15 +47,19 @@ class HomePage extends StatelessWidget {
   /// 进入小程序；声明了 [AppManifest.entryNotice] 时先弹确认，点「继续」才进入。
   Future<void> _openApp(BuildContext context, AppManifest app) async {
     if (app.entryNotice case final notice?) {
-      final proceed = await showMiuixConfirmDialog(
-        context,
-        title: notice.title,
-        message: notice.message,
-        confirmLabel: '继续',
-        // 首页在页签的子 Navigator 里，底栏在它外面；挂到根 Navigator 才能盖住底栏。
-        useRootNavigator: true,
-      );
-      if (!proceed || !context.mounted) return;
+      final shouldShow = await notice.shouldShow?.call() ?? true;
+      if (!context.mounted) return;
+      if (shouldShow) {
+        final proceed = await showMiuixConfirmDialog(
+          context,
+          title: notice.title,
+          message: notice.message,
+          confirmLabel: '继续',
+          // 首页在页签的子 Navigator 里，底栏在它外面；挂到根 Navigator 才能盖住底栏。
+          useRootNavigator: true,
+        );
+        if (!proceed || !context.mounted) return;
+      }
     }
     AppNavigation.push(context, '/apps/${app.id}');
   }

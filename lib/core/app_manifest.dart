@@ -134,7 +134,8 @@ class AppManifest {
 
   /// 可选：从首页宫格进入前弹出的确认提示，默认不弹。
   ///
-  /// 每次点击宫格都会弹出，点「继续」才进入，点「取消」或关闭弹窗则留在首页。
+  /// 默认每次点击宫格都会弹出，也可由 [EntryNotice.shouldShow] 决定。
+  /// 点「继续」才进入，点「取消」或关闭弹窗则留在首页。
   /// 适合「只能查看本学期」「初始密码是什么」这类进入前就该知道的说明。
   final EntryNotice? entryNotice;
 
@@ -173,13 +174,20 @@ class AppManifest {
 /// 进入小程序前的确认提示，见 [AppManifest.entryNotice]。
 class EntryNotice {
   /// [message] 可用空行分段。
-  const EntryNotice({required this.title, required this.message});
+  const EntryNotice({
+    required this.title,
+    required this.message,
+    this.shouldShow,
+  });
 
   /// 提示标题。
   final String title;
 
   /// 提示正文。
   final String message;
+
+  /// 可选：进入前判断是否需要提示；未提供时每次显示。
+  final Future<bool> Function()? shouldShow;
 }
 
 /// 小程序贡献的学习卡片，展示与刷新始终使用同一份注册配置。

@@ -1,8 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_api.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 
 void main() {
+  test('未登录与自动刷新冷却期不产生新的课表活动快照', () async {
+    final controller = PuController.instance;
+    await controller.ensureStarted();
+    addTearDown(() {
+      controller.session.value = null;
+      controller.lastActivitySync = null;
+    });
+    expect(await fetchPuUpcomingEntries(automatic: true), isNull);
+    controller.session.value = const PuSession('test-token', '223825283317760');
+    controller.lastActivitySync = DateTime.now();
+    expect(await fetchPuUpcomingEntries(automatic: true), isNull);
+  });
+
+  test('学时与报名分页遇到重复页时终止，筛选掉的记录仍参与去重', () async {
+    final api = PuApi(
+      (_) => throw UnimplementedError(),
+      (uri, body) async => {
+        'code': 0,
+        'data': {
+          'pageInfo': {'total': 3},
+          'list': [
+            {'id': 7, 'credit': 0, 'finishStatus': '待发分'},
+          ],
+        },
+      },
+    );
+    await expectLater(api.earnedActivities(), throwsFormatException);
+    await expectLater(api.myActivities(), throwsFormatException);
+  });
+
   test('实践分类按官方分类编号查询，零条记录允许 list 为空', () async {
     final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
       expect(uri.path, '/apis/credit/applyList');
@@ -47,18 +78,8 @@ void main() {
     expect(entry.id, 3);
     expect(entry.hours, 1.5);
   });
-  test('大厅省略报名截止时间时从详情读取，保留零学时', () async {
+  test('活动详情读取报名截止时间并保留零学时', () async {
     final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
-      if (uri.path.endsWith('/list')) {
-        return {
-          'code': 0,
-          'data': {
-            'list': [
-              {'id': 7, 'credit': 0},
-            ],
-          },
-        };
-      }
       expect(uri.path, '/apis/activity/info');
       expect(body, {'id': 7});
       return {
@@ -72,10 +93,7 @@ void main() {
         },
       };
     });
-    final row = (await api.catalog(1)).items.single;
-    expect(row.joinEndTime, isNull);
-    expect(row.hours, 0);
-    final detail = await api.activityDetail(row.id!);
+    final detail = await api.activityDetail(7);
     expect(detail.joinEndTime, '2030-05-01 10:00:00');
     expect(detail.hours, 0);
   });

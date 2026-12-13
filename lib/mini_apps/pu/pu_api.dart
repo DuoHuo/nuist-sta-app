@@ -30,10 +30,6 @@ class PuApi {
     return data;
   }
 
-  /// 查询当前账号的个人中心。
-  Future<PuSummary> summary() async =>
-      PuSummary.fromJson(await _data('/apis/user/pc-info', {}));
-
   /// 网页端全类型、全年份汇总的 PU 总学时。
   Future<PuHours> totalHours() async {
     final uri = Uri.https('apis.pocketuni.net', '/apis/credit/index', {
@@ -45,33 +41,19 @@ class PuApi {
 
   /// 按学时账本读取全年已发放正学时的活动。
   Future<List<PuActivity>> earnedActivities() async {
-    final earned = <int, PuActivity>{};
-    final seen = <int>{};
-    for (var page = 1; ; page++) {
-      final data = await _data('/apis/credit/activityList', {
-        'page': page,
+    return _pagedActivities(
+      '/apis/credit/activityList',
+      {
         'limit': 10,
         'year': 0,
         'name': '',
         'type': 1,
         'ids': <int>[],
         'puType': 0,
-      });
-      final batch = PuActivityPage.fromJson(data, page);
-      final before = seen.length;
-      for (final row
-          in (data['list'] as List? ?? const []).cast<Map<String, dynamic>>()) {
-        final item = PuActivity.fromJson(row);
-        final id = item.id;
-        if (id == null) throw const FormatException('PU 学时记录缺少活动编号');
-        seen.add(id);
-        if (row['finishStatus'] == '已完结发分' && (item.hours ?? 0) > 0) {
-          earned[id] = item;
-        }
-      }
-      if (!batch.hasMore) return earned.values.toList();
-      if (before == seen.length) throw const FormatException('PU 学时记录分页重复');
-    }
+      },
+      include: (row, item) =>
+          row['finishStatus'] == '已完结发分' && (item.hours ?? 0) > 0,
+    );
   }
 
   /// 查询实践学时分类。
@@ -126,35 +108,32 @@ class PuApi {
     return PuActivity.fromJson({...base, 'id': id});
   }
 
-  /// 按网页默认顺序读取活动大厅。
-  Future<PuActivityPage> catalog(int page) async {
-    if (page < 1) throw RangeError.value(page, 'page');
-    final data = await _data('/apis/activity/list', {
-      'sort': 0,
-      'page': page,
-      'limit': 10,
-    });
-    return PuActivityPage.fromJson(data, page);
-  }
-
   /// 网页 myList 的 type 表示报名审核状态。翻完所有页再返回，避免部分同步。
-  Future<List<PuActivity>> _registrations(int type) async {
+  Future<List<PuActivity>> _registrations(int type) =>
+      _pagedActivities('/apis/activity/myList', {'type': type, 'limit': 8});
+
+  Future<List<PuActivity>> _pagedActivities(
+    String path,
+    Map<String, dynamic> parameters, {
+    bool Function(Map<String, dynamic> row, PuActivity item)? include,
+  }) async {
     final activities = <int, PuActivity>{};
+    final seen = <int>{};
     for (var page = 1; ; page++) {
-      final data = await _data('/apis/activity/myList', {
-        'type': type,
-        'page': page,
-        'limit': 8,
-      });
+      final data = await _data(path, {...parameters, 'page': page});
       final batch = PuActivityPage.fromJson(data, page);
-      final before = activities.length;
-      for (final row in batch.items) {
-        final id = row.id;
-        if (id == null) throw const FormatException('PU 报名记录缺少活动编号');
-        activities[id] = row;
+      final before = seen.length;
+      final rows = (data['list'] as List? ?? const [])
+          .cast<Map<String, dynamic>>();
+      for (var i = 0; i < batch.items.length; i++) {
+        final item = batch.items[i];
+        final id = item.id;
+        if (id == null) throw const FormatException('PU 活动记录缺少活动编号');
+        seen.add(id);
+        if (include == null || include(rows[i], item)) activities[id] = item;
       }
       if (!batch.hasMore) return activities.values.toList();
-      if (activities.length == before) throw const FormatException('PU 活动分页重复');
+      if (seen.length == before) throw const FormatException('PU 活动分页重复');
     }
   }
 
@@ -168,15 +147,7 @@ class PuApi {
     };
     groups[PuActivityStatus.pending] = await _registrations(1);
     final approved = await _registrations(2);
-    final time = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 8));
-    final campusNow = DateTime(
-      time.year,
-      time.month,
-      time.day,
-      time.hour,
-      time.minute,
-      time.second,
-    );
+    final campusNow = puCampusTime(now);
     Future<(PuActivityStatus, PuActivity)?> classify(PuActivity row) async {
       final cached = completed[row.id];
       if (cached != null) return (PuActivityStatus.completed, cached);

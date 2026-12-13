@@ -61,9 +61,7 @@ enum ScheduleChangeReason {
 
 /// 课表全局状态：首页卡片与周视图共用。
 class TimetableController extends ChangeNotifier {
-  TimetableController._([this._scopedId, this._manager]) {
-    if (_isPrimaryHost) puCalendar.addListener(_puCalendarChanged);
-  }
+  TimetableController._([this._scopedId, this._manager]);
 
   TimetableController._forReminderCompute({
     required TimetableSnapshot snapshot,
@@ -3169,10 +3167,6 @@ class TimetableController extends ChangeNotifier {
     }
     final primaryChanged = host._primaryScheduleId != scheduleId;
     if (primaryChanged) {
-      await host._puWrite;
-      await host._inScope(() => ScheduleStore.replacePuEvents(const []));
-      final overrides = puCalendarOverrides.remove(host.activeStorageId);
-      if (overrides != null) puCalendarOverrides[scheduleId] = overrides;
       host._primaryScheduleId = scheduleId;
       host._schedulesIndex = host._schedulesIndex.copyWith(
         primaryScheduleId: scheduleId,
@@ -3191,11 +3185,6 @@ class TimetableController extends ChangeNotifier {
       host._colorMap = null;
       await host._loadColorMap();
       host._lastSeenCurrentWeek = host.currentWeek;
-      if (host._hasPuSnapshot) {
-        host._puCalendarChanged();
-        await host._puWrite;
-        await persistPuCalendar?.call();
-      }
     }
     host._viewingScheduleId = scheduleId;
     if (primaryChanged) {
@@ -3266,7 +3255,6 @@ class TimetableController extends ChangeNotifier {
     final wasPrimary = host._primaryScheduleId == scheduleId;
     final wasViewing = host._viewingScheduleId == scheduleId;
 
-    if (wasPrimary) await host._puWrite;
     host._scopedControllers.remove(scheduleId);
     await TimetableStore.deleteScheduleDirectory(scheduleId);
     final nextList = [
@@ -3274,10 +3262,6 @@ class TimetableController extends ChangeNotifier {
         if (s.id != scheduleId) s,
     ];
     if (wasPrimary) {
-      final overrides = puCalendarOverrides.remove(scheduleId);
-      if (overrides != null) {
-        puCalendarOverrides[kDefaultScheduleId] = overrides;
-      }
       host._primaryScheduleId = kDefaultScheduleId;
     }
     if (wasViewing) {
@@ -3300,11 +3284,6 @@ class TimetableController extends ChangeNotifier {
       );
       host._colorMap = null;
       await host._loadColorMap();
-      if (host._hasPuSnapshot) {
-        host._puCalendarChanged();
-        await host._puWrite;
-        await persistPuCalendar?.call();
-      }
       host._lastSeenCurrentWeek = host.currentWeek;
       host._viewingWeekNotifier.value = host._defaultViewingWeek;
       host._fireScheduleChanged(ScheduleChangeReason.settings);
@@ -5241,7 +5220,7 @@ class TimetableController extends ChangeNotifier {
   /// 教务课编辑 / 删除记录（按 courseId），`course_edits.json`。
   Map<String, CourseEdit> _courseEdits = const {};
 
-  /// 教务考试覆盖（按原始 examKey），`exam_overrides.json`。
+  /// 远程日程覆盖（教务按原始 examKey，PU 按稳定 id），`exam_overrides.json`。
   Map<String, ExamOverride> _examOverrides = const {};
 
   /// 考试安排页轻量本地存储（展示元信息、暂未安排考务课程、本地已考标注），`exam_meta.json`。
@@ -5567,115 +5546,30 @@ class TimetableController extends ChangeNotifier {
     }
   }
 
-  final _puEdits = <String, ({ScheduleEvent original, ScheduleEvent edited})>{};
-  final _hiddenPu = <int>{};
-  final _puOriginals = <String, ScheduleEvent>{};
-  final _puIds = <String, int>{};
-
-  bool _hasPuSnapshot = false;
-  Future<void> _puWrite = Future.value();
-
-  /// 等待已发布的主课表 PU 日程写入完成。
-  Future<void> flushPuEvents() => _puWrite;
-
-  void _puCalendarChanged() {
-    if (!_isPrimaryHost) return;
-    _hasPuSnapshot = true;
-    final events = _mergePuEvents().toList();
-    _scheduleEvents = List.unmodifiable([
-      for (final e in _scheduleEvents)
-        if (e.source != ScheduleSource.pu) e,
-      ...events,
-    ]);
-    final target = activeStorageId;
-    _puWrite = _puWrite
-        .catchError((Object _) {})
-        .then(
-          (_) => TimetableStore.withScheduleScope(
-            target,
-            () => ScheduleStore.replacePuEvents(events),
-          ),
-        );
-    _puWrite.then(
-      (_) {
-        if (activeStorageId == target) _notifyEvents(ScheduleChangeReason.sync);
-      },
-      onError: (Object error, StackTrace stack) =>
-          _log.warning('pu.persist_failed', error: error, stackTrace: stack),
-    );
-    notifyListeners();
-  }
-
-  void _readPuOverrides() {
-    _puEdits.clear();
-    _hiddenPu.clear();
-    final stored = puCalendarOverrides[activeStorageId];
-    if (stored is! Map) return;
-    if (stored['hidden'] case final List ids) {
-      _hiddenPu.addAll(ids.whereType<int>());
-    }
-    if (stored['edits'] case final List edits) {
-      for (final pair in edits.whereType<Map>()) {
-        final original = pair['original'];
-        final edited = pair['edited'];
-        if (original is! Map<String, dynamic> ||
-            edited is! Map<String, dynamic>) {
-          continue;
-        }
-        final a = ScheduleEvent.tryFromJson(original),
-            b = ScheduleEvent.tryFromJson(edited);
-        if (a != null && b != null) _puEdits[a.id] = (original: a, edited: b);
-      }
-    }
-    _hiddenPu.retainAll(puCalendar.value.map((entry) => entry.id).toSet());
-  }
-
-  void _writePuOverrides() {
-    if (_hiddenPu.isEmpty && _puEdits.isEmpty) {
-      puCalendarOverrides.remove(activeStorageId);
-      return;
-    }
-    puCalendarOverrides[activeStorageId] = {
-      'hidden': _hiddenPu.toList(),
-      'edits': [
-        for (final e in _puEdits.values)
-          {'original': e.original.toJson(), 'edited': e.edited.toJson()},
-      ],
+  /// 将完整 PU 活动列表分日展开，替换本课表的 PU 日程与过期覆盖。
+  Future<void> replacePuEvents(List<PuCalendarEntry> entries) async {
+    await ensureLocalReady();
+    final fresh = [for (final entry in entries) ..._calendarEvents(entry)];
+    final keys = {for (final event in fresh) event.remoteKey};
+    final keptOverrides = {
+      for (final override in _examOverrides.values)
+        if (!override.key.startsWith('pu-') || keys.contains(override.key))
+          override.key: override,
     };
-  }
-
-  Iterable<ScheduleEvent> _mergePuEvents() sync* {
-    _readPuOverrides();
-    _puOriginals.clear();
-    _puIds.clear();
-    for (final activity in puCalendar.value) {
-      if (_hiddenPu.contains(activity.id)) continue;
-      for (final raw in _calendarEvents(activity)) {
-        _puOriginals[raw.id] = raw;
-        _puIds[raw.id] = activity.id;
-        final edit = _puEdits[raw.id];
-        if (edit == null) {
-          yield raw;
-          continue;
-        }
-        final old = edit.original;
-        final local = edit.edited;
-        final merged = raw.copyWith(
-          title: old.title == raw.title ? local.title : raw.title,
-          location: old.location == raw.location
-              ? local.location
-              : raw.location,
-          date: old.date == raw.date ? local.date : raw.date,
-          start: old.start == raw.start ? local.start : raw.start,
-          end: old.end == raw.end ? local.end : raw.end,
-          note: local.note,
-        );
-        _puEdits[raw.id] = (original: raw, edited: merged);
-        yield merged;
-      }
+    if (keptOverrides.length != _examOverrides.length) {
+      await _inScope(() => ScheduleStore.saveExamOverrides(keptOverrides));
+      _examOverrides = Map.unmodifiable(keptOverrides);
     }
-    _puEdits.removeWhere((id, _) => !_puOriginals.containsKey(id));
-    _writePuOverrides();
+    _scheduleEvents = List.unmodifiable([
+      for (final event in _scheduleEvents)
+        if (!event.isFromPu) event,
+      ...fresh,
+    ]);
+    await _inScope(
+      () =>
+          ScheduleStore.saveEventsAndOtherColors(_scheduleEvents, _otherColors),
+    );
+    _notifyEvents(ScheduleChangeReason.sync);
   }
 
   Object? _effectiveEventSources;
@@ -5694,7 +5588,7 @@ class TimetableController extends ChangeNotifier {
   List<ScheduleEvent> _upcomingExamsCache = const [];
   List<ScheduleEvent> _pastExamsCache = const [];
 
-  /// 套用考试覆盖后的日程（删除的教务考试不在其中），id 不变。
+  /// 套用远程覆盖后的日程（已删除的远程日程不在其中），id 不变。
   /// 日程与覆盖记录都按新集合替换，翻周等界面通知不重复套用和排序。
   List<ScheduleEvent> get _effectiveEvents {
     final sources = (_scheduleEvents, _examOverrides);
@@ -5702,9 +5596,9 @@ class TimetableController extends ChangeNotifier {
       _effectiveEventSources = sources;
       _effectiveEventCache = List.unmodifiable([
         for (final e in _scheduleEvents)
-          if (!e.isFromJwxt)
+          if (e.remoteKey == null)
             e
-          else if (_examOverrides[e.jwxtKey] case final o?)
+          else if (_examOverrides[e.remoteKey] case final o?)
             ?o.applyTo(e)
           else
             e,
@@ -5868,22 +5762,13 @@ class TimetableController extends ChangeNotifier {
     return saved;
   }
 
-  /// 编辑日程（按 [event].id 找）：手动的直接改；教务考试写覆盖层（按原 examKey，
+  /// 编辑日程（按 [event].id 找）：手动的直接改；远程日程写覆盖层（按 remoteKey，
   /// 只记与教务原值不同的字段；若改回与教务原值完全一致，则移除覆盖记录）。id 不存在返回 false。
   Future<bool> updateScheduleEvent(ScheduleEvent event) async {
-    _effectiveEvents;
-    if (_puOriginals[event.id] case final raw?) {
-      _puEdits[event.id] = (original: raw, edited: event);
-      _writePuOverrides();
-      _puCalendarChanged();
-      await _puWrite;
-      await persistPuCalendar?.call();
-      return true;
-    }
     final raw = _rawEvent(event.id);
     if (raw == null) return false;
-    if (raw.isFromJwxt) {
-      final key = raw.jwxtKey!;
+    if (raw.isFromJwxt || raw.isFromPu) {
+      final key = raw.remoteKey!;
       final diff = ExamOverride.diff(raw, event);
       if (diff.isNoOp) {
         if (!_examOverrides.containsKey(key)) return true;
@@ -5922,24 +5807,24 @@ class TimetableController extends ChangeNotifier {
     return true;
   }
 
-  /// 删除日程：手动的直接删；教务考试写「已删除」覆盖。id 不存在返回 false。
+  /// 删除日程：手动直接删；远程写删除覆盖，跨日 PU 整场隐藏。id 不存在返回 false。
   Future<bool> deleteScheduleEvent(String id) async {
-    _effectiveEvents;
-    if (_puIds[id] case final activityId?) {
-      _hiddenPu.add(activityId);
-      _writePuOverrides();
-      _puCalendarChanged();
-      await _puWrite;
-      await persistPuCalendar?.call();
-      return true;
-    }
     final raw = _rawEvent(id);
     if (raw == null) return false;
-    if (raw.isFromJwxt) {
-      final key = raw.jwxtKey!;
+    if (raw.isFromJwxt || raw.isFromPu) {
       final next = Map<String, ExamOverride>.unmodifiable({
         ..._examOverrides,
-        key: ExamOverride(key: key, deleted: true),
+        for (final event in _scheduleEvents)
+          if (raw.isFromPu
+              ? event.isFromPu &&
+                    event.id.startsWith(
+                      id.substring(0, id.lastIndexOf('-') + 1),
+                    )
+              : event.id == id)
+            event.remoteKey!: ExamOverride(
+              key: event.remoteKey!,
+              deleted: true,
+            ),
       });
       await _inScope(() => ScheduleStore.saveExamOverrides(next));
       _examOverrides = next;
@@ -5971,7 +5856,7 @@ class TimetableController extends ChangeNotifier {
     ]);
     final keptOverrides = {
       for (final o in _examOverrides.values)
-        if (keys.contains(o.key)) o.key: o,
+        if (o.key.startsWith('pu-') || keys.contains(o.key)) o.key: o,
     };
     if (keptOverrides.length != _examOverrides.length) {
       await _inScope(() => ScheduleStore.saveExamOverrides(keptOverrides));
@@ -6482,12 +6367,16 @@ class TimetableController extends ChangeNotifier {
   /// 什么都没有时返回 false。
   /// 教务课的单日修改（第 1 条）一并清掉；手动课的单日修改与整天调课记录不动。
   Future<bool> restoreAllJwxt() async {
+    final puOverrides = {
+      for (final entry in _examOverrides.entries)
+        if (entry.key.startsWith('pu-')) entry.key: entry.value,
+    };
     final jwxtDateEdits = _dateEdits.where(
       (e) => manualCourseById(e.courseId) == null,
     );
     if (_overrides.isEmpty &&
         _courseEdits.isEmpty &&
-        _examOverrides.isEmpty &&
+        _examOverrides.length == puOverrides.length &&
         jwxtDateEdits.isEmpty) {
       return false;
     }
@@ -6497,9 +6386,9 @@ class TimetableController extends ChangeNotifier {
           if (manualCourseById(e.courseId) != null) e,
       ], fire: false);
     }
-    if (_examOverrides.isNotEmpty) {
-      await _inScope(() => ScheduleStore.saveExamOverrides(const {}));
-      _examOverrides = const {};
+    if (_examOverrides.length != puOverrides.length) {
+      await _inScope(() => ScheduleStore.saveExamOverrides(puOverrides));
+      _examOverrides = Map.unmodifiable(puOverrides);
     }
     if (_courseEdits.isNotEmpty) await _setCourseEdits(const {});
     await _setOverrides(const [], ScheduleChangeReason.restore);
@@ -6579,12 +6468,15 @@ class TimetableController extends ChangeNotifier {
 
   /// App 冷启动：距上次成功 ≥90 分钟（或从未成功，即首次安装）才同步。
   Future<bool> onAppStart() {
-    final sync = refreshPuCalendar;
-    if (_isPrimaryHost && sync != null) {
+    final fetch = fetchPuCalendarEntries;
+    if (_isPrimaryHost && fetch != null) {
       unawaited(
         SilentRefresh.run(
           'pu.timetable',
-          action: () => sync(automatic: true),
+          action: () async {
+            final entries = await fetch(automatic: true);
+            if (entries != null) await replacePuEvents(entries);
+          },
           rethrowNonNetwork: false,
         ),
       );
@@ -6670,15 +6562,18 @@ class TimetableController extends ChangeNotifier {
 
   /// 远程手动同步（周课表顶栏用，不受节流限制）。未绑定返回 false（页面跳转登录）。
   Future<bool> manualSync() async {
-    final sync = refreshPuCalendar;
+    final fetch = fetchPuCalendarEntries;
     final (started, puUpdated) = await (
       isImportedSchedule
           ? Future.value(false)
           : _trigger(armOfflineRetry: false),
-      sync != null && _isPrimaryHost
+      fetch != null && _isPrimaryHost
           ? SilentRefresh.run(
               'pu.timetable',
-              action: sync,
+              action: () async {
+                final entries = await fetch(automatic: false);
+                if (entries != null) await replacePuEvents(entries);
+              },
               userInitiated: true,
               rethrowNonNetwork: false,
             )
@@ -7551,7 +7446,6 @@ class TimetableController extends ChangeNotifier {
 
   @override
   void dispose() {
-    puCalendar.removeListener(_puCalendarChanged);
     _viewingWeekNotifier.dispose();
     super.dispose();
   }

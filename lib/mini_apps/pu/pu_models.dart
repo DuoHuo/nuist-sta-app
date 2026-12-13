@@ -23,27 +23,6 @@ final class PuSession {
   String get authorization => 'Bearer $token:$schoolId';
 }
 
-/// PU 个人中心展示的三个指标。未返回与实际为零需要分别展示。
-class PuSummary {
-  const PuSummary({this.hours, this.integrity, this.coins});
-
-  factory PuSummary.fromJson(Map<String, dynamic> data) => PuSummary(
-    hours: _metric(data['credit']),
-    integrity: _metric(data['cx']),
-    coins: _metric(data['puAmount']),
-  );
-
-  final String? hours;
-  final String? integrity;
-  final String? coins;
-
-  static String? _metric(Object? value) {
-    if (value is! String && value is! num) return null;
-    final text = value.toString().trim();
-    return text.isEmpty ? null : text;
-  }
-}
-
 /// PU 全年总学时及平台核算的活动、实践分项。
 class PuHours {
   PuHours.fromJson(Map<String, dynamic> data)
@@ -161,4 +140,17 @@ class PuPractice {
   final num? hours;
   final List<int> ids;
   final List<PuPractice> children;
+}
+
+/// PU 接口中的校园当地时间，按 UTC+8 解释不带时区的活动日期。
+DateTime puCampusTime([DateTime? now]) {
+  final time = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 8));
+  return DateTime(
+    time.year,
+    time.month,
+    time.day,
+    time.hour,
+    time.minute,
+    time.second,
+  );
 }

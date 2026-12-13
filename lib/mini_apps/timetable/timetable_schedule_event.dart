@@ -78,6 +78,16 @@ class ScheduleEvent {
 
   bool get isFromJwxt => source == ScheduleSource.jwxt;
 
+  /// 是否来自 PU 活动同步。
+  bool get isFromPu => source == ScheduleSource.pu;
+
+  /// 原始远程日程的稳定覆盖键；教务考试维持已有磁盘格式。
+  String? get remoteKey => isFromJwxt
+      ? jwxtKey
+      : isFromPu
+      ? id
+      : null;
+
   /// 教务考试的唯一键：课程号 + 日期 + 开始时间。手动日程返回 null。
   String? get jwxtKey =>
       isFromJwxt ? examKeyOf(courseCode ?? '', date, start) : null;
@@ -171,7 +181,7 @@ DateTime? _parseDate(Object? raw) {
   return d;
 }
 
-/// 教务考试的本地覆盖（按原始 [ScheduleEvent.jwxtKey]）：编辑或删除。
+/// 远程日程的本地覆盖（按原始 [ScheduleEvent.remoteKey]）：编辑或删除。
 /// 字段为 null 表示未改。
 class ExamOverride {
   const ExamOverride({
@@ -204,7 +214,7 @@ class ExamOverride {
       location == null &&
       note == null;
 
-  /// 把覆盖套到教务原考试上（删除的返回 null）。id 与原考试相同。
+  /// 把覆盖套到原始远程日程上（删除的返回 null），保留原 id。
   ScheduleEvent? applyTo(ScheduleEvent e) {
     if (deleted) return null;
     final s = start ?? e.start;
@@ -220,12 +230,12 @@ class ExamOverride {
     );
   }
 
-  /// 由编辑后的考试 [edited] 与原考试 [orig] 生成覆盖（只记不同的字段）。
+  /// 由编辑后日程 [edited] 与原日程 [orig] 生成覆盖（只记不同的字段）。
   static ExamOverride diff(ScheduleEvent orig, ScheduleEvent edited) {
     bool sameDay(DateTime a, DateTime b) =>
         a.year == b.year && a.month == b.month && a.day == b.day;
     return ExamOverride(
-      key: orig.jwxtKey!,
+      key: orig.remoteKey!,
       title: edited.title == orig.title ? null : edited.title,
       date: sameDay(edited.date, orig.date)
           ? null

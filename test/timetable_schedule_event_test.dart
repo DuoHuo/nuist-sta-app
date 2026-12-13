@@ -185,15 +185,10 @@ void main() {
       start: DateTime(2030, 5, 1, 9),
       end: DateTime(2030, 5, 1, 11),
     );
-    addTearDown(() async {
-      puCalendar.value = const [];
-      await _c.flushPuEvents();
-    });
-    puCalendar.value = [entry('讲座', '甲楼')];
+    await _c.replacePuEvents([entry('讲座', '甲楼')]);
     final raw = _c.scheduleEvents.singleWhere(
       (e) => e.source == ScheduleSource.pu,
     );
-    await _c.flushPuEvents();
     expect(
       (await ScheduleStore.readEvents())
           .singleWhere((e) => e.id == raw.id)
@@ -204,28 +199,72 @@ void main() {
       await _c.updateScheduleEvent(raw.copyWith(title: '我的讲座', note: '带笔')),
       isTrue,
     );
-    puCalendar.value = [entry('讲座', '乙楼')];
+    await _c.replacePuEvents([entry('讲座', '乙楼')]);
     expect(_c.scheduleEventById(raw.id)!.title, '我的讲座');
     expect(_c.scheduleEventById(raw.id)!.location, '乙楼');
-    puCalendar.value = [entry('专题讲座', '乙楼')];
-    expect(_c.scheduleEventById(raw.id)!.title, '专题讲座');
+    await _c.replacePuEvents([entry('专题讲座', '乙楼')]);
+    expect(_c.scheduleEventById(raw.id)!.title, '我的讲座');
     expect(_c.scheduleEventById(raw.id)!.note, '带笔');
+    final jwxt = _event(
+      'jwxt-7',
+      source: ScheduleSource.jwxt,
+      courseCode: 'TEST7',
+    );
+    await _c.replaceJwxtExams([jwxt]);
+    expect(_c.scheduleEventById(raw.id)!.title, '我的讲座');
+    expect(await _c.restoreAllJwxt(), isFalse);
+    expect(_c.scheduleEventById(raw.id)!.title, '我的讲座');
     expect(await _c.deleteScheduleEvent(raw.id), isTrue);
-    puCalendar.value = [entry('专题讲座', '丙楼')];
+    await _c.replacePuEvents([entry('专题讲座', '丙楼')]);
     expect(_c.scheduleEventById(raw.id), isNull);
-    expect(puCalendar.value.single.id, 7);
-    puCalendar.value = const [];
-    puCalendar.value = [entry('新报名', '甲楼')];
+    await _c.replacePuEvents(const []);
+    await _c.replacePuEvents([entry('新报名', '甲楼')]);
     expect(_c.scheduleEventById(raw.id)!.note, '来自第二课堂 PU');
-    puCalendar.value = const [];
+    await _c.replacePuEvents(const []);
     expect(_c.scheduleEventById(raw.id), isNull);
-    await _c.flushPuEvents();
     expect(
       (await ScheduleStore.readEvents()).where(
         (e) => e.source == ScheduleSource.pu,
       ),
       isEmpty,
     );
+  });
+  test('跨日 PU 整场隐藏，替换和重读保留远程覆盖及其他来源', () async {
+    final entry = (
+      id: 9,
+      title: '跨日活动',
+      address: '测试楼',
+      start: DateTime(2030, 5, 1, 22),
+      end: DateTime(2030, 5, 3, 0),
+    );
+    await _c.replacePuEvents([entry]);
+    final pu = _c.scheduleEvents.where((e) => e.isFromPu).toList();
+    expect(pu.map((e) => e.id), ['pu-9-0', 'pu-9-1']);
+    expect(pu.first.remoteKey, 'pu-9-0');
+    final jwxt = _event(
+      'jwxt-9',
+      source: ScheduleSource.jwxt,
+      courseCode: 'TEST9',
+    );
+    await _c.replaceJwxtExams([jwxt]);
+    await _c.updateScheduleEvent(jwxt.copyWith(title: '本地考试'));
+    await _c.addScheduleEvent(_event('manual-9'));
+    await _c.deleteScheduleEvent(pu.first.id);
+    expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
+    await _c.replacePuEvents([entry]);
+    expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
+    final stored = await ScheduleStore.readEvents();
+    expect(stored.where((e) => e.isFromPu).length, 2);
+    expect(
+      (await ScheduleStore.readExamOverrides()).keys,
+      containsAll(['pu-9-0', 'pu-9-1', jwxt.jwxtKey!]),
+    );
+    await _c.refreshLocal();
+    expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
+    await _c.replacePuEvents(const []);
+    expect((await ScheduleStore.readExamOverrides()).keys, [jwxt.jwxtKey!]);
+    expect(_c.scheduleEventById('jwxt-9')!.title, '本地考试');
+    expect(_c.scheduleEventById('manual-9'), isNotNull);
   });
   late Directory tmp;
   final origClock = TimetableController.clock;
