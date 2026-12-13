@@ -92,7 +92,7 @@ internal object TimetableWidgetLayout {
         }
         val pending = data.pending
         var details = true
-        var multiline = true
+        val multiline = square
         var count = minOf(pending.size, if (square) 2 else data.preferences.courseCount)
         fun blocks() = pending.take(count).mapIndexed { index, course ->
             block(measure, course, data, square, index, innerWidth, details, multiline)
@@ -104,7 +104,6 @@ internal object TimetableWidgetLayout {
             } else blocks.sumOf { it.height.toDouble() }.toFloat()
             return courses + (blocks.size - 1).coerceAtLeast(0) * 5
         }
-        if (needed() > body) { multiline = false; blocks = blocks() }
         if (needed() > body) { details = false; blocks = blocks() }
         while (needed() > body && count > 1) { count--; blocks = blocks() }
         if (needed() > body) {
@@ -150,8 +149,7 @@ internal object TimetableWidgetLayout {
         val nameSize = if (square) { if (main) 16f else 12f } else if (compact) 13f else 14f
         val ongoing = main && course.start <= data.now
         val target = if (ongoing) course.end else course.start
-        val countdown = main && data.preferences.showCountdown && target - data.now in 1..3_600_000L
-        var clock = if (countdown) "${TimetableWidgetUpdates.minutes(data.now, target)} 分钟" else widgetTime(target)
+        var clock = widgetTime(target)
         val clockSize = if (main) 17f else if (compact) 12f else 15f
         var clockWidth = if (square) 0f else maxOf(if (main) 68f else 64f, measure.width(clock, clockSize, true))
         val padding = if (square) 12f else 28f
@@ -212,9 +210,8 @@ internal object TimetableWidgetLayout {
         val textHeight = measure.height(course.displayName, nameSize, textWidth, nameLines, true) +
             (if (detail.isNotEmpty()) 2 + measure.height(detail, 11f, textWidth) else 0f) +
             (if (time.isNotEmpty()) 2 + measure.height(time, timeSize, textWidth) else 0f)
-        val clockLabel = if (compact) "" else if (tomorrow) "明天" else if (countdown) {
-            "距${if (ongoing) course.endLabel else course.startLabel}"
-        } else if (ongoing) course.endLabel else course.startLabel
+        val clockLabel = if (compact) "" else if (tomorrow) "明天"
+            else if (ongoing) course.endLabel else course.startLabel
         val clockHeight = if (clockWidth == 0f) 0f else measure.height(clock, clockSize, clockWidth, medium = true) +
             (if (clockLabel.isNotEmpty()) measure.height(clockLabel, 10f, clockWidth) else 0f)
         val natural = maxOf(textHeight, clockHeight) + if (square || compact) 0 else 4

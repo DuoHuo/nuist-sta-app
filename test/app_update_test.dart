@@ -150,7 +150,8 @@ AnnouncementController freshAnnouncements() {
 /// 关于页的贡献者加载独立于更新，测试只推进本次交互与路由动画。
 Future<void> pumpInteraction(WidgetTester tester) async {
   await tester.pump();
-  await tester.pump(const Duration(milliseconds: 600));
+  // 覆盖默认「优雅」转场的 700ms。
+  await tester.pump(const Duration(milliseconds: 900));
 }
 
 Future<GoRouter> pumpAbout(

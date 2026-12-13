@@ -124,18 +124,16 @@ class TimetableNotifyService {
 
   bool get widgetShowTeacher => _ctl.settings.widgetShowTeacher;
   bool get widgetShowLocation => _ctl.settings.widgetShowLocation;
-  bool get widgetShowCountdown => _ctl.settings.widgetShowCountdown;
   bool get widgetShowCount => _ctl.settings.widgetShowCount;
   bool get widgetShowPeriod => _ctl.settings.widgetShowPeriod;
   int get widgetCourseCount => _ctl.settings.widgetCourseCount;
 
-  /// 五个开关一次取齐。
+  /// 显示开关一次取齐。
   WidgetPrefs widgetPrefs() {
     final s = _ctl.settings;
     return WidgetPrefs(
       showTeacher: s.widgetShowTeacher,
       showLocation: s.widgetShowLocation,
-      showCountdown: s.widgetShowCountdown,
       showCount: s.widgetShowCount,
       showPeriod: s.widgetShowPeriod,
       courseCount: s.widgetCourseCount,
@@ -152,8 +150,6 @@ class TimetableNotifyService {
       _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowTeacher: v));
   Future<void> setWidgetShowLocation(bool v) =>
       _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowLocation: v));
-  Future<void> setWidgetShowCountdown(bool v) =>
-      _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowCountdown: v));
   Future<void> setWidgetShowCount(bool v) =>
       _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowCount: v));
   Future<void> setWidgetShowPeriod(bool v) =>
@@ -511,7 +507,6 @@ class TimetableNotifyService {
       s.maxWeeks,
       s.widgetShowTeacher,
       s.widgetShowLocation,
-      s.widgetShowCountdown,
       s.widgetShowCount,
       s.widgetShowPeriod,
       s.widgetCourseCount,

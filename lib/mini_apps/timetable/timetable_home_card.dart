@@ -162,7 +162,6 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
             key: const Key('home_card_header'),
             title: tomorrow.title ?? '明天',
             subtitle: items.isEmpty ? '今天没有课' : '今天的课已上完',
-            onTap: _openTimetable,
           );
           final all = mergeHomeEntries(
             _controller,
@@ -177,12 +176,7 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final entry in list)
-                  _entryRow(
-                    entry,
-                    now,
-                    slotDate: tomorrowDate,
-                    onCourseTap: (_) => _openTimetable(),
-                  ),
+                  _entryRow(entry, now, slotDate: tomorrowDate),
               ],
             ),
           ];
@@ -193,7 +187,6 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
             subtitle: week != null && week >= 1
                 ? '周$weekday · 第 $week 周'
                 : '周$weekday',
-            onTap: _openTimetable,
           );
           // 今天还有没结束的可见日程时照常列出（EV-1：学期外 / 没有课程的日子也显示）。
           final allDone = entries.every((e) => e.isDone(now));
@@ -211,92 +204,68 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
               ),
             ];
           } else if (tomorrow.kind == HomeTomorrowKind.termEnded && allDone) {
-            body = [
-              InkWell(
-                onTap: _openTimetable,
-                borderRadius: BorderRadius.circular(8),
-                child: _StatusLine(text: tomorrow.message ?? '本学期已结束'),
-              ),
-            ];
+            body = [_StatusLine(text: tomorrow.message ?? '本学期已结束')];
           } else if (allDone) {
             body = [
-              InkWell(
-                onTap: _openTimetable,
-                borderRadius: BorderRadius.circular(8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _StatusLine(text: entries.isEmpty ? '今天没有课' : '已上完'),
-                    // 明天没课 / 距开学 N 天：今天最后一项结束后才显示。
-                    if (ended) ?_tomorrowNote(tomorrow),
-                  ],
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _StatusLine(text: entries.isEmpty ? '今天没有课' : '已上完'),
+                  // 明天没课 / 距开学 N 天：今天最后一项结束后才显示。
+                  if (ended) ?_tomorrowNote(tomorrow),
+                ],
               ),
             ];
           } else {
-            body = [
-              for (final entry in visible)
-                _entryRow(
-                  entry,
-                  now,
-                  // 10/19：点课程行与点卡片相同，只打开课表页，不再弹详情 / 编辑。
-                  onCourseTap: (_) => _openTimetable(),
-                ),
-            ];
+            body = [for (final entry in visible) _entryRow(entry, now)];
           }
         }
 
         return Material(
           color: colors.surface,
           borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
-          child: Stack(
-            children: [
-              Padding(
-                // 设计师 10/20：顶仍 12；底内边距 12→8；标题到第一项见下方 SizedBox。
-                padding: const EdgeInsets.fromLTRB(
-                  TimetableTheme.cardPaddingH,
-                  TimetableTheme.cardPaddingV,
-                  TimetableTheme.cardPaddingH,
-                  8,
+          child: InkWell(
+            key: const Key('home_card_tap'),
+            onTap: _openTimetable,
+            borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+            child: Stack(
+              children: [
+                Padding(
+                  // 设计师 10/20：顶仍 12；底内边距 12→8；标题到第一项见下方 SizedBox。
+                  padding: const EdgeInsets.fromLTRB(
+                    TimetableTheme.cardPaddingH,
+                    TimetableTheme.cardPaddingV,
+                    TimetableTheme.cardPaddingH,
+                    8,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      header,
+                      // 「刚刚同步 / x 分钟前同步」已按作者意见删除。
+                      const SizedBox(height: 6),
+                      ...body,
+                    ],
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    header,
-                    // 「刚刚同步 / x 分钟前同步」已按作者意见删除。
-                    const SizedBox(height: 6),
-                    ...body,
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  /// 一行：课程沿用 [_CourseRow]；日程用 [ScheduleHomeRow]（考试 / 日程胶囊），点开课表。
-  Widget _entryRow(
-    HomeEntry entry,
-    DateTime now, {
-    DateTime? slotDate,
-    required void Function(TodayCourseItem item) onCourseTap,
-  }) {
+  /// 展示课程或日程，点击统一由外层卡片处理。
+  Widget _entryRow(HomeEntry entry, DateTime now, {DateTime? slotDate}) {
     final course = entry.course;
     if (course != null) {
-      return _CourseRow(
-        item: course,
-        now: now,
-        slotDate: slotDate ?? now,
-        onTap: () => onCourseTap(course),
-      );
+      return _CourseRow(item: course, now: now, slotDate: slotDate ?? now);
     }
     return ScheduleHomeRow(
       controller: _controller,
       event: entry.event!,
       done: entry.isDone(now),
-      onTap: _openTimetable,
     );
   }
 
@@ -337,56 +306,46 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
 /// 刷新按钮不在这一行里，由外层卡片 Stack 叠在右侧预留的 48dp 宽区域内
 /// （[_chevronSize] 左侧），见 [TimetableHomeCard] 的 build。
 class _CardHeader extends StatelessWidget {
-  const _CardHeader({
-    super.key,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
+  const _CardHeader({super.key, required this.title, required this.subtitle});
 
   final String title;
   final String subtitle;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Row(
-        children: [
-          Icon(Icons.calendar_today_outlined, size: 18, color: colors.accent),
-          const SizedBox(width: 6),
-          // 标题始终完整显示；副标题放不下时整体换到标题下一行（不挤占标题）。
-          Expanded(
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 2,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  title,
-                  key: const Key('home_card_title'),
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: colors.titleText,
-                  ),
+    return Row(
+      children: [
+        Icon(Icons.calendar_today_outlined, size: 18, color: colors.accent),
+        const SizedBox(width: 6),
+        // 标题始终完整显示；副标题放不下时整体换到标题下一行（不挤占标题）。
+        Expanded(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                title,
+                key: const Key('home_card_title'),
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: colors.titleText,
                 ),
-                Text(
-                  subtitle,
-                  key: const Key('home_card_subtitle'),
-                  style: TimetableTheme.microStyle(color: colors.hint),
-                ),
-              ],
-            ),
+              ),
+              Text(
+                subtitle,
+                key: const Key('home_card_subtitle'),
+                style: TimetableTheme.microStyle(color: colors.hint),
+              ),
+            ],
           ),
-          // 给叠放的刷新按钮留位，文字不会钻到按钮下面。
-          const SizedBox(width: TimetableTheme.iconTapSize),
-          Icon(Icons.chevron_right, color: colors.chevron, size: _chevronSize),
-        ],
-      ),
+        ),
+        // 给叠放的刷新按钮留位，文字不会钻到按钮下面。
+        const SizedBox(width: TimetableTheme.iconTapSize),
+        Icon(Icons.chevron_right, color: colors.chevron, size: _chevronSize),
+      ],
     );
   }
 }
@@ -437,13 +396,11 @@ class _CourseRow extends StatelessWidget {
     required this.item,
     required this.now,
     required this.slotDate,
-    required this.onTap,
   });
 
   final TodayCourseItem item;
   final DateTime now;
   final DateTime slotDate;
-  final VoidCallback onTap;
 
   /// "08:00" → 当天该时刻；格式不对返回 null。
   DateTime? _at(String? hhmm) {
@@ -485,132 +442,126 @@ class _CourseRow extends StatelessWidget {
       color: done ? colors.hint : colors.labelText,
     );
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        // spec-next-1020b：项内上下 8、项间距 2（bottom 含间距）。
-        padding: const EdgeInsets.fromLTRB(0, 8, 0, 2),
-        // 色条随内容高度伸缩（单遍 Stack 布局，避免 IntrinsicHeight 双遍测量）：
-        // 左侧 3dp 色条（上下各缩进 2dp）+ 8dp 间距 = 11dp，右侧内容随换行增高。
-        child: Stack(
-          children: [
-            Positioned(
-              left: 0,
-              top: 2,
-              bottom: 2,
-              width: 3,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: done ? colors.divider : color,
-                  borderRadius: BorderRadius.circular(1.5),
-                ),
+    return Padding(
+      // spec-next-1020b：项内上下 8、项间距 2（bottom 含间距）。
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 2),
+      // 色条随内容高度伸缩（单遍 Stack 布局，避免 IntrinsicHeight 双遍测量）：
+      // 左侧 3dp 色条（上下各缩进 2dp）+ 8dp 间距 = 11dp，右侧内容随换行增高。
+      child: Stack(
+        children: [
+          Positioned(
+            left: 0,
+            top: 2,
+            bottom: 2,
+            width: 3,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: done ? colors.divider : color,
+                borderRadius: BorderRadius.circular(1.5),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(left: 11),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minWidth: double.infinity,
-                  minHeight: 40,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    // 长课名换行显示，不截断；实验课轻标「实验」提示压缩课间规则。
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            courseDisplayName(
-                              course: item.course,
-                              slot: item.slot,
-                            ),
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              height: 1.2,
-                              color: fg,
-                            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: 11),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: double.infinity,
+                minHeight: 40,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // 长课名换行显示，不截断；实验课轻标「实验」提示压缩课间规则。
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          courseDisplayName(
+                            course: item.course,
+                            slot: item.slot,
+                          ),
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                            color: fg,
                           ),
                         ),
-                        if (isLab) ...[
-                          const SizedBox(width: 6),
-                          SchedulePill(
-                            key: const Key('home_course_lab_pill'),
-                            text: '实验',
-                            color: done
-                                ? colors.hint
-                                : TimetableTheme.readableCellText(
-                                    colors.surface,
-                                    pair.fg,
-                                  ),
-                          ),
-                        ],
+                      ),
+                      if (isLab) ...[
+                        const SizedBox(width: 6),
+                        SchedulePill(
+                          key: const Key('home_course_lab_pill'),
+                          text: '实验',
+                          color: done
+                              ? colors.hint
+                              : TimetableTheme.readableCellText(
+                                  colors.surface,
+                                  pair.fg,
+                                ),
+                        ),
                       ],
-                    ),
-                    // item 2：课名与第二行间距 2。
-                    const SizedBox(height: 2),
-                    // item 13：时间 · 节次 / 地点 / 老师各一行，长文本换行、不截断；
-                    // 地点、老师为空时不占行。
+                    ],
+                  ),
+                  // item 2：课名与第二行间距 2。
+                  const SizedBox(height: 2),
+                  // item 13：时间 · 节次 / 地点 / 老师各一行，长文本换行、不截断；
+                  // 地点、老师为空时不占行。
+                  Text(
+                    timeLine,
+                    key: const Key('home_course_time'),
+                    style: subStyle,
+                  ),
+                  if (item.slot.location.isNotEmpty)
                     Text(
-                      timeLine,
-                      key: const Key('home_course_time'),
+                      item.slot.location,
+                      key: const Key('home_course_location'),
                       style: subStyle,
                     ),
-                    if (item.slot.location.isNotEmpty)
-                      Text(
-                        item.slot.location,
-                        key: const Key('home_course_location'),
-                        style: subStyle,
+                  if (item.slot.teacher.isNotEmpty)
+                    Text(
+                      item.slot.teacher,
+                      key: const Key('home_course_teacher'),
+                      style: subStyle,
+                    ),
+                  if (item.status == TodayCourseStatus.ongoing) ...[
+                    const SizedBox(height: 2),
+                    // item 4：「上课中·还剩 N 分钟」+ 2dp 主色进度条（已过去的比例）。
+                    Text(
+                      remaining == null
+                          ? '上课中'
+                          : formatClassRemaining(remaining),
+                      key: const Key('home_course_remaining'),
+                      style: TimetableTheme.microStyle(color: colors.accent),
+                    ),
+                    const SizedBox(height: 3),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(1),
+                      child: LinearProgressIndicator(
+                        key: const Key('home_course_progress'),
+                        value: (item.progress ?? 0).clamp(0.0, 1.0),
+                        minHeight: 2,
+                        backgroundColor: colors.divider,
+                        color: colors.accent,
                       ),
-                    if (item.slot.teacher.isNotEmpty)
-                      Text(
-                        item.slot.teacher,
-                        key: const Key('home_course_teacher'),
-                        style: subStyle,
-                      ),
-                    if (item.status == TodayCourseStatus.ongoing) ...[
-                      const SizedBox(height: 2),
-                      // item 4：「上课中·还剩 N 分钟」+ 2dp 主色进度条（已过去的比例）。
-                      Text(
-                        remaining == null
-                            ? '上课中'
-                            : formatClassRemaining(remaining),
-                        key: const Key('home_course_remaining'),
+                    ),
+                  ],
+                  if (item.status == TodayCourseStatus.upcoming &&
+                      item.minutesUntilStart != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        formatClassCountdown(item.minutesUntilStart!),
+                        key: const Key('home_course_countdown'),
                         style: TimetableTheme.microStyle(color: colors.accent),
                       ),
-                      const SizedBox(height: 3),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(1),
-                        child: LinearProgressIndicator(
-                          key: const Key('home_course_progress'),
-                          value: (item.progress ?? 0).clamp(0.0, 1.0),
-                          minHeight: 2,
-                          backgroundColor: colors.divider,
-                          color: colors.accent,
-                        ),
-                      ),
-                    ],
-                    if (item.status == TodayCourseStatus.upcoming &&
-                        item.minutesUntilStart != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          formatClassCountdown(item.minutesUntilStart!),
-                          key: const Key('home_course_countdown'),
-                          style: TimetableTheme.microStyle(
-                            color: colors.accent,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

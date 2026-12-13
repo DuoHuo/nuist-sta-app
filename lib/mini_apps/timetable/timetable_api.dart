@@ -405,8 +405,23 @@ class TimetableApi {
 
   /// Asia/Shanghai (UTC+8) 当天日期，与设备时区无关。
   static DateTime shanghaiToday() {
-    final t = DateTime.now().toUtc().add(const Duration(hours: 8));
+    final t = shanghaiNow();
     return DateTime(t.year, t.month, t.day);
+  }
+
+  /// 北京时间的完整时刻；使用年月日时分秒比较学校日程，不受设备时区影响。
+  static DateTime shanghaiNow() {
+    final t = DateTime.now().toUtc().add(const Duration(hours: 8));
+    return DateTime(
+      t.year,
+      t.month,
+      t.day,
+      t.hour,
+      t.minute,
+      t.second,
+      t.millisecond,
+      t.microsecond,
+    );
   }
 
   /// `yyyy-MM-dd`，不带时间。

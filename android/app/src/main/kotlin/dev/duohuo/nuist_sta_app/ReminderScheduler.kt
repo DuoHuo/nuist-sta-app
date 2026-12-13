@@ -134,8 +134,10 @@ object ReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val b = Notification.Builder(ctx, CHANNEL_ID)
+        val icon = AppIconStore.notificationIcon(ctx)
         val body = intent.getStringExtra("body") ?: ""
-        val n = b.setSmallIcon(R.drawable.ic_stat_class)
+        val n = b.setSmallIcon(icon.first)
+            .setLargeIcon(icon.second)
             .setContentTitle(intent.getStringExtra("title") ?: "即将上课")
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
@@ -177,7 +179,7 @@ class NotifySystemEventReceiver : BroadcastReceiver() {
             } catch (error: Exception) {
                 diagnostics.add(notifyFailureDetails(error, "reminder.system_reschedule") + ("reason_code" to "reminder_reschedule_failed"))
             }
-            try { TimetableWidgetProvider.refreshAll(app) } catch (error: Exception) {
+            try { TimetableWidgetProvider.refreshAll(app, force = true) } catch (error: Exception) {
                 diagnostics.add(notifyFailureDetails(error, "widget.system_refresh") + ("reason_code" to "widget_refresh_failed"))
             }
         }

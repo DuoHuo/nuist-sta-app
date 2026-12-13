@@ -128,6 +128,7 @@ class _TimetableExportPageState extends State<TimetableExportPage> {
     final palette = AppPalette.of(context);
     return showAppModalBottomSheet<void>(
       context: context,
+      enablePredictiveBackScale: true,
       backgroundColor: palette.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),

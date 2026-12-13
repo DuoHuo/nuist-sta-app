@@ -625,7 +625,6 @@ void main() {
         prefs: const WidgetPrefs(
           showTeacher: false,
           showLocation: false,
-          showCountdown: false,
           showCount: false,
           courseCount: 1,
         ),
@@ -645,7 +644,6 @@ void main() {
       expect(json['prefs'], {
         'showTeacher': false,
         'showLocation': false,
-        'showCountdown': false,
         'showCount': false,
         'showPeriod': true,
         'courseCount': 1,
@@ -786,58 +784,31 @@ void main() {
       expect(first['nodes'], '第1-2节');
     });
 
-    test('23:59 下一次刷新为次日 00:01（原生排闹钟另加 1 秒）', () {
+    test('23:59 下一次刷新为次日零点（原生排闹钟另加 50 毫秒）', () {
       expect(
         nextWidgetRefreshAt(late, [evening, morning]),
-        DateTime(2026, 10, 21, 0, 1),
+        DateTime(2026, 10, 21),
       );
-      expect(nextWidgetRefreshAt(late, []), DateTime(2026, 10, 21, 0, 1));
+      expect(nextWidgetRefreshAt(late, []), DateTime(2026, 10, 21));
     });
 
-    test('刷新候选：上下课及其前 1 小时，严格排除当前边界', () {
+    test('刷新候选仅上下课和零点，严格排除当前边界', () {
       final c = _c('高数', DateTime(2026, 10, 20, 8), minutes: 120);
-      final boundaries = [
-        DateTime(2026, 10, 20, 7),
-        c.start,
-        DateTime(2026, 10, 20, 9),
-        c.end,
-        DateTime(2026, 10, 21, 0, 1),
-      ];
+      final boundaries = [c.start, c.end, DateTime(2026, 10, 21)];
       var now = DateTime(2026, 10, 20, 6);
       for (final expected in boundaries) {
-        expect(nextWidgetRefreshAt(now, [c], showCountdown: false), expected);
+        expect(nextWidgetRefreshAt(now, [c]), expected);
         now = expected;
       }
     });
 
-    test('距上课按课程时刻计算：17:56 到 18:45 为 49 分钟，并在分钟变化后刷新', () {
-      final now = DateTime(2026, 10, 28, 17, 56);
-      final course = _c('示例晚课', DateTime(2026, 10, 28, 18, 45));
-      expect(widgetCountdownMinutes(now, course.start), 49);
-      expect(
-        widgetCountdownMinutes(
-          now.add(const Duration(seconds: 30)),
-          course.start,
-        ),
-        49,
-      );
-      expect(
-        widgetCountdownMinutes(
-          now.add(const Duration(minutes: 1)),
-          course.start,
-        ),
-        48,
-      );
-      expect(widgetCountdownMinutes(course.start, course.start), 0);
-      expect(widgetCountdownMinutes(course.end, course.start), 0);
-      expect(
-        nextWidgetRefreshAt(now, [course]),
-        DateTime(2026, 10, 28, 17, 57),
-      );
-      expect(
-        nextWidgetRefreshAt(now, [course], showCountdown: false),
-        course.start,
-      );
+    test('课前和进行中只在上下课边界刷新', () {
+      final course = _c('示例晚课', DateTime(2026, 10, 28, 18, 45), minutes: 120);
+      final before = DateTime(2026, 10, 28, 17, 56);
+      final ongoing = DateTime(2026, 10, 28, 19, 56, 30);
+      expect(nextWidgetRefreshAt(before, [course]), course.start);
+      expect(nextWidgetRefreshAt(ongoing, [course]), course.end);
+      expect(nextWidgetRefreshAt(course.end, [course]), DateTime(2026, 10, 29));
     });
 
     test('跨零点：23:59 明天早八，00:02 重新选为今天主课', () {
@@ -963,21 +934,19 @@ void main() {
       expect(plan.single.classStart.day, 9);
     });
 
-    test('小组件开关：默认全开，setter 持久化并立即刷新', () async {
+    test('小组件显示开关默认开启，setter 持久化并立即刷新', () async {
       final b = _FakeBridge();
       final s = svc(b);
       expect(s.widgetPrefs(), const WidgetPrefs());
       await s.setWidgetShowTeacher(false);
       await s.setWidgetShowLocation(false);
-      await s.setWidgetShowCountdown(false);
       await s.setWidgetShowCount(false);
       await s.setWidgetShowPeriod(false);
       await s.setWidgetCourseCount(3);
-      expect(b.widgets, hasLength(6));
+      expect(b.widgets, hasLength(5));
       expect(b.widgets.last['prefs'], {
         'showTeacher': false,
         'showLocation': false,
-        'showCountdown': false,
         'showCount': false,
         'showPeriod': false,
         'courseCount': 3,
@@ -995,7 +964,13 @@ void main() {
       expect(c.settings.widgetShowCount, isFalse);
       final json = c.settings.toJson();
       expect(json.containsKey('widgetShowUpcoming'), isFalse);
-      expect(TimetableSettings.fromJson(json).widgetShowCountdown, isFalse);
+      expect(json.containsKey('widgetShowCountdown'), isFalse);
+      final legacy = TimetableSettings.fromJson({
+        ...json,
+        'widgetShowCountdown': true,
+      });
+      expect(legacy.widgetShowTeacher, isFalse);
+      expect(legacy.toJson().containsKey('widgetShowCountdown'), isFalse);
     });
 
     test('4×6 周末 payload 只在未单独设置时跟随外观', () async {

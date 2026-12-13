@@ -12,6 +12,7 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.drawable.Icon
 import android.graphics.Matrix
 import android.media.ExifInterface
@@ -99,6 +100,13 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             "pickImage" -> pickImage(result)
             "setCustomIcon" -> setCustomIcon(call, result)
             "pinCustomIcon" -> pinCustomIcon(result)
+            "shortcutPermission" -> result.success(DesktopShortcutPermission.check(app))
+            "openShortcutSettings" -> result.success(DesktopShortcutPermission.openSettings(binding?.activity ?: app))
+            "clearCustomIcon" -> runInBackground(result, "icon_failed", "删除上次图片失败", "app_icon.clear_custom") {
+                if (customInFlight) throw AppIconFailure("icon_failed", "正在处理自定义图标")
+                AppIconStore.clearCustomIcon(app)
+                AppIconStore.state(app)
+            }
             else -> result.notImplemented()
         }
     }
@@ -269,7 +277,7 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
     }
 
     private fun normalizeCode(code: String?): String = when (code) {
-        "too_large", "invalid_image", "pick_failed", "shortcut_unsupported", "shortcut_failed", "icon_failed" -> code
+        "too_large", "invalid_image", "pick_failed", "shortcut_unsupported", "shortcut_failed", "shortcut_permission_required", "icon_failed" -> code
         "image_too_large" -> "too_large"
         "image_read", "no_image" -> "pick_failed"
         "unsupported" -> "shortcut_unsupported"
@@ -388,6 +396,27 @@ internal object AppIconStore {
     )
 
     fun isBuiltin(id: String): Boolean = aliases.containsKey(id)
+
+    private val notificationBitmaps = mutableMapOf<Int, Bitmap>()
+
+    /** 通知大小图标使用同一款内置资源，后台发送时读取当前桌面入口。 */
+    @Synchronized
+    fun notificationIcon(context: Context): Pair<Int, Bitmap> {
+        val resource = when (currentBuiltin(context)) {
+            "alt" -> R.mipmap.ic_launcher_alt
+            "mascot" -> R.mipmap.ic_launcher_mascot
+            "mascot_color" -> R.mipmap.ic_launcher_mascot_color
+            else -> R.mipmap.ic_launcher
+        }
+        val bitmap = notificationBitmaps.getOrPut(resource) {
+            val drawable = context.resources.getDrawable(resource, context.theme)
+            Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
+                drawable.setBounds(0, 0, it.width, it.height)
+                drawable.draw(Canvas(it))
+            }
+        }
+        return resource to bitmap
+    }
 
     fun isCustomShortcut(id: String): Boolean = id == SHORTCUT_ID || id.startsWith(SHORTCUT_PREFIX)
 
@@ -824,6 +853,9 @@ internal object AppIconStore {
         bitmap: Bitmap,
         previousIconBytes: ByteArray? = readCustomIcon(context),
     ) {
+        if (DesktopShortcutPermission.check(context) == false) {
+            throw AppIconFailure("shortcut_permission_required", "请开启添加桌面快捷方式权限")
+        }
         refreshPinConfirmation(context)
         val prefs = prefs(context)
         val pinnedIds = manager.pinnedShortcuts.filter { isCustomShortcut(it.id) }.map { it.id }.toSet()
@@ -913,6 +945,23 @@ internal object AppIconStore {
             intent,
             android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    /** 清除保存图片与未确认的动态请求，系统已固定的快捷方式保留。 */
+    @Synchronized
+    fun clearCustomIcon(context: Context) {
+        val directory = iconDirectory(context)
+        for (name in listOf("${ICON_FILE}.tmp", "${ICON_FILE}.bak", ICON_FILE)) {
+            val file = File(directory, name)
+            if (file.exists() && !file.delete()) throw AppIconFailure("storage", "无法删除上次图片")
+        }
+        val manager = shortcutManager(context)
+        if (manager != null) {
+            val pinned = manager.pinnedShortcuts.map { it.id }.toSet()
+            val pending = manager.dynamicShortcuts.filter { isCustomShortcut(it.id) && it.id !in pinned }
+            if (pending.isNotEmpty()) manager.removeDynamicShortcuts(pending.map { it.id })
+        }
+        clearShortcutPending(context)
     }
 
     fun readCustomIcon(context: Context): ByteArray? = try {

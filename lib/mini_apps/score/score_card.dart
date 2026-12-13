@@ -69,9 +69,9 @@ class _ScoreCardState extends State<ScoreCard> {
         }
 
         return InkWell(
-          onTap: report == null
-              ? null
-              : () => AppNavigation.push(context, '/apps/scores'),
+          onTap: c.portalBound
+              ? () => AppNavigation.push(context, '/apps/scores')
+              : null,
           borderRadius: BorderRadius.circular(12),
           child: Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),

@@ -52,6 +52,15 @@ abstract interface class AppIconBridge {
 
   /// 使用已保存的自定义图标请求一个新的桌面快捷方式。
   Future<AppIconState> pinCustomIcon();
+
+  /// 删除保存的自定义图片与未确认请求，保留已固定的桌面快捷方式。
+  Future<AppIconState> clearCustomIcon();
+
+  /// 查询桌面快捷方式权限；系统未提供可读取的权限开关时返回 null。
+  Future<bool?> shortcutPermission();
+
+  /// 打开本应用的桌面快捷方式权限设置页，不请求其他权限。
+  Future<bool> openShortcutSettings();
 }
 
 /// 通过 `nuist/app_icon` 调用 Android 原生实现。
@@ -63,6 +72,40 @@ class MethodChannelAppIconBridge implements AppIconBridge {
   static final _log = AppLog.logger('app_icon.bridge');
 
   final MethodChannel _channel;
+
+  @override
+  Future<bool?> shortcutPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('shortcutPermission');
+    } on MissingPluginException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'shortcutPermission');
+    } on PlatformException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'shortcutPermission');
+    }
+  }
+
+  @override
+  Future<bool> openShortcutSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openShortcutSettings') == true;
+    } on MissingPluginException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'openShortcutSettings');
+    } on PlatformException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'openShortcutSettings');
+    }
+  }
+
+  @override
+  Future<AppIconState> clearCustomIcon() async {
+    try {
+      final value = await _channel.invokeMethod<Object?>('clearCustomIcon');
+      return _parseState(value);
+    } on MissingPluginException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'clearCustomIcon');
+    } on PlatformException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'clearCustomIcon');
+    }
+  }
 
   @override
   Future<AppIconState> getState() async {
@@ -174,6 +217,7 @@ class MethodChannelAppIconBridge implements AppIconBridge {
     'pick_failed' => 'pick_failed',
     'shortcut_unsupported' => 'shortcut_unsupported',
     'shortcut_failed' => 'shortcut_failed',
+    'shortcut_permission_required' => 'shortcut_permission_required',
     'icon_failed' => 'icon_failed',
     _ => 'platform_error',
   };

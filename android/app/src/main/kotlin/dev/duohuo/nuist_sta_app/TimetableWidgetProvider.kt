@@ -1,88 +1,75 @@
 package dev.duohuo.nuist_sta_app
 
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ComponentName
-import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import dev.duohuo.nuist_sta_app.widget.TimetableGlanceWidget
-import dev.duohuo.nuist_sta_app.widget.TimetableWidgetData
+import android.os.Bundle
+import dev.duohuo.nuist_sta_app.widget.TimetableWeekWidgetRuntime
+import dev.duohuo.nuist_sta_app.widget.TimetableWidgetRuntime
 import dev.duohuo.nuist_sta_app.widget.TimetableWidgetUpdates
 
 /** 4×2 今日课表。保留组件名，使已固定的小组件在应用升级后继续有效。 */
-open class TimetableWidgetProvider : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = TimetableGlanceWidget(square = false)
+open class TimetableWidgetProvider : AppWidgetProvider() {
+    protected open val square: Boolean = false
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_SCHEDULE) {
-            val pending = goAsync()
-            val app = context.applicationContext
-            TimetableNativeWork.background(app, "widget.schedule", "widget_broadcast_failed", pending::finish) {
-                TimetableWidgetData.invalidate(app)
-                TimetableWidgetUpdates.schedule(app)
+        when (intent.action) {
+            TimetableWidgetUpdates.ACTION_TICK -> {
+                val pending = goAsync()
+                val app = context.applicationContext
+                TimetableNativeWork.background(app, "widget.tick", "widget_broadcast_failed", pending::finish) {
+                    val manager = AppWidgetManager.getInstance(app)
+                    TimetableWidgetRuntime.render(app, manager,
+                        manager.getAppWidgetIds(ComponentName(app, TimetableWidgetProvider::class.java)), false)
+                    TimetableWidgetRuntime.render(app, manager,
+                        manager.getAppWidgetIds(ComponentName(app, TimetableWidget2x2Provider::class.java)), true)
+                    TimetableWeekWidgetRuntime.render(app, manager,
+                        manager.getAppWidgetIds(ComponentName(app, TimetableWeekWidgetProvider::class.java)))
+                    TimetableWidgetUpdates.schedule(app)
+                }
             }
-            return
-        }
-        if (intent.action == TimetableWidgetUpdates.ACTION_TICK) {
-            val pending = goAsync()
-            val app = context.applicationContext
-            TimetableNativeWork.background(app, "widget.tick", "widget_broadcast_failed", pending::finish) {
-                TimetableWidgetUpdates.refresh(app)
-            }
-            return
-        }
-        try {
-            super.onReceive(context, intent)
-            if (intent.action == TimetableWidgetUpdates.ACTION_REFRESH) {
+            TimetableWidgetUpdates.ACTION_REFRESH -> {
                 val manager = AppWidgetManager.getInstance(context)
-                val ids = manager.getAppWidgetIds(ComponentName(context, javaClass))
-                if (ids.isNotEmpty()) onUpdate(context, manager, ids)
+                update(context, manager, manager.getAppWidgetIds(ComponentName(context, javaClass)), "refresh")
             }
-        } catch (error: Exception) {
-            recordBackgroundFailure(context, "widget.receive", error)
+            else -> super.onReceive(context, intent)
         }
     }
 
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
-        try {
-            super.onUpdate(context, appWidgetManager, appWidgetIds)
-            requestSchedule(context)
-        } catch (error: Exception) {
-            recordBackgroundFailure(context, "widget.update", error)
-        }
+    override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
+        update(context, manager, appWidgetIds, "update")
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        update(context, manager, intArrayOf(id), "resize")
     }
 
     override fun onDisabled(context: Context) {
-        try {
-            super.onDisabled(context)
-            requestSchedule(context)
-        } catch (error: Exception) {
-            recordBackgroundFailure(context, "widget.disabled", error)
+        val pending = goAsync()
+        TimetableNativeWork.background(context, "widget.disabled", "widget_broadcast_failed", pending::finish) {
+            TimetableWidgetUpdates.schedule(context)
         }
     }
 
-    private fun recordBackgroundFailure(context: Context, stage: String, error: Exception) {
-        TimetableNativeWork.background(context, stage, "widget_broadcast_failed") {
-            it.add(notifyFailureDetails(error, stage) + ("reason_code" to "widget_broadcast_failed"))
+    private fun update(context: Context, manager: AppWidgetManager, ids: IntArray, stage: String) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        TimetableNativeWork.background(app, "widget.$stage", "widget_broadcast_failed", pending::finish) {
+            TimetableWidgetRuntime.render(app, manager, ids, square)
+            TimetableWidgetUpdates.schedule(app)
         }
-    }
-
-    private fun requestSchedule(context: Context) {
-        // Glance 自己持有当前广播的 goAsync/Worker；排程使用独立广播持有生命周期，
-        // 不能在同一接收回调第二次 goAsync，也不能依赖 daemon 线程保活。
-        context.sendBroadcast(Intent(ACTION_SCHEDULE).setComponent(ComponentName(context, javaClass)))
     }
 
     companion object {
-        private const val ACTION_SCHEDULE = "dev.duohuo.nuist_sta_app.WIDGET_SCHEDULE"
-        /** 接收 Flutter 现有 payload，并通知两种尺寸重新组合。 */
+        /** 接收 Flutter 现有 payload，并通知三种尺寸刷新。 */
         fun savePayload(context: Context, json: String) = TimetableWidgetUpdates.save(context, json)
 
         /** 开机、时间变化和手动同步共用入口。 */
-        fun refreshAll(context: Context) = TimetableWidgetUpdates.refresh(context)
+        fun refreshAll(context: Context, force: Boolean = false) = TimetableWidgetUpdates.refresh(context, force)
 
-        /** 保留桥接入口；配置变化也影响密度、语言和字号，统一重新组合。 */
+        /** 配置变化影响密度、语言和字号，统一重新组合。 */
         fun refreshIfNightChanged(context: Context) = TimetableWidgetUpdates.refresh(context)
     }
 }

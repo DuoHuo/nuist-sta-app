@@ -27,7 +27,6 @@ Future<void> showCourseDetailSheet(
   return showAppModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    enablePredictiveBackScale: false,
     backgroundColor: Colors.transparent,
     constraints: const BoxConstraints(maxWidth: 560),
     builder: (_) => detail,
@@ -483,7 +482,6 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
     await showAppModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      enablePredictiveBackScale: false,
       backgroundColor: Colors.transparent,
       constraints: const BoxConstraints(maxWidth: 560),
       builder: (sheetContext) {

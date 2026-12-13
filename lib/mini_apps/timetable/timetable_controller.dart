@@ -1248,7 +1248,10 @@ class TimetableController extends ChangeNotifier {
 
   /// 「今天」（Asia/Shanghai），测试可替换。
   @visibleForTesting
-  static DateTime Function() clock = TimetableApi.shanghaiToday;
+  static DateTime Function() clock = TimetableApi.shanghaiNow;
+
+  /// 北京时间的完整时刻，遵循测试时钟 [clock]。
+  DateTime get now => clock();
 
   /// 当前日期（Asia/Shanghai 零点，遵循测试时钟 [clock]）。
   DateTime get today => _today;
@@ -1636,7 +1639,6 @@ class TimetableController extends ChangeNotifier {
     'showExams',
     'widgetShowTeacher',
     'widgetShowLocation',
-    'widgetShowCountdown',
     'widgetShowCount',
     'widgetShowPeriod',
     'widgetCourseCount',
@@ -5649,15 +5651,20 @@ class TimetableController extends ChangeNotifier {
 
   void _ensurePartitionedExams(DateTime today) {
     _ensureMergedExams();
-    final day = DateTime(today.year, today.month, today.day);
-    final key = (_mergedExamsCache, day);
+    final minute = DateTime(
+      today.year,
+      today.month,
+      today.day,
+      today.hour,
+      today.minute,
+    );
+    final key = (_mergedExamsCache, minute);
     if (_partitionedExamsKey == key) return;
     _partitionedExamsKey = key;
     final upcoming = <ScheduleEvent>[];
     final past = <ScheduleEvent>[];
     for (final e in _mergedExamsCache) {
-      final examDay = DateTime(e.date.year, e.date.month, e.date.day);
-      if (examDay.isBefore(day)) {
+      if (!e.endAt.isAfter(today)) {
         past.add(e);
       } else {
         upcoming.add(e);
@@ -5685,13 +5692,13 @@ class TimetableController extends ChangeNotifier {
     _pastExamsCache = List.unmodifiable(past);
   }
 
-  /// [today]（只取年月日）起往后的合并后考试，按日期与开始时间升序（带缓存）。
+  /// [today] 时刻尚未结束的合并后考试，按日期与开始时间升序（按分钟缓存）。
   List<ScheduleEvent> upcomingExamsOn(DateTime today) {
     _ensurePartitionedExams(today);
     return _upcomingExamsCache;
   }
 
-  /// 早于 [today]（只取年月日）的合并后考试，按日期与开始时间倒序（带缓存）。
+  /// 在 [today] 时刻已结束的合并后考试，按日期与开始时间倒序（按分钟缓存）。
   List<ScheduleEvent> pastExamsOn(DateTime today) {
     _ensurePartitionedExams(today);
     return _pastExamsCache;

@@ -197,7 +197,7 @@ enum WidgetDataState {
 /// 小组件不可用时的原因；只有明确未绑定教务才提示登录。
 enum WidgetUpdateReason { noSchedule, jwxtUnbound, jwxtExpired }
 
-/// 小组件课程块样式：主块样式（大块，含倒计时或右侧开始时间）/ 紧凑行。
+/// 小组件课程块样式：主块样式（大块，含右侧上课／下课时间）/ 紧凑行。
 enum WidgetItemStyle { main, compact }
 
 /// 小组件显示开关（默认全开），随 payload 的 `prefs` 交给原生端。
@@ -206,7 +206,6 @@ class WidgetPrefs {
   const WidgetPrefs({
     this.showTeacher = true,
     this.showLocation = true,
-    this.showCountdown = true,
     this.showCount = true,
     this.showPeriod = true,
     this.courseCount = 2,
@@ -217,9 +216,6 @@ class WidgetPrefs {
 
   /// 显示地点；关时 payload 中 location=''。
   final bool showLocation;
-
-  /// 主块倒计时；关时原生显示静态「HH:mm 上课 / 下课」。
-  final bool showCountdown;
 
   /// 表头「+N」表示未展示的课程数量。
   final bool showCount;
@@ -240,7 +236,6 @@ class WidgetPrefs {
   Map<String, Object> toJson() => {
     'showTeacher': showTeacher,
     'showLocation': showLocation,
-    'showCountdown': showCountdown,
     'showCount': showCount,
     'showPeriod': showPeriod,
     'courseCount': courseCount,
@@ -252,7 +247,6 @@ class WidgetPrefs {
       other is WidgetPrefs &&
       other.showTeacher == showTeacher &&
       other.showLocation == showLocation &&
-      other.showCountdown == showCountdown &&
       other.showCount == showCount &&
       other.showPeriod == showPeriod &&
       other.courseCount == courseCount;
@@ -261,7 +255,6 @@ class WidgetPrefs {
   int get hashCode => Object.hash(
     showTeacher,
     showLocation,
-    showCountdown,
     showCount,
     showPeriod,
     courseCount,
@@ -499,51 +492,19 @@ String widgetAfterText(
   return '明天 ${formatHm(tomorrowFirst.start)} ${tomorrowFirst.name}';
 }
 
-/// 从课程开始／结束时间计算剩余分钟，向上取整；过期时返回 0。
-int widgetCountdownMinutes(DateTime now, DateTime target) {
-  final ms = target.difference(now).inMilliseconds;
-  return ms <= 0 ? 0 : (ms + 59999) ~/ 60000;
-}
-
-/// 下一次重绘：上下课、分钟倒计时变化及次日 00:01。
-/// 原生排闹钟时另加 1 秒避开边界；关闭倒计时时不增加分钟刷新。
-DateTime nextWidgetRefreshAt(
-  DateTime now,
-  List<NotifyClass> windowClasses, {
-  bool showCountdown = true,
-}) {
-  var next = DateTime(now.year, now.month, now.day + 1, 0, 1);
+/// 下一次重绘仅在上下课和次日零点，原生排闹钟另加 50 毫秒避开边界。
+DateTime nextWidgetRefreshAt(DateTime now, List<NotifyClass> windowClasses) {
+  var next = DateTime(now.year, now.month, now.day + 1);
   for (final c in windowClasses) {
-    for (final t in [
-      c.start.subtract(const Duration(hours: 1)),
-      c.start,
-      c.end.subtract(const Duration(hours: 1)),
-      c.end,
-    ]) {
+    for (final t in [c.start, c.end]) {
       if (t.isAfter(now) && t.isBefore(next)) next = t;
-    }
-  }
-  if (showCountdown) {
-    final today = [
-      for (final c in windowClasses)
-        if (formatDate(c.start) == formatDate(now) && c.end.isAfter(now)) c,
-    ]..sort((a, b) => a.start.compareTo(b.start));
-    final main = today.firstOrNull;
-    if (main != null) {
-      final target = main.start.isAfter(now) ? main.start : main.end;
-      if (target.difference(now) <= const Duration(hours: 1)) {
-        final change = target.subtract(
-          Duration(minutes: widgetCountdownMinutes(now, target) - 1),
-        );
-        if (change.isAfter(now) && change.isBefore(next)) next = change;
-      }
     }
   }
   return next;
 }
 
 /// 4×2 的标准高度预算：优先保留当前课与下一节，空间不足时先精简详情。
-/// [fontScale] 用于预览与边界检查；原生使用 TextView 的真实测量值。
+/// [fontScale] 用于预览与边界检查；原生使用 TextPaint 与 StaticLayout 的文字测量值。
 ({int rows, int more, int badge}) widgetLayout({
   required int remaining,
   int heightDp = 168,

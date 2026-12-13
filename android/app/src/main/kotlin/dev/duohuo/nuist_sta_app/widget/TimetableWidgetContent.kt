@@ -195,11 +195,8 @@ private fun HostMeasuredCourse(
     val compactRows = singleLine || (!square && largeHonorText && count > 1)
     val ongoing = main && course.start <= data.now
     val target = if (ongoing) course.end else course.start
-    val countdown = main && data.preferences.showCountdown && target - data.now in 1..3_600_000L
-    val clock = if (countdown) "${TimetableWidgetUpdates.minutes(data.now, target)} 分钟" else widgetTime(target)
-    val clockLabel = if (tomorrow) "明天" else if (countdown) {
-        "距${if (ongoing) course.endLabel else course.startLabel}"
-    } else if (ongoing) course.endLabel else course.startLabel
+    val clock = widgetTime(target)
+    val clockLabel = if (tomorrow) "明天" else if (ongoing) course.endLabel else course.startLabel
     val detail = listOf(course.location, course.teacher).filter { it.isNotBlank() }.joinToString(" · ")
     val time = if (square && !main) {
         listOf("${if (tomorrow) "明天" else "之后"} ${widgetTime(course.start)}", course.location)
@@ -223,10 +220,10 @@ private fun HostMeasuredCourse(
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
                     if (honorSquare) {
-                        AdaptiveCourseTitle(course.displayName, main, if (main && count == 1) 2 else 1)
+                        AdaptiveCourseTitle(course.displayName, main, if (main) 2 else 1)
                     } else {
                         Label(course.displayName, if (square) { if (main) 16f else 12f } else if (singleLine) 13f else 14f,
-                            R.color.wg_t1, medium = true, lines = if (main && count == 1) 2 else 1)
+                            R.color.wg_t1, medium = true, lines = if (square && main) 2 else 1)
                     }
                     if (!compactRows) {
                         if (detail.isNotBlank() && !dense && !largeHonorText && (!square || main)) {

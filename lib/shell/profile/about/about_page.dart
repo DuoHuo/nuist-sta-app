@@ -405,6 +405,7 @@ class _ContributorChip extends StatelessWidget {
                     ? fallback
                     : ContributorAvatar(
                         url: avatar,
+                        crc32: contributor.crc32,
                         size: avatarSize,
                         loader: avatarLoader,
                         fallback: fallback,

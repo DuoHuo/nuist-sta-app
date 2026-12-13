@@ -101,6 +101,7 @@ class TimetableSettingsPage extends StatelessWidget {
     String? saveError;
     final saved = await showAppModalBottomSheet<bool>(
       context: context,
+      enablePredictiveBackScale: true,
       isScrollControlled: true,
       builder: (_) => StatefulBuilder(
         builder: (sheetContext, setSheetState) => SafeArea(
@@ -610,7 +611,6 @@ class _HomeCountCustomContentState extends State<_HomeCountCustomContent> {
                     maxLines: 1,
                     style: TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w400,
                       color: miuix.colors.onBackground,
                     ),
                     cursorColor: miuix.colors.primary,
@@ -628,7 +628,6 @@ class _HomeCountCustomContentState extends State<_HomeCountCustomContent> {
                       hintText: '输入 1–$kMaxHomeMaxItems 的整数',
                       hintStyle: TextStyle(
                         fontSize: 13.5,
-                        fontWeight: FontWeight.w400,
                         color: miuix.colors.onSecondaryContainer.withValues(
                           alpha: 0.65,
                         ),
@@ -770,6 +769,7 @@ class _TimetableWidgetSettingsPageState
   }) async {
     return await showAppModalBottomSheet<bool>(
           context: context,
+          enablePredictiveBackScale: true,
           isScrollControlled: true,
           backgroundColor: Colors.transparent,
           constraints: const BoxConstraints(maxWidth: 560),
@@ -2248,7 +2248,7 @@ class _WidgetSettingsPreview extends StatelessWidget {
               final height = square ? width : 168.0;
               final innerWidth = width - 20;
               final timerWidth = textWidth(
-                '60 分钟',
+                '88:88',
                 17,
                 FontWeight.w600,
               ).clamp(68.0, double.infinity);
@@ -2416,16 +2416,12 @@ class _WidgetSettingsPreview extends StatelessWidget {
                             children: [
                               if (!compact)
                                 label(
-                                  index == 0 && settings.widgetShowCountdown
-                                      ? '距上课'
-                                      : '上课',
+                                  index == 0 ? '下课' : '上课',
                                   10,
                                   color: index == 0 ? accent : colors.labelText,
                                 ),
                               label(
-                                index == 0 && settings.widgetShowCountdown
-                                    ? '49 分钟'
-                                    : start,
+                                index == 0 ? '20:20' : start,
                                 index == 0
                                     ? 17
                                     : compact

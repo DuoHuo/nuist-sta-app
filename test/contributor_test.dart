@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/app_directories.dart';
 import 'package:nuist_sta_app/core/colors.dart';
 import 'package:nuist_sta_app/core/config/api_endpoints.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/shell/profile/about/about_page.dart';
+import 'package:nuist_sta_app/shell/profile/about/contributor_api.dart';
 import 'package:nuist_sta_app/shell/profile/about/contributor_avatar.dart';
 import 'package:nuist_sta_app/shell/profile/about/contributor_controller.dart';
 import 'package:nuist_sta_app/shell/profile/about/contributor_models.dart';
@@ -108,13 +111,16 @@ void main() {
 
     test('缓存序列化往返', () {
       final cache = ContributorCache(
-        items: const [Contributor(name: '张三', avatar: 'x')],
+        items: const [Contributor(name: '张三', avatar: 'x', crc32: '1234abcd')],
         fetchedAt: now,
+        etag: '"snapshot"',
       );
       final back = ContributorCache.fromJson(cache.toJson())!;
       expect(back.fetchedAt, now);
       expect(back.items.single.name, '张三');
       expect(back.items.single.avatar, 'x');
+      expect(back.items.single.crc32, '1234abcd');
+      expect(back.etag, '"snapshot"');
     });
   });
 
@@ -141,9 +147,9 @@ void main() {
             fetchedAt: now.subtract(const Duration(hours: 1)),
           ),
         ),
-        fetch: () async {
+        fetch: (_) async {
           calls++;
-          return const [];
+          return const ContributorFetchResult(items: []);
         },
         now: () => now,
       );
@@ -160,7 +166,7 @@ void main() {
             fetchedAt: now.subtract(const Duration(days: 2)),
           ),
         ),
-        fetch: () async => throw Exception('net'),
+        fetch: (_) async => throw Exception('net'),
         now: () => now,
       );
       await c.load();
@@ -178,7 +184,8 @@ void main() {
       );
       final c = ContributorController(
         store: store,
-        fetch: () async => const [Contributor(name: '新')],
+        fetch: (_) async =>
+            const ContributorFetchResult(items: [Contributor(name: '新')]),
         now: () => now,
       );
       await c.load();
@@ -190,9 +197,9 @@ void main() {
       var fail = true;
       final c = ContributorController(
         store: _FakeStore(),
-        fetch: () async {
+        fetch: (_) async {
           if (fail) throw Exception('net');
-          return const [Contributor(name: '张三')];
+          return const ContributorFetchResult(items: [Contributor(name: '张三')]);
         },
         now: () => now,
       );
@@ -204,6 +211,112 @@ void main() {
       expect(c.failed, isFalse);
       expect(c.items!.single.name, '张三');
     });
+  });
+
+  test('304 条件请求保留名单并更新成功校验时间', () async {
+    final store = _FakeStore(
+      ContributorCache(
+        items: const [Contributor(name: '缓存', crc32: '1234abcd')],
+        fetchedAt: now.subtract(const Duration(days: 2)),
+        etag: '"snapshot"',
+      ),
+    );
+    var calls = 0;
+    final dio = Dio()
+      ..httpClientAdapter = _Adapter((options) async {
+        calls++;
+        expect(options.headers['If-None-Match'], '"snapshot"');
+        return ResponseBody.fromString(
+          '',
+          304,
+          headers: {
+            'etag': ['"snapshot"'],
+          },
+        );
+      });
+    addTearDown(dio.close);
+    final api = ContributorApi(dio: dio);
+    final c = ContributorController(
+      store: store,
+      fetch: api.fetch,
+      now: () => now,
+    );
+    addTearDown(c.dispose);
+    await c.load();
+    expect(c.items!.single.name, '缓存');
+    expect(c.items!.single.crc32, '1234abcd');
+    expect(store.cache!.fetchedAt, now);
+    expect(store.cache!.etag, '"snapshot"');
+    await c.load();
+    expect(calls, 1);
+  });
+
+  test('头像跨加载器持久复用，CRC32 变化和文件缺失才下载', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'contributor_avatar',
+    );
+    AppDirectories.overrideForTesting(
+      applicationDocuments: () async => directory,
+    );
+    addTearDown(() async {
+      AppDirectories.resetForTesting();
+      await directory.delete(recursive: true);
+    });
+    const url = '$kContributorsEndpoint/avatars/persistent';
+    final versions = <String?>[];
+    final dio = Dio()
+      ..httpClientAdapter = _Adapter((options) async {
+        versions.add(options.uri.queryParameters['v']);
+        return ResponseBody.fromBytes(_transparentPng, 200);
+      });
+    addTearDown(dio.close);
+    final first = ContributorAvatarLoader(dio: dio);
+    expect(
+      await first.load(url, crc32: '11111111'),
+      orderedEquals(_transparentPng),
+    );
+    first.close();
+    // 模拟长期缓存：修改文件时间不影响复用。
+    final files = await directory
+        .list(recursive: true)
+        .where((entry) => entry is File)
+        .cast<File>()
+        .toList();
+    await files.single.setLastModified(DateTime(2020));
+    final second = ContributorAvatarLoader(dio: dio);
+    expect(
+      await second.load(url, crc32: '11111111'),
+      orderedEquals(_transparentPng),
+    );
+    expect(versions, ['11111111']);
+    expect(
+      await second.load(url, crc32: '22222222'),
+      orderedEquals(_transparentPng),
+    );
+    expect(versions, ['11111111', '22222222']);
+    second.close();
+    for (final file
+        in await directory
+            .list(recursive: true)
+            .where((entry) => entry is File)
+            .cast<File>()
+            .toList()) {
+      await file.delete();
+    }
+    final third = ContributorAvatarLoader(dio: dio);
+    addTearDown(third.close);
+    expect(
+      await third.load(url, crc32: '22222222'),
+      orderedEquals(_transparentPng),
+    );
+    expect(versions, ['11111111', '22222222', '22222222']);
+    // 驱逐磁盘版本后立刻重取，不能再次读到正在删除的旧文件。
+    unawaited(third.evict(url, crc32: '22222222'));
+    expect(
+      await third.load(url, crc32: '22222222'),
+      orderedEquals(_transparentPng),
+    );
+    expect(versions, ['11111111', '22222222', '22222222', '22222222']);
   });
 
   test('版本号格式', () {
@@ -278,7 +391,7 @@ void main() {
       ];
       final controller = ContributorController(
         store: _FakeStore(ContributorCache(items: items, fetchedAt: now)),
-        fetch: () async => items,
+        fetch: (_) async => ContributorFetchResult(items: items),
         now: () => now,
       );
       addTearDown(controller.dispose);
@@ -344,7 +457,7 @@ void main() {
       ];
       final controller = ContributorController(
         store: _FakeStore(ContributorCache(items: items, fetchedAt: now)),
-        fetch: () async => items,
+        fetch: (_) async => ContributorFetchResult(items: items),
         now: () => now,
       );
       addTearDown(controller.dispose);

@@ -2,4 +2,5 @@
 <resources>
     <color name="ic_launcher_alt_background">#B7BDCB</color>
     <color name="ic_launcher_mascot_background">#FFFFFF</color>
+    <color name="ic_launcher_mascot_color_background">#FCFCFC</color>
 </resources>
