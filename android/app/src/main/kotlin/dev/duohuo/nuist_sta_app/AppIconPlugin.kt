@@ -12,6 +12,7 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.drawable.Icon
 import android.graphics.Matrix
 import android.media.ExifInterface
@@ -388,6 +389,27 @@ internal object AppIconStore {
     )
 
     fun isBuiltin(id: String): Boolean = aliases.containsKey(id)
+
+    private val notificationBitmaps = mutableMapOf<Int, Bitmap>()
+
+    /** 通知大小图标使用同一款内置资源，后台发送时读取当前桌面入口。 */
+    @Synchronized
+    fun notificationIcon(context: Context): Pair<Int, Bitmap> {
+        val resource = when (currentBuiltin(context)) {
+            "alt" -> R.mipmap.ic_launcher_alt
+            "mascot" -> R.mipmap.ic_launcher_mascot
+            "mascot_color" -> R.mipmap.ic_launcher_mascot_color
+            else -> R.mipmap.ic_launcher
+        }
+        val bitmap = notificationBitmaps.getOrPut(resource) {
+            val drawable = context.resources.getDrawable(resource, context.theme)
+            Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
+                drawable.setBounds(0, 0, it.width, it.height)
+                drawable.draw(Canvas(it))
+            }
+        }
+        return resource to bitmap
+    }
 
     fun isCustomShortcut(id: String): Boolean = id == SHORTCUT_ID || id.startsWith(SHORTCUT_PREFIX)
 

@@ -136,8 +136,10 @@ object NextDayReminder {
                 expanded.setSpan(ForegroundColorSpan(color), start, start + warm.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
+        val icon = AppIconStore.notificationIcon(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_timetable_notification)
+            .setSmallIcon(icon.first)
+            .setLargeIcon(icon.second)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle(title).bigText(expanded))
