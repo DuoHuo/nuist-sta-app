@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_navigation.dart';
@@ -10,10 +12,10 @@ import 'timetable_theme.dart';
 /// 数据直接复用 [TimetableController.scheduleEvents]（课表同步时已从教务拉取），
 /// 不重复请求，点击单场考试定位到课表中的对应安排。
 ///
-/// 「有考试就显示」：只要存在日期不早于今天的考试就列出，不设天数上限；
+/// 「有考试就显示」：只要存在尚未结束的考试就列出，不设天数上限；
 /// 一场都没有时整张卡片隐藏（主页只少这一张卡，宫格入口仍在）。
 
-/// 今天（[today]，只取年月日）起往后的全部考试，按日期升序、同日按开始时间。
+/// [today] 时刻尚未结束的全部考试，按日期升序、同日按开始时间。
 /// 独立于课表「显示考试」开关，始终读取已同步的考试。
 /// 教务考试与手动 / 课表考试重复时按同一场合并，保留教务条目并补全空字段。
 List<ScheduleEvent> upcomingExams(
@@ -132,8 +134,68 @@ class TimetableExamsCard extends StatefulWidget {
   State<TimetableExamsCard> createState() => _TimetableExamsCardState();
 }
 
-class _TimetableExamsCardState extends State<TimetableExamsCard> {
+/// 考试页面在下一场考试结束或跨天时刷新，后台暂停、回前台立即重算。
+mixin ExamTimeRefresh<T extends StatefulWidget> on State<T> {
+  TimetableController get examController;
+  DateTime examNow();
+
+  Timer? _examTimer;
+  AppLifecycleListener? _examLifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    examController.addListener(_scheduleExamRefresh);
+    _examLifecycle = AppLifecycleListener(
+      onResume: _refreshExamTime,
+      onPause: () => _examTimer?.cancel(),
+      onHide: () => _examTimer?.cancel(),
+    );
+    _scheduleExamRefresh();
+  }
+
+  void _refreshExamTime() {
+    if (!mounted) return;
+    setState(() {});
+    _scheduleExamRefresh();
+  }
+
+  void _scheduleExamRefresh() {
+    _examTimer?.cancel();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.detached) {
+      return;
+    }
+    final now = examNow();
+    final exams = examController.upcomingExamsOn(now);
+    if (exams.isEmpty) return;
+    var next = DateTime(now.year, now.month, now.day + 1);
+    for (final exam in exams) {
+      if (exam.endAt.isBefore(next)) next = exam.endAt;
+    }
+    _examTimer = Timer(next.difference(now), _refreshExamTime);
+  }
+
+  @override
+  void dispose() {
+    examController.removeListener(_scheduleExamRefresh);
+    _examLifecycle?.dispose();
+    _examTimer?.cancel();
+    super.dispose();
+  }
+}
+
+class _TimetableExamsCardState extends State<TimetableExamsCard>
+    with ExamTimeRefresh<TimetableExamsCard> {
   final _controller = TimetableController.instance;
+
+  @override
+  TimetableController get examController => _controller;
+
+  @override
+  DateTime examNow() => widget.now?.call() ?? _controller.now;
 
   @override
   void initState() {
@@ -148,7 +210,7 @@ class _TimetableExamsCardState extends State<TimetableExamsCard> {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
-        final now = widget.now?.call() ?? _controller.today;
+        final now = examNow();
         final exams = upcomingExams(_controller, today: now);
         // 一场近期考试都没有：整张卡片隐藏。
         if (exams.isEmpty) return const SizedBox.shrink();
@@ -255,7 +317,7 @@ class _ExamRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
     final accent = scheduleAccentOnWhite(controller, event);
-    final done = examDaysAway(today, event.date) < 0;
+    final done = !event.endAt.isAfter(today);
     final fg = done ? colors.hint : colors.titleText;
     final subStyle = TimetableTheme.microStyle(
       color: done ? colors.hint : colors.labelText,

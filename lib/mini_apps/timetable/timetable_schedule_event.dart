@@ -76,6 +76,10 @@ class ScheduleEvent {
   bool get isExam => kind == ScheduleKind.exam;
   bool get isFromJwxt => source == ScheduleSource.jwxt;
 
+  /// 日程当天的结束时刻。
+  DateTime get endAt =>
+      DateTime(date.year, date.month, date.day, end.hour, end.minute);
+
   /// 教务考试的唯一键：课程号 + 日期 + 开始时间。手动日程返回 null。
   String? get jwxtKey =>
       isFromJwxt ? examKeyOf(courseCode ?? '', date, start) : null;

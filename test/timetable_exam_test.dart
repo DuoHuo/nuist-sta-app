@@ -1596,6 +1596,67 @@ void main() {
       await _c.updateScheduleEvent(upcomingExam.copyWith(note: '带计算器'));
     }
 
+    test('同日考试在结束前保留，恰好结束及之后移入已结束', () async {
+      await seedSampleExamState();
+      final before = DateTime(2026, 12, 2, 10, 59, 59, 999);
+      final end = DateTime(2026, 12, 2, 11);
+      expect(upcomingExams(_c, today: before).single.title, '高等数学');
+      expect(pastExams(_c, today: before).map((e) => e.title), ['近代史纲要']);
+      expect(upcomingExams(_c, today: end), isEmpty);
+      expect(pastExams(_c, today: end).map((e) => e.title), ['高等数学', '近代史纲要']);
+      expect(
+        upcomingExams(_c, today: end.add(const Duration(seconds: 1))),
+        isEmpty,
+      );
+    });
+
+    testWidgets('停留主页到考试结束时自动隐藏卡片，回前台也立即重算', (tester) async {
+      void background() {
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+      }
+
+      void resume() {
+        for (final state in [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+      }
+
+      await tester.runAsync(seedSampleExamState);
+      var now = DateTime(2026, 12, 2, 10, 59);
+      TimetableController.clock = () => now;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: const TimetableExamsCard())),
+      );
+      await tester.pump();
+      expect(find.text('高等数学'), findsOneWidget);
+      now = DateTime(2026, 12, 2, 11);
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.text('高等数学'), findsNothing);
+      expect(find.text('考试安排'), findsNothing);
+      // 重新进入尚未结束的时刻后切后台，在后台跨过结束点。
+      now = DateTime(2026, 12, 2, 10, 59);
+      background();
+      resume();
+      await tester.pump();
+      expect(find.text('高等数学'), findsOneWidget);
+      background();
+      now = DateTime(2026, 12, 2, 11);
+      resume();
+      await tester.pump();
+      expect(find.text('高等数学'), findsNothing);
+    });
+
     testWidgets('主页考试卡片默认复用 TimetableController.clock，浅色倒计时胶囊满足 WCAG 对比度', (
       tester,
     ) async {

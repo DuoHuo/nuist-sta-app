@@ -39,8 +39,15 @@ class TimetableExamsPage extends StatefulWidget {
 
 enum _ExamSheetKind { none, detail, unscheduled }
 
-class _TimetableExamsPageState extends State<TimetableExamsPage> {
+class _TimetableExamsPageState extends State<TimetableExamsPage>
+    with ExamTimeRefresh<TimetableExamsPage> {
   final _controller = TimetableController.instance;
+
+  @override
+  TimetableController get examController => _controller;
+
+  @override
+  DateTime examNow() => widget.now?.call() ?? _controller.now;
   late final TimetableChangeAlertCoordinator _changeAlertCoordinator;
 
   bool _pastExpanded = false;
@@ -94,7 +101,7 @@ class _TimetableExamsPageState extends State<TimetableExamsPage> {
     super.dispose();
   }
 
-  DateTime _today() => widget.now?.call() ?? _controller.today;
+  DateTime _today() => examNow();
 
   void _closeOverlays() {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -452,7 +459,7 @@ class _TimetableExamsPageState extends State<TimetableExamsPage> {
   }
 }
 
-/// 已结束的考试（日期早于今天），按日期倒序（最近的在前），不受课表显示开关影响。
+/// 已结束的考试（已到结束时刻），按日期倒序（最近的在前），不受课表显示开关影响。
 /// 与 [upcomingExams] 共用同一套合并去重规则。
 List<ScheduleEvent> pastExams(
   TimetableController controller, {
