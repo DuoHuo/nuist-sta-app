@@ -368,7 +368,32 @@ class _MiuixDialogPageState<T> extends State<_MiuixDialogPage<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = MiuixThemeData.of(Theme.of(context).brightness);
+    final material = Theme.of(context);
+    final baseTheme = MiuixThemeData.of(material.brightness);
+    final theme = widget.centered
+        ? baseTheme
+        : baseTheme.copyWith(
+            textStyles: baseTheme.textStyles.copy(
+              main: baseTheme.textStyles.main.copyWith(
+                fontWeight: const FontWeight(350),
+              ),
+              paragraph: baseTheme.textStyles.paragraph.copyWith(
+                fontWeight: const FontWeight(350),
+              ),
+              body1: baseTheme.textStyles.body1.copyWith(
+                fontWeight: const FontWeight(350),
+              ),
+              body2: baseTheme.textStyles.body2.copyWith(
+                fontWeight: const FontWeight(350),
+              ),
+              title4: baseTheme.textStyles.title4.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+              button: baseTheme.textStyles.button.copyWith(
+                fontWeight: FontWeight.w400,
+              ),
+            ),
+          );
     // 内容只构建一次：键盘、旋转等 MediaQuery 变化会让页面重建，
     // 每次都新建内容 widget 会让表单/列表跟着重建。需要随尺寸变化的部分
     // 由内容自己在内部按约束布局。
@@ -383,52 +408,80 @@ class _MiuixDialogPageState<T> extends State<_MiuixDialogPage<T>> {
       },
       child: MiuixTheme(
         data: theme,
-        child: MiuixPopupScope(
-          establishRoot: true,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // 遮罩铺满整个窗口（含状态栏和导航栏），系统栏避让交给 Miuix 自带的
-              // defaultWindowInsetsPadding。传给它的系统内边距取不随键盘变化的
-              // viewPadding，并去掉键盘 viewInsets，使其 150ms 的 AnimatedPadding
-              // 始终不变；键盘只在宿主侧即时让位超出导航栏的部分。Android 输入法
-              // 逐帧平滑上报 viewInsets 时，二次隐式补间会每帧重置曲线、产生一拍滞后与掉帧。
-              Builder(
-                builder: (hostContext) {
-                  final media = MediaQuery.of(hostContext);
-                  final system = media.viewPadding;
-                  final imeBottom = media.viewInsets.bottom;
-                  return Padding(
-                    padding: EdgeInsets.only(
-                      bottom: math.max(0.0, imeBottom - system.bottom),
+        child: Theme(
+          data: widget.centered
+              ? material
+              : material.copyWith(
+                  textTheme: material.textTheme.copyWith(
+                    bodyLarge: material.textTheme.bodyLarge?.copyWith(
+                      fontWeight: const FontWeight(350),
                     ),
-                    child: MediaQuery(
-                      data: media.copyWith(
-                        padding: system,
-                        viewInsets: media.viewInsets.copyWith(bottom: 0),
-                      ),
-                      child: RepaintBoundary(child: const MiuixPopupHost()),
+                    bodyMedium: material.textTheme.bodyMedium?.copyWith(
+                      fontWeight: const FontWeight(350),
                     ),
-                  );
-                },
-              ),
-              MiuixOverlayDialog(
-                show: _show,
-                title: widget.title,
-                summary: widget.summary,
-                largeScreen: widget.centered ? true : null,
-                maxWidth: widget.maxWidth,
-                insideMargin: widget.insideMargin,
+                    bodySmall: material.textTheme.bodySmall?.copyWith(
+                      fontWeight: const FontWeight(350),
+                    ),
+                    titleMedium: material.textTheme.titleMedium?.copyWith(
+                      fontWeight: const FontWeight(350),
+                    ),
+                    labelLarge: material.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                ),
+          child: DefaultTextStyle.merge(
+            style: widget.centered
+                ? const TextStyle()
+                : const TextStyle(fontWeight: FontWeight(350)),
+            child: MiuixPopupScope(
+              establishRoot: true,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // 遮罩铺满整个窗口（含状态栏和导航栏），系统栏避让交给 Miuix 自带的
+                  // defaultWindowInsetsPadding。传给它的系统内边距取不随键盘变化的
+                  // viewPadding，并去掉键盘 viewInsets，使其 150ms 的 AnimatedPadding
+                  // 始终不变；键盘只在宿主侧即时让位超出导航栏的部分。Android 输入法
+                  // 逐帧平滑上报 viewInsets 时，二次隐式补间会每帧重置曲线、产生一拍滞后与掉帧。
+                  Builder(
+                    builder: (hostContext) {
+                      final media = MediaQuery.of(hostContext);
+                      final system = media.viewPadding;
+                      final imeBottom = media.viewInsets.bottom;
+                      return Padding(
+                        padding: EdgeInsets.only(
+                          bottom: math.max(0.0, imeBottom - system.bottom),
+                        ),
+                        child: MediaQuery(
+                          data: media.copyWith(
+                            padding: system,
+                            viewInsets: media.viewInsets.copyWith(bottom: 0),
+                          ),
+                          child: RepaintBoundary(child: const MiuixPopupHost()),
+                        ),
+                      );
+                    },
+                  ),
+                  MiuixOverlayDialog(
+                    show: _show,
+                    title: widget.title,
+                    summary: widget.summary,
+                    largeScreen: widget.centered ? true : null,
+                    maxWidth: widget.maxWidth,
+                    insideMargin: widget.insideMargin,
 
-                onDismissRequest: widget.dismissible
-                    ? () => _close(null)
-                    : null,
-                onDismissFinished: () {
-                  if (mounted) Navigator.of(context).pop(_result);
-                },
-                content: _content!,
+                    onDismissRequest: widget.dismissible
+                        ? () => _close(null)
+                        : null,
+                    onDismissFinished: () {
+                      if (mounted) Navigator.of(context).pop(_result);
+                    },
+                    content: _content!,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

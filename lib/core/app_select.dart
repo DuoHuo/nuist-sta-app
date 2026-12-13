@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_miuix/miuix.dart' show MiuixTheme;
 
 import 'colors.dart';
 import 'ui/miuix_dialog.dart';
@@ -643,11 +644,7 @@ class _AppSelectSheetState<T> extends State<_AppSelectSheet<T>> {
               Expanded(
                 child: Text(
                   widget.title,
-                  style: _selectTextStyle(
-                    context,
-                    fontSize: 17,
-                    emphasized: true,
-                  ),
+                  style: _selectTextStyle(context, fontSize: 17, title: true),
                   textHeightBehavior: _selectTextHeightBehavior,
                 ),
               ),
@@ -754,7 +751,7 @@ class _AppSelectSheetState<T> extends State<_AppSelectSheet<T>> {
                 final titleHeight = _selectTextHeight(
                   context,
                   widget.title,
-                  _selectTextStyle(context, fontSize: 17, emphasized: true),
+                  _selectTextStyle(context, fontSize: 17, title: true),
                   width - _selectMinHeight,
                 );
                 _headerHeight =
@@ -944,7 +941,7 @@ _SelectMeasureEnvironment _selectMeasureEnvironment(
   textScaler: MediaQuery.textScalerOf(context),
   locale: Localizations.maybeLocaleOf(context),
   labelStyle: _selectTextStyle(context),
-  selectedStyle: _selectTextStyle(context, emphasized: true),
+  selectedStyle: _selectTextStyle(context),
   hintStyle: _selectTextStyle(context, fontSize: 12, secondary: true),
 );
 
@@ -952,18 +949,19 @@ _SelectMeasureEnvironment _selectMeasureEnvironment(
 TextStyle _selectTextStyle(
   BuildContext context, {
   double fontSize = 14,
-  bool emphasized = false,
+  bool title = false,
   bool secondary = false,
 }) {
   final palette = AppPalette.of(context);
-  return (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
+  final theme = MiuixTheme.of(context);
+  final weight = title
+      ? theme.textStyles.title4.fontWeight
+      : theme.textStyles.body1.fontWeight;
+  final base = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
+  return base.copyWith(
     inherit: false,
     fontSize: fontSize,
-    fontWeight: MediaQuery.boldTextOf(context)
-        ? FontWeight.w700
-        : emphasized
-        ? FontWeight.w600
-        : FontWeight.w400,
+    fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.w700 : weight,
     height: 1.4,
     letterSpacing: 0,
     textBaseline: TextBaseline.alphabetic,
@@ -1002,7 +1000,7 @@ double _optionHeight<T>(
         _selectTextHeight(
           context,
           option.label,
-          _selectTextStyle(context, emphasized: selected),
+          _selectTextStyle(context),
           width - 56,
         ) +
         (option.hint?.isNotEmpty == true
@@ -1042,11 +1040,7 @@ class _OptionContent extends StatelessWidget {
             children: [
               Text(
                 label,
-                style: _selectTextStyle(
-                  context,
-                  emphasized: selected,
-                  secondary: !enabled,
-                ),
+                style: _selectTextStyle(context, secondary: !enabled),
                 textHeightBehavior: _selectTextHeightBehavior,
               ),
               if (hint?.isNotEmpty == true) ...[

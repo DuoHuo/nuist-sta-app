@@ -611,7 +611,6 @@ class _HomeCountCustomContentState extends State<_HomeCountCustomContent> {
                     maxLines: 1,
                     style: TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w400,
                       color: miuix.colors.onBackground,
                     ),
                     cursorColor: miuix.colors.primary,
@@ -629,7 +628,6 @@ class _HomeCountCustomContentState extends State<_HomeCountCustomContent> {
                       hintText: '输入 1–$kMaxHomeMaxItems 的整数',
                       hintStyle: TextStyle(
                         fontSize: 13.5,
-                        fontWeight: FontWeight.w400,
                         color: miuix.colors.onSecondaryContainer.withValues(
                           alpha: 0.65,
                         ),
