@@ -1,6 +1,7 @@
 import '../../core/schedule/pu_calendar.dart';
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:isolate';
 
@@ -9,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/auth/passkey_store.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/refresh/silent_refresh.dart';
+import '../../core/weather/weather_controller.dart';
 import 'timetable_api.dart';
 import 'timetable_change_format.dart';
 import 'timetable_colors.dart';
@@ -393,6 +395,21 @@ class TimetableController extends ChangeNotifier {
   Map<String, Object?>? _nextDayReminderConfiguration;
   Object? _sentNextDayReminderInputs;
   Object? _sendingNextDayReminderInputs;
+  Map<String, Object?>? _sentNextDayReminderConfiguration;
+
+  /// 最近一次课程缓存构建中实际重新生成文案的通知日期，仅供测试验证增量计算。
+  @visibleForTesting
+  List<String> get debugNextDayReminderComputedDates =>
+      (_nextDayReminderConfiguration?['_computedDates'] as List<String>?) ??
+      const [];
+
+  /// 打开课表时刷新全部天气预报；原生发送提醒时读取同一份缓存。
+  Future<void> refreshNextDayReminderWeather(WeatherController weather) async {
+    if (!_isPrimaryHost) return;
+    await weather.ensureStarted(forceRefresh: true);
+    await ensureStarted();
+    await updateNextDayReminder();
+  }
 
   /// 导入的主课表没有门户绑定，也按已登录生成提醒内容。
   bool get _loggedInForReminder =>
@@ -408,8 +425,13 @@ class TimetableController extends ChangeNotifier {
   bool get isAttachedToPrimaryHost =>
       identical(_manager ?? this, TimetableController.instance);
 
-  Object _nextDayReminderInputs() {
-    final now = syncClock();
+  Object _nextDayReminderInputs() => (
+    _nextDayReminderCourseInputs(),
+    settings.nextDayWeatherMode,
+    settings.nextDayWeatherTemperature,
+  );
+
+  Object _nextDayReminderCourseInputs() {
     return (
       _snapshot.courses,
       _snapshot.periods,
@@ -425,15 +447,14 @@ class TimetableController extends ChangeNotifier {
       settings.nextDayReminderEnabled,
       settings.nextDayReminderMinute,
       _snapshot.syncedAt != null,
-      DateTime(now.year, now.month, now.day),
     );
   }
 
-  /// 将套用调课、单日修改后的课程生成通知缓存，覆盖未来 400 个本机自然日。
+  /// 将套用调课、单日修改后的课程生成通知缓存，覆盖整个学期。
   /// 只排明日提醒，不读取 reminderEnabled（课前提醒开关）。
   ///
-  /// 合并并发调用；相同课程、提醒偏好和自然日不重复生成。每七天让出
-  /// 一次事件循环，避免后台排程连续占用 UI；计算期间变化时重新取最新状态。
+  /// 合并并发调用；按日期输入索引只重算受影响的文案，只发送变化的日期。
+  /// 天气文案由原生读取缓存后拼接；计算期间课程变化时重新取最新状态。
   Future<void> updateNextDayReminder() {
     if (!_isPrimaryHost) return Future.value();
     if (_nextDayReminderWork case final work?) return work;
@@ -451,11 +472,13 @@ class TimetableController extends ChangeNotifier {
     await Future<void>.value();
     while (generation == _nextDayReminderGeneration) {
       final inputs = _nextDayReminderInputs();
-      if (_sentNextDayReminderInputs == inputs ||
+      if ((_sentNextDayReminderInputs == inputs &&
+              _sendingNextDayReminderInputs == null) ||
           _sendingNextDayReminderInputs == inputs) {
         return;
       }
-      final configuration = _nextDayReminderConfigurationInputs == inputs
+      final courseInputs = _nextDayReminderCourseInputs();
+      final configuration = _nextDayReminderConfigurationInputs == courseInputs
           ? _nextDayReminderConfiguration
           : await _buildNextDayReminderConfiguration(inputs, generation);
       if (generation != _nextDayReminderGeneration) return;
@@ -464,15 +487,47 @@ class TimetableController extends ChangeNotifier {
       }
       // 已关闭的配置不需要持有旧课程，避免解绑后由缓存延长课程对象寿命。
       if (configuration['enabled'] == true) {
-        _nextDayReminderConfigurationInputs = inputs;
+        _nextDayReminderConfigurationInputs = courseInputs;
         _nextDayReminderConfiguration = configuration;
       } else {
         _nextDayReminderConfigurationInputs = null;
         _nextDayReminderConfiguration = null;
       }
+      final payloads = configuration['payloads'] as Map<String, Object?>;
+      final complete = {
+        'enabled': configuration['enabled'],
+        'minuteOfDay': configuration['minuteOfDay'],
+        'payloads': payloads,
+        'weatherMode': settings.nextDayWeatherMode.name,
+        'weatherTemperature': settings.nextDayWeatherTemperature,
+      };
+      // 原生写入尚未回执时，新状态必须覆盖在途内容（包括用户改回原值）。
+      final previous = _sendingNextDayReminderInputs == null
+          ? _sentNextDayReminderConfiguration
+          : null;
+      final previousPayloads = previous?['payloads'] as Map<String, Object?>?;
+      final changed = <String, Object?>{
+        for (final entry in payloads.entries)
+          if (!mapEquals(
+            previousPayloads?[entry.key] as Map?,
+            entry.value as Map,
+          ))
+            entry.key: entry.value,
+      };
+      final dates = payloads.keys.toList();
+      if (previous != null &&
+          changed.isEmpty &&
+          previous['enabled'] == configuration['enabled'] &&
+          previous['minuteOfDay'] == configuration['minuteOfDay'] &&
+          previous['weatherMode'] == complete['weatherMode'] &&
+          previous['weatherTemperature'] == complete['weatherTemperature'] &&
+          listEquals(previousPayloads!.keys.toList(), dates)) {
+        _sentNextDayReminderInputs = inputs;
+        return;
+      }
       _sendingNextDayReminderInputs = inputs;
       await NextDayReminderChannel.update(
-        configuration,
+        {...complete, 'payloads': changed, 'dates': dates},
         onCompleted: (saved) {
           if (generation != _nextDayReminderGeneration) return;
           if (_sendingNextDayReminderInputs == inputs) {
@@ -480,6 +535,7 @@ class TimetableController extends ChangeNotifier {
           }
           if (saved && inputs == _nextDayReminderInputs()) {
             _sentNextDayReminderInputs = inputs;
+            _sentNextDayReminderConfiguration = complete;
           }
         },
       );
@@ -498,10 +554,10 @@ class TimetableController extends ChangeNotifier {
     final enabled =
         settings.nextDayReminderEnabled && (courseReminders || hasPuActivities);
     var payloads = <String, Object?>{};
+    var dayInputs = <String, String>{};
+    var computedDates = <String>[];
     if (enabled) {
-      // 用 syncClock（测试可注入），覆盖未来 400 个本机自然日。
-      final now = syncClock();
-      final today = DateTime(now.year, now.month, now.day);
+      // 一次生成整个学期的课程文案，原生无需后台启动 Flutter 续排。
       final snapshotArg = TimetableSnapshot(
         courses: _snapshot.courses,
         periods: periods,
@@ -516,22 +572,38 @@ class TimetableController extends ChangeNotifier {
       final loggedIn = courseReminders;
       final activities = _scheduleEvents.where((e) => e.isPuStart).toList();
       final total = totalWeeks;
+      final previous = _nextDayReminderConfiguration;
+      final previousPayloads =
+          previous?['payloads'] as Map<String, Object?>? ?? const {};
+      final previousDayInputs =
+          previous?['_dayInputs'] as Map<String, String>? ?? const {};
+      ({
+        Map<String, Object?> payloads,
+        Map<String, String> dayInputs,
+        List<String> computedDates,
+      })
+      compute() => _computeNextDayReminderPayloads(
+        totalWeeks: total,
+        loggedIn: loggedIn,
+        snapshot: snapshotArg,
+        manualCourses: manualArg,
+        overrides: overridesArg,
+        courseEdits: courseEditsArg,
+        daySwaps: daySwapsArg,
+        dateEdits: dateEditsArg,
+        activities: activities,
+        previousPayloads: previousPayloads,
+        previousDayInputs: previousDayInputs,
+      );
+      late ({
+        Map<String, Object?> payloads,
+        Map<String, String> dayInputs,
+        List<String> computedDates,
+      })
+      result;
       if (!Platform.environment.containsKey('FLUTTER_TEST') ||
           debugBuildNextDayReminderInBackground) {
-        payloads = await Isolate.run(
-          () => _computeNextDayReminderPayloads(
-            today: today,
-            totalWeeks: total,
-            loggedIn: loggedIn,
-            snapshot: snapshotArg,
-            manualCourses: manualArg,
-            overrides: overridesArg,
-            courseEdits: courseEditsArg,
-            daySwaps: daySwapsArg,
-            dateEdits: dateEditsArg,
-            activities: activities,
-          ),
-        );
+        result = await Isolate.run(compute);
         if (generation != _nextDayReminderGeneration ||
             inputs != _nextDayReminderInputs()) {
           return null;
@@ -551,19 +623,11 @@ class TimetableController extends ChangeNotifier {
             inputs != _nextDayReminderInputs()) {
           return null;
         }
-        payloads = _computeNextDayReminderPayloads(
-          today: today,
-          totalWeeks: total,
-          loggedIn: loggedIn,
-          snapshot: snapshotArg,
-          manualCourses: manualArg,
-          overrides: overridesArg,
-          courseEdits: courseEditsArg,
-          daySwaps: daySwapsArg,
-          dateEdits: dateEditsArg,
-          activities: activities,
-        );
+        result = compute();
       }
+      payloads = result.payloads;
+      dayInputs = result.dayInputs;
+      computedDates = result.computedDates;
     }
     return {
       'enabled': enabled,
@@ -571,12 +635,18 @@ class TimetableController extends ChangeNotifier {
         settings.nextDayReminderMinute,
       ),
       'payloads': payloads,
+      '_dayInputs': dayInputs,
+      '_computedDates': computedDates,
     };
   }
 
-  static Map<String, Object?> _computeNextDayReminderPayloads({
+  static ({
+    Map<String, Object?> payloads,
+    Map<String, String> dayInputs,
+    List<String> computedDates,
+  })
+  _computeNextDayReminderPayloads({
     required List<ScheduleEvent> activities,
-    required DateTime today,
     required int totalWeeks,
     required bool loggedIn,
     required TimetableSnapshot snapshot,
@@ -585,6 +655,8 @@ class TimetableController extends ChangeNotifier {
     required Map<String, CourseEdit> courseEdits,
     required List<DaySwap> daySwaps,
     required List<CourseDateEdit> dateEdits,
+    required Map<String, Object?> previousPayloads,
+    required Map<String, String> previousDayInputs,
   }) {
     final helper = TimetableController._forReminderCompute(
       snapshot: snapshot,
@@ -596,20 +668,104 @@ class TimetableController extends ChangeNotifier {
     );
     try {
       final payloads = <String, Object?>{};
+      final dayInputs = <String, String>{};
+      final computedDates = <String>[];
       final byDate = <String, List<ScheduleEvent>>{};
       for (final event in activities) {
         byDate
             .putIfAbsent(nextDayReminderDateKey(event.date), () => [])
             .add(event);
       }
-      for (var offset = 0; offset < 400; offset++) {
-        final eve = DateTime(today.year, today.month, today.day + offset);
+      final dates = <DateTime>{};
+      final start = helper.settings.termStartDate;
+      if (loggedIn && start != null) {
+        for (var offset = 0; offset < totalWeeks * 7; offset++) {
+          dates.add(DateTime(start.year, start.month, start.day + offset - 1));
+        }
+      }
+      for (final event in activities) {
+        dates.add(
+          DateTime(event.date.year, event.date.month, event.date.day - 1),
+        );
+      }
+      // 先按实际周次给基础时段建立日期索引；不构建网格、不计算通知文案。
+      // 覆盖层已由 combinedCourses 套用，单周挪动只改变原日与目标日的输入。
+      final baseInputs = <String, List<Object?>>{};
+      if (start != null) {
+        for (final course in helper.combinedCourses) {
+          final courseFields = course.toJson()..remove('slots');
+          for (final slot in course.slots) {
+            if (slot.day < 1 || slot.day > 7) continue;
+            final slotFields = slot.toJson()
+              ..remove('weeks')
+              ..remove('weeksLabel')
+              ..remove('splitFrom');
+            // 整天调课允许从学期外日期调入，依赖索引须包含这些源时段。
+            for (var week = 1; week <= slot.weeks.length; week++) {
+              if (!slot.hasClassInWeek(week)) continue;
+              final date = DateTime(
+                start.year,
+                start.month,
+                start.day + (week - 1) * 7 + slot.day - 1,
+              );
+              baseInputs
+                  .putIfAbsent(nextDayReminderDateKey(date), () => [])
+                  .add([courseFields, slotFields]);
+            }
+          }
+        }
+      }
+      Object? sourceInputs(DateTime date) =>
+          baseInputs[nextDayReminderDateKey(
+            swapPartnerIn(daySwaps, date) ?? date,
+          )];
+      final globalInputs = jsonEncode([
+        loggedIn,
+        start?.toIso8601String(),
+        totalWeeks,
+        helper.periods.map((p) => p.toJson()).toList(),
+      ]);
+      for (final eve in dates.toList()..sort()) {
         final tomorrow = DateTime(eve.year, eve.month, eve.day + 1);
         final week = helper.actualWeek(tomorrow);
         final outsideTerm = week == null || week < 1 || week > totalWeeks;
+        final key = nextDayReminderDateKey(eve);
+        final relevantEdits = [
+          for (final edit in dateEdits)
+            if ((edit.scope == DateEditScope.oneDay &&
+                    (isSameDate(edit.date, tomorrow) ||
+                        (!edit.isDelete &&
+                            edit.movesToOtherDate &&
+                            isSameDate(edit.targetDate, tomorrow)))) ||
+                (edit.isWeeksScoped &&
+                    edit.weeks.contains(week) &&
+                    edit.date.weekday == tomorrow.weekday) ||
+                (edit.isWeekdayMatch &&
+                    edit.isDelete &&
+                    edit.weekday == tomorrow.weekday))
+              [
+                edit.toJson(),
+                if (edit.scope == DateEditScope.oneDay &&
+                    edit.movesToOtherDate &&
+                    isSameDate(edit.targetDate, tomorrow))
+                  sourceInputs(edit.date),
+              ],
+        ];
+        final signature =
+            '$globalInputs${jsonEncode([outsideTerm ? null : sourceInputs(tomorrow), outsideTerm ? null : relevantEdits, byDate[nextDayReminderDateKey(tomorrow)]?.map((e) => e.toJson()).toList()])}';
+        dayInputs[key] = signature;
+        if (previousDayInputs[key] == signature &&
+            previousPayloads.containsKey(key)) {
+          payloads[key] = previousPayloads[key];
+          continue;
+        }
+        computedDates.add(key);
+        final courses = outsideTerm
+            ? const <TodayCourseItem>[]
+            : helper.coursesOnDate(tomorrow);
         final payload = buildNextDayReminder(
           tomorrow: tomorrow,
-          courses: outsideTerm ? const [] : helper.coursesOnDate(tomorrow),
+          courses: courses,
           periods: helper.periods,
           startTimeOf: (item) =>
               helper.timeForSlot(item.course, item.slot, date: tomorrow).start,
@@ -624,10 +780,7 @@ class TimetableController extends ChangeNotifier {
               .map((e) => '${e.start.format()} ${e.title}')
               .join('、');
           final withCourses =
-              loggedIn &&
-              !outsideTerm &&
-              helper.coursesOnDate(tomorrow).isNotEmpty &&
-              payload != null;
+              loggedIn && !outsideTerm && courses.isNotEmpty && payload != null;
           payloads[nextDayReminderDateKey(eve)] = NextDayReminderPayload(
             withCourses ? payload.title : '明天有 PU 活动',
             withCourses ? '${payload.body}；PU 活动：$summary' : summary,
@@ -636,7 +789,11 @@ class TimetableController extends ChangeNotifier {
           payloads[nextDayReminderDateKey(eve)] = payload.toJson();
         }
       }
-      return payloads;
+      return (
+        payloads: payloads,
+        dayInputs: dayInputs,
+        computedDates: computedDates,
+      );
     } finally {
       helper.dispose();
     }
@@ -1407,7 +1564,7 @@ class TimetableController extends ChangeNotifier {
     }
     _initialized = true;
     notifyListeners();
-    // 本地数据已可展示；400天通知排程是后台职责，不阻塞首页或小组件入口。
+    // 本地数据已可展示；整学期通知排程是后台职责，不阻塞首页或小组件入口。
     unawaited(
       updateNextDayReminder().catchError((Object error, StackTrace stackTrace) {
         _log.warning(
@@ -2807,6 +2964,7 @@ class TimetableController extends ChangeNotifier {
     _nextDayReminderConfigurationInputs = null;
     _nextDayReminderConfiguration = null;
     _sentNextDayReminderInputs = null;
+    _sentNextDayReminderConfiguration = null;
     _sendingNextDayReminderInputs = null;
     _nextDayReminderGeneration++;
     _nextDayReminderYieldTimer?.cancel();

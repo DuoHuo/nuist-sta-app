@@ -4,7 +4,12 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:nuist_sta_app/core/app_directories.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
+import 'package:nuist_sta_app/core/weather/weather_api.dart';
+import 'package:nuist_sta_app/core/weather/weather_controller.dart';
+import 'package:nuist_sta_app/core/weather/weather_models.dart';
+import 'package:nuist_sta_app/core/weather/weather_store.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_colors.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -1996,7 +2001,7 @@ void main() {
       expect(b.widgets, hasLength(2));
     });
 
-    test('开启后台 Isolate 计算明日提醒时生成 400 天且不扰动缓存', () async {
+    test('开启后台 Isolate 计算整学期明日提醒且不扰动缓存', () async {
       const channel = MethodChannel('nuist/timetable_next_day');
       Map<Object?, Object?>? sent;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -2018,12 +2023,12 @@ void main() {
       await c.updateNextDayReminder();
       expect(sent?['enabled'], isTrue);
       final payloads = sent?['payloads'] as Map<Object?, Object?>;
-      expect(payloads, hasLength(400));
+      expect(payloads, hasLength(140));
       expect(c.cellsForDay(2, 1), same(dayCells));
     });
   });
 
-  group('明日提醒与 400 天冷启动排程', () {
+  group('明日提醒与整学期排程', () {
     TodayCourseItem reminderCourse(
       int node, {
       String name = '测试课程',
@@ -2064,7 +2069,7 @@ void main() {
       outsideTerm: outsideTerm,
     );
 
-    test('冷启动本地课程先就绪，400天排程与未回执原生任务不阻塞数据入口', () async {
+    test('冷启动本地课程先就绪，整学期排程与未回执原生任务不阻塞数据入口', () async {
       final c = TimetableController.instance;
       final tmp = await Directory.systemTemp.createTemp('tt_start_ready');
       final originalBinding = TimetableController.bindingCheck;
@@ -2170,12 +2175,16 @@ void main() {
       ]) {
         expect(s.nextDayReminderEnabled, isTrue);
         expect(s.nextDayReminderMinute, 1320);
+        expect(s.nextDayWeatherMode, NextDayWeatherMode.rainSnow);
+        expect(s.nextDayWeatherTemperature, isFalse);
         expect(s.reminderEnabled, isFalse);
       }
 
       final s = const TimetableSettings().copyWith(
         nextDayReminderEnabled: false,
         nextDayReminderMinute: 1410,
+        nextDayWeatherMode: NextDayWeatherMode.all,
+        nextDayWeatherTemperature: true,
         reminderEnabled: true,
       );
       final decoded = TimetableSettings.fromJson(s.toJson());
@@ -2185,6 +2194,8 @@ void main() {
       expect(merged.termCode, 'mock');
       expect(merged.nextDayReminderEnabled, isFalse);
       expect(merged.nextDayReminderMinute, 1410);
+      expect(merged.nextDayWeatherMode, NextDayWeatherMode.all);
+      expect(merged.nextDayWeatherTemperature, isTrue);
       expect(merged.reminderEnabled, isTrue);
 
       for (final v in TimetableSettings.nextDayReminderOptions) {
@@ -2210,26 +2221,24 @@ void main() {
 
       final empty = payload([])!;
       expect(empty.title, '明天没课');
-      expect(empty.body, '好好休息');
+      expect(empty.body, '好好休息，按自己的节奏安排一天。');
 
       final weekendEmpty = payload([], date: saturday)!;
       expect(weekendEmpty.title, '周末没课');
 
       final weekendSingle = payload([reminderCourse(3)], date: saturday)!;
-      expect(weekendSingle.title, '周末有课');
+      expect(weekendSingle.title, '周末有 1 门课');
       expect(weekendSingle.body, '10:10 · 测试课程');
       expect(
         payload([reminderCourse(3), reminderCourse(7)], date: saturday)!.body,
-        '首节 10:10 · 测试课程；还有 1 节',
+        '首课 10:10 · 测试课程',
       );
 
       final holiday = payload([], outsideTerm: true)!;
-      expect(holiday.title, '明天没课');
-      expect(holiday.body, '假期模式');
+      expect(holiday.title, '明天没课 · 假期中');
+      expect(holiday.body, '享受假期，也记得好好休息。');
 
       for (final p in [empty, weekendEmpty, weekendSingle, holiday]) {
-        expect(p.title.runes.length, lessThanOrEqualTo(8));
-        expect(p.warmLine, isNull);
         expect(p.toJson().containsKey('footer'), isFalse);
         expect(p.toJson().containsKey('warmLine'), isFalse);
       }
@@ -2238,17 +2247,16 @@ void main() {
     test('明日提醒早八、非早八首节、多门课排序与正文格式', () {
       final early = payload([reminderCourse(1, location: '测试教室')])!;
       expect(early.title, '明天早八');
-      expect(early.body, '第1–2节 · 测试课程 · 测试教室');
+      expect(early.body, '首课 08:00 · 测试课程 · 测试教室');
       expect(payload([reminderCourse(2)])!.title, '明天早八');
 
       for (final node in [3, 5, 7]) {
         final p = payload([reminderCourse(node)])!;
-        expect(p.title, '明天第$node节开始');
+        expect(p.title, '明天有 1 门课');
         expect(
           p.body,
           '${reminderPeriods.firstWhere((p) => p.node == node).start} · 测试课程',
         );
-        expect(p.warmLine, isNull);
       }
       expect(payload([reminderCourse(9)])!.body, '第9节 · 测试课程');
 
@@ -2256,8 +2264,8 @@ void main() {
         reminderCourse(7),
         reminderCourse(1, name: '第一门'),
       ])!;
-      expect(multiEarly.title, '明天早八');
-      expect(multiEarly.body, '第1–2节 · 第一门；还有 1 节');
+      expect(multiEarly.title, '明天早八 · 共 2 门课');
+      expect(multiEarly.body, '首课 08:00 · 第一门');
       expect(multiEarly.toJson().containsKey('footer'), isFalse);
       expect(multiEarly.toJson().containsKey('warmLine'), isFalse);
 
@@ -2265,12 +2273,12 @@ void main() {
         reminderCourse(5),
         reminderCourse(1, location: '测试教室'),
       ])!;
-      expect(multiEarlyWithLoc.title, '明天早八');
-      expect(multiEarlyWithLoc.body, '第1–2节 · 测试课程 · 测试教室；还有 1 节');
+      expect(multiEarlyWithLoc.title, '明天早八 · 共 2 门课');
+      expect(multiEarlyWithLoc.body, '首课 08:00 · 测试课程 · 测试教室');
 
       final multiNonEarly = payload([reminderCourse(7), reminderCourse(3)])!;
-      expect(multiNonEarly.title, '明天有 2 节课');
-      expect(multiNonEarly.body, '首节 10:10 · 测试课程；还有 1 节');
+      expect(multiNonEarly.title, '明天有 2 门课');
+      expect(multiNonEarly.body, '首课 10:10 · 测试课程');
       expect(multiNonEarly.title.runes.length, lessThanOrEqualTo(8));
     });
 
@@ -2305,6 +2313,173 @@ void main() {
       expect(longLine.body, isNot(contains('\n')));
     });
 
+    test('整学期课程与全部天气分别缓存，天气刷新不改写课程文案', () async {
+      final c = TimetableController.instance;
+      final tmp = await Directory.systemTemp.createTemp('tt_reminder_weather');
+      AppDirectories.overrideForTesting(
+        applicationDocuments: () async => Directory('${tmp.path}/documents'),
+      );
+      final originalBinding = TimetableController.bindingCheck;
+      final originalClock = TimetableController.syncClock;
+      const channel = MethodChannel('nuist/timetable_next_day');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final sent = <Map<Object?, Object?>>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        sent.add(call.arguments as Map<Object?, Object?>);
+        return {'diagnostics': <Object?>[]};
+      });
+      TimetableStore.debugDirectory = tmp;
+      TimetableController.bindingCheck = () async => true;
+      TimetableController.syncClock = () => DateTime(2026, 8, 31);
+      c.debugReset();
+      final snapshot = TimetableSnapshot(
+        periods: reminderPeriods,
+        settings: TimetableSettings(termStartDate: DateTime(2026, 8, 31)),
+        syncedAt: DateTime(2026, 8, 31),
+      );
+      c.debugSetSnapshot(snapshot);
+      addTearDown(() async {
+        c.debugReset();
+        messenger.setMockMethodCallHandler(channel, null);
+        TimetableStore.debugDirectory = null;
+        TimetableController.bindingCheck = originalBinding;
+        TimetableController.syncClock = originalClock;
+        AppDirectories.resetForTesting();
+        await tmp.delete(recursive: true);
+      });
+      WeatherData data(String skycon) => WeatherData(
+        campus: '测试校园',
+        updatedAt: 1,
+        alertsUpdatedAt: 1,
+        days: [
+          WeatherDay(
+            date: '2026-09-01',
+            skycon: skycon,
+            tempMin: 6,
+            tempMax: 12,
+          ),
+          WeatherDay(
+            date: '2026-09-15',
+            skycon: 'LIGHT_SNOW',
+            tempMin: 1,
+            tempMax: 5,
+          ),
+          WeatherDay(date: '2026-09-21', skycon: 'CLEAR_DAY'),
+        ],
+      );
+      var current = data('LIGHT_RAIN');
+      var fetches = 0;
+      var notModified = false;
+      final weather = WeatherController.test(
+        initialData: current,
+        now: TimetableController.syncClock,
+        saveCache: WeatherStore.saveCache,
+        fetch: ({etag, lastModified}) async {
+          fetches++;
+          return WeatherFetchResult(
+            notModified: notModified,
+            data: notModified ? null : current,
+          );
+        },
+      );
+      addTearDown(weather.dispose);
+      await c.refreshPortalBound();
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      final initial = sent.single;
+      final courses = initial['payloads'] as Map;
+      expect(courses, hasLength(140));
+      expect(courses.keys.first, '2026-08-30');
+      expect(courses.keys.last, '2027-01-16');
+      expect(courses.containsKey('2026-09-07'), isTrue);
+      expect(courses.containsKey('2027-01-17'), isFalse);
+      expect(initial['weatherMode'], 'rainSnow');
+      expect(initial['weatherTemperature'], isFalse);
+      await c.refreshNextDayReminderWeather(weather);
+      await pumpEventQueue();
+      expect(fetches, 1);
+      expect(sent, hasLength(1));
+      final cached = await WeatherStore.readCache();
+      expect(cached!.data.days, hasLength(3));
+      expect(cached.data.dayForKey('2026-09-15')?.skycon, 'LIGHT_SNOW');
+      expect(cached.data.dayForKey('2026-09-21')?.skycon, 'CLEAR_DAY');
+      expect((courses['2026-08-31'] as Map)['title'], '明天没课');
+      notModified = true;
+      await c.refreshNextDayReminderWeather(weather);
+      await pumpEventQueue();
+      expect(fetches, 2);
+      expect(sent, hasLength(1));
+      notModified = false;
+      current = data('CLEAR_DAY');
+      await c.refreshNextDayReminderWeather(weather);
+      await pumpEventQueue();
+      expect(
+        (await WeatherStore.readCache())!.data.dayForKey('2026-09-01')?.skycon,
+        'CLEAR_DAY',
+      );
+      expect(sent, hasLength(1));
+      await c.updateSettings(
+        c.settingsForEditing.copyWith(
+          nextDayWeatherMode: NextDayWeatherMode.all,
+        ),
+      );
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(sent.last['payloads'], isEmpty);
+      expect(sent.last['weatherMode'], 'all');
+      await c.updateSettings(
+        c.settingsForEditing.copyWith(nextDayWeatherTemperature: true),
+      );
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(sent.last['payloads'], isEmpty);
+      expect(sent.last['weatherTemperature'], isTrue);
+      await c.updateSettings(
+        c.settingsForEditing.copyWith(
+          nextDayWeatherMode: NextDayWeatherMode.none,
+        ),
+      );
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(sent.last['payloads'], isEmpty);
+      expect(sent.last['weatherMode'], 'none');
+      final pending = Completer<void>();
+      var inFlightCalls = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        sent.add(call.arguments as Map<Object?, Object?>);
+        if (++inFlightCalls == 1) await pending.future;
+        return {'diagnostics': <Object?>[]};
+      });
+      await c.updateSettings(
+        c.settingsForEditing.copyWith(
+          nextDayWeatherMode: NextDayWeatherMode.all,
+        ),
+      );
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      await c.updateSettings(
+        c.settingsForEditing.copyWith(
+          nextDayWeatherMode: NextDayWeatherMode.none,
+        ),
+      );
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(inFlightCalls, 2);
+      expect(sent.last['weatherMode'], 'none');
+      pending.complete();
+      await pumpEventQueue();
+      await c.updateNextDayReminder();
+      expect(inFlightCalls, 2);
+      c.debugReset();
+      c.debugSetSnapshot(snapshot);
+      await c.refreshPortalBound();
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(sent.last['payloads'] as Map, equals(courses));
+      expect(fetches, 3);
+    });
+
     test('所选时间起至23:59补推，同一自然日去重，午夜不补昨天', () {
       bool due(
         DateTime now, {
@@ -2328,7 +2503,7 @@ void main() {
       expect(nextDayReminderDateKey(DateTime(2026, 1, 2, 23)), '2026-01-02');
     });
 
-    test('400 天提醒保留学期末调课，假期不查询课程或挤掉近期网格缓存', () async {
+    test('整学期提醒保留学期末调课且不挤掉近期网格缓存', () async {
       final c = TimetableController.instance;
       final tmp = await Directory.systemTemp.createTemp('tt_reminder');
       final originalBindingCheck = TimetableController.bindingCheck;
@@ -2377,17 +2552,15 @@ void main() {
       await c.updateNextDayReminder();
       expect(configuration?['enabled'], isTrue);
       final payloads = configuration!['payloads'] as Map<Object?, Object?>;
-      expect(payloads.length, 400);
+      expect(payloads.length, 140);
       final lastDay = payloads['2027-01-16'] as Map<Object?, Object?>;
-      expect(lastDay['title'], '周末有课');
+      expect(lastDay['title'], '周末有 1 门课');
       expect(lastDay['body'], contains('调课后的课程'));
-      final holiday = payloads['2027-01-17'] as Map<Object?, Object?>;
-      expect(holiday['title'], '明天没课');
-      expect(holiday['body'], '假期模式');
+      expect(payloads.containsKey('2027-01-17'), isFalse);
       expect(c.cellsForDay(20, 7), same(lastDayCells));
     });
 
-    test('提醒排程分批让出 UI、合并变更并保留缓存，次日和关闭及时更新', () async {
+    test('整学期排程合并变更并保留缓存，跨天不重算且关闭及时更新', () async {
       final c = TimetableController.instance;
       final tmp = await Directory.systemTemp.createTemp('tt_reminder_batch');
       final originalBindingCheck = TimetableController.bindingCheck;
@@ -2442,7 +2615,7 @@ void main() {
       expect(yielded, isTrue);
       expect(configurations, hasLength(1));
       final payloads = configurations.single['payloads'] as Map;
-      expect(payloads, hasLength(400));
+      expect(payloads, hasLength(140));
       expect((payloads['2026-08-31'] as Map)['body'], contains('更新后的课程'));
       final visibleCells = c.cellsForDay(1, 2);
       await c.updateNextDayReminder();
@@ -2457,8 +2630,8 @@ void main() {
       final beforeDateChange = configurations.length;
       await c.updateNextDayReminder();
       await pumpEventQueue();
-      expect(configurations, hasLength(beforeDateChange + 1));
-      expect((configurations.last['payloads'] as Map).keys.first, '2026-09-01');
+      expect(configurations, hasLength(beforeDateChange));
+      expect((configurations.last['dates'] as List).first, '2026-08-30');
       expect(c.cellsForDay(1, 2), same(visibleCells));
 
       final beforeDisable = configurations.length;
@@ -2470,6 +2643,130 @@ void main() {
       expect(configurations, hasLength(beforeDisable + 1));
       expect(configurations.last['enabled'], isFalse);
       expect(configurations.last['payloads'], isEmpty);
+    });
+
+    test('单日编辑、跨日移动、恢复与整天调课只重算受影响日期', () async {
+      final c = TimetableController.instance;
+      final tmp = await Directory.systemTemp.createTemp('tt_reminder_delta');
+      final originalBinding = TimetableController.bindingCheck;
+      final originalClock = TimetableController.syncClock;
+      const channel = MethodChannel('nuist/timetable_next_day');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final configurations = <Map<Object?, Object?>>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        configurations.add(call.arguments as Map<Object?, Object?>);
+        return {'diagnostics': <Object?>[]};
+      });
+      TimetableStore.debugDirectory = tmp;
+      TimetableController.bindingCheck = () async => true;
+      TimetableController.syncClock = () => DateTime(2026, 8, 31);
+      c.debugReset();
+      addTearDown(() async {
+        c.debugReset();
+        messenger.setMockMethodCallHandler(channel, null);
+        TimetableStore.debugDirectory = null;
+        TimetableController.bindingCheck = originalBinding;
+        TimetableController.syncClock = originalClock;
+        await tmp.delete(recursive: true);
+      });
+      final course = Course(
+        id: 'delta-course',
+        name: '测试课程',
+        slots: [
+          CourseSlot(
+            day: 2,
+            startNode: 1,
+            endNode: 2,
+            weeks: '1' * 20,
+            location: '测试楼 A101',
+          ),
+        ],
+      );
+      c.debugSetSnapshot(
+        TimetableSnapshot(
+          periods: reminderPeriods,
+          settings: TimetableSettings(termStartDate: DateTime(2026, 8, 31)),
+          syncedAt: DateTime(2026, 8, 31),
+        ),
+        manualCourses: [course],
+      );
+      await c.refreshPortalBound();
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(c.debugNextDayReminderComputedDates, hasLength(140));
+
+      Future<void> expectDates(List<String> dates) async {
+        await c.updateNextDayReminder();
+        await pumpEventQueue();
+        expect(c.debugNextDayReminderComputedDates, unorderedEquals(dates));
+        expect(
+          (configurations.last['payloads'] as Map).keys,
+          unorderedEquals(dates),
+        );
+        expect(configurations.last['dates'], hasLength(140));
+      }
+
+      final edited = await c.editOccurrence(
+        c.cellsForDay(1, 2).single,
+        location: '测试楼 B202',
+      );
+      expect(edited, isNotNull);
+      await expectDates(['2026-08-31']);
+      expect(
+        ((configurations.last['payloads'] as Map)['2026-08-31'] as Map)['body'],
+        contains('B202'),
+      );
+
+      await c.editOccurrence(c.cellsForDay(1, 2).single, toDay: 3);
+      await expectDates(['2026-08-31', '2026-09-01']);
+      expect(
+        ((configurations.last['payloads'] as Map)['2026-08-31']
+            as Map)['title'],
+        '明天没课',
+      );
+
+      await c.restoreDateEdit(edited!.id);
+      await expectDates(['2026-08-31', '2026-09-01']);
+      final swap = await c.addDaySwap(
+        DateTime(2026, 9, 1),
+        DateTime(2026, 9, 3),
+      );
+      expect(swap, isNotNull);
+      await expectDates(['2026-08-31', '2026-09-02']);
+      await c.removeDaySwap(swap!.id);
+      await expectDates(['2026-08-31', '2026-09-02']);
+
+      await c.editOccurrenceWeeks(
+        c.cellsForDay(3, 2).single,
+        weeks: [3, 4],
+        location: '测试楼 C303',
+      );
+      await expectDates(['2026-09-14', '2026-09-21']);
+
+      await c.deleteOccurrence(c.cellsForDay(2, 2).single);
+      await expectDates(['2026-09-07']);
+      await c.updateManualCourse(course.copyWith(name: '课程新名称'));
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      // 删除的那一天仍有基础课程输入变化，但文案不变，不写入原生。
+      expect(c.debugNextDayReminderComputedDates, hasLength(20));
+      expect((configurations.last['payloads'] as Map), hasLength(19));
+      expect(
+        (configurations.last['payloads'] as Map).containsKey('2026-09-07'),
+        isFalse,
+      );
+      await c.deleteManualCourse(course.id);
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(c.debugNextDayReminderComputedDates, hasLength(20));
+      expect((configurations.last['payloads'] as Map), hasLength(19));
+      await c.addManualCourse(course);
+      await c.updateNextDayReminder();
+      await pumpEventQueue();
+      expect(c.debugNextDayReminderComputedDates, hasLength(20));
+      // 删除整门手动课会清除其单日删除记录，重新添加后全部 20 次课恢复。
+      expect((configurations.last['payloads'] as Map), hasLength(20));
     });
 
     test('提醒原生失败后可重试，成功后相同配置不再重复发送', () async {
@@ -2502,7 +2799,7 @@ void main() {
       expect(calls, 2);
     });
 
-    test('修改 settings.maxWeeks 会失效 400 天明日提醒缓存并重算', () async {
+    test('修改 maxWeeks 后整学期文案相同则不重复发送', () async {
       final c = TimetableController.instance;
       final tmp = await Directory.systemTemp.createTemp('tt_reminder_maxweeks');
       final originalBindingCheck = TimetableController.bindingCheck;
@@ -2559,7 +2856,7 @@ void main() {
       await c.updateSettings(c.settingsForEditing.copyWith(maxWeeks: 22));
       await c.updateNextDayReminder();
       await pumpEventQueue();
-      expect(configurations, hasLength(2));
+      expect(configurations, hasLength(1));
     });
   });
 }

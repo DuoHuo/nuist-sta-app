@@ -187,6 +187,37 @@ void main() {
     );
   });
 
+  testWidgets('明日天气选项控制温度行显示并保存设置', (tester) async {
+    await pump(tester, _FakeActions(_perm()));
+    final weatherRow = find.byKey(const Key('tt_settings_next_day_weather'));
+    final temperatureRow = find.byKey(
+      const Key('tt_settings_next_day_weather_temperature'),
+    );
+    expect(find.text('提醒明日天气'), findsOneWidget);
+    expect(temperatureRow, findsOneWidget);
+    expect(sw(tester, 'tt_settings_next_day_weather_temperature'), isFalse);
+    await tester.ensureVisible(weatherRow);
+    await tester.tap(weatherRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('无').last);
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(_c.settings.nextDayWeatherMode, NextDayWeatherMode.none);
+    expect(temperatureRow, findsNothing);
+    await tester.tap(weatherRow);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('所有天气').last);
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(temperatureRow, findsOneWidget);
+    await tester.tap(temperatureRow);
+    await settleIo(tester);
+    expect(_c.settings.nextDayWeatherTemperature, isTrue);
+    final stored = await tester.runAsync(TimetableStore.readSettings);
+    expect(stored?.nextDayWeatherMode, NextDayWeatherMode.all);
+    expect(stored?.nextDayWeatherTemperature, isTrue);
+  });
+
   testWidgets('上课提醒开关、提前量设置与通知/闹钟权限被拒引导（含不支持平台隐藏）', (tester) async {
     final semantics = tester.ensureSemantics();
     try {

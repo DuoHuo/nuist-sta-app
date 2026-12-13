@@ -113,7 +113,7 @@ class _TimetablePageState extends State<TimetablePage> {
     _outcomeSub = _host.syncOutcomes.listen(_onSyncOutcome);
     _syncViewingListener();
     _watchSessionExpiry(_host);
-    unawaited(_weather.ensureStarted());
+    unawaited(_host.refreshNextDayReminderWeather(_weather));
     _bootstrap();
   }
 

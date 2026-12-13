@@ -551,6 +551,18 @@ const int kDefaultWidgetWeekFontSize = 10;
 const int kWidgetWeekFontSizeMin = 9;
 const int kWidgetWeekFontSizeMax = 14;
 
+/// 次日提醒的天气显示范围。
+enum NextDayWeatherMode {
+  none('无'),
+  rainSnow('仅雨雪天'),
+  all('所有天气');
+
+  const NextDayWeatherMode(this.label);
+
+  /// 设置页选项名称。
+  final String label;
+}
+
 /// 外观与学期设置（本地）。
 class TimetableSettings {
   const TimetableSettings({
@@ -579,6 +591,8 @@ class TimetableSettings {
     this.reminderLeadMinutes = 15,
     this.nextDayReminderEnabled = true,
     this.nextDayReminderMinute = 22 * 60,
+    this.nextDayWeatherMode = NextDayWeatherMode.rainSnow,
+    this.nextDayWeatherTemperature = false,
     this.showExams = true,
     this.examColor = kDefaultExamColor,
     this.cellTextColor = CellTextColorMode.auto,
@@ -651,6 +665,20 @@ class TimetableSettings {
 
   /// 本机时间午夜起分钟数，21:00–23:30，每 30 分钟一档。
   final int nextDayReminderMinute;
+
+  /// 次日天气显示范围，默认只提醒雨雪天。
+  final NextDayWeatherMode nextDayWeatherMode;
+
+  /// 在天气标题中显示最低和最高温度，默认关闭。
+  final bool nextDayWeatherTemperature;
+
+  /// 读取天气显示范围；旧数据沿用仅雨雪天的默认设置。
+  static NextDayWeatherMode parseNextDayWeatherMode(Object? value) {
+    for (final mode in NextDayWeatherMode.values) {
+      if (value == mode.name) return mode;
+    }
+    return NextDayWeatherMode.rainSnow;
+  }
 
   /// 可选的明日提醒时间。
   static const nextDayReminderOptions = [1260, 1290, 1320, 1350, 1380, 1410];
@@ -773,6 +801,8 @@ class TimetableSettings {
     int? reminderLeadMinutes,
     bool? nextDayReminderEnabled,
     int? nextDayReminderMinute,
+    NextDayWeatherMode? nextDayWeatherMode,
+    bool? nextDayWeatherTemperature,
     bool? showExams,
     int? examColor,
     CellTextColorMode? cellTextColor,
@@ -828,6 +858,9 @@ class TimetableSettings {
     nextDayReminderMinute: sanitizeNextDayMinute(
       nextDayReminderMinute ?? this.nextDayReminderMinute,
     ),
+    nextDayWeatherMode: nextDayWeatherMode ?? this.nextDayWeatherMode,
+    nextDayWeatherTemperature:
+        nextDayWeatherTemperature ?? this.nextDayWeatherTemperature,
     showExams: showExams ?? this.showExams,
     examColor: examColor ?? this.examColor,
     cellTextColor: cellTextColor ?? this.cellTextColor,
@@ -874,6 +907,8 @@ class TimetableSettings {
     reminderLeadMinutes: o.reminderLeadMinutes,
     nextDayReminderEnabled: o.nextDayReminderEnabled,
     nextDayReminderMinute: o.nextDayReminderMinute,
+    nextDayWeatherMode: o.nextDayWeatherMode,
+    nextDayWeatherTemperature: o.nextDayWeatherTemperature,
     showExams: o.showExams,
     examColor: o.examColor,
     cellTextColor: o.cellTextColor,
@@ -922,6 +957,8 @@ class TimetableSettings {
     'reminderLeadMinutes': reminderLeadMinutes,
     'nextDayReminderEnabled': nextDayReminderEnabled,
     'nextDayReminderMinute': nextDayReminderMinute,
+    'nextDayWeatherMode': nextDayWeatherMode.name,
+    'nextDayWeatherTemperature': nextDayWeatherTemperature,
     'showExams': showExams,
     'examColor': examColor,
     'cellTextColor': cellTextColor.name,
@@ -1052,6 +1089,8 @@ class TimetableSettings {
     reminderLeadMinutes: sanitizeLeadMinutes(json['reminderLeadMinutes']),
     nextDayReminderEnabled: _bool(json['nextDayReminderEnabled'], true),
     nextDayReminderMinute: sanitizeNextDayMinute(json['nextDayReminderMinute']),
+    nextDayWeatherMode: parseNextDayWeatherMode(json['nextDayWeatherMode']),
+    nextDayWeatherTemperature: _bool(json['nextDayWeatherTemperature'], false),
     showExams: _bool(json['showExams'], true),
     examColor: parseExamColor(json['examColor']),
     cellTextColor: parseCellTextColor(json['cellTextColor']),

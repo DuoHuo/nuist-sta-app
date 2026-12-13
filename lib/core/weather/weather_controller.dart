@@ -134,10 +134,12 @@ class WeatherController extends ChangeNotifier {
       data?.dailyForecastForDate(date);
 
   /// 幂等启动：读缓存和已关闭预警状态，必要时发起静默刷新。
-  Future<void> ensureStarted() =>
-      _initialized ? Future.value() : (_started ??= _start());
+  /// [forceRefresh] 用于每次打开课表时立即执行条件请求。
+  Future<void> ensureStarted({bool forceRefresh = false}) => _initialized
+      ? (forceRefresh ? refresh(force: true) : Future.value())
+      : (_started ??= _start(forceRefresh: forceRefresh));
 
-  Future<void> _start() async {
+  Future<void> _start({required bool forceRefresh}) async {
     try {
       if (_fetcher == null && _inFlutterTest) {
         _initialized = true;
@@ -146,10 +148,10 @@ class WeatherController extends ChangeNotifier {
       await _loadLocalState();
       _initialized = true;
       _notify();
-      if (_shouldThrottleSilentRefresh()) {
+      if (!forceRefresh && _shouldThrottleSilentRefresh()) {
         return;
       }
-      await refresh(force: false);
+      await refresh(force: forceRefresh);
     } finally {
       _initialized = true;
       _started = null;

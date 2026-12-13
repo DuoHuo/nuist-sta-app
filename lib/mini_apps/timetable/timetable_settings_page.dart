@@ -198,6 +198,29 @@ class TimetableSettingsPage extends StatelessWidget {
                       }
                     },
                   ),
+                  TimetableSettingsChoiceRow<NextDayWeatherMode>(
+                    key: const Key('tt_settings_next_day_weather'),
+                    title: '提醒明日天气',
+                    showInlineOptions: false,
+                    options: {
+                      for (final mode in NextDayWeatherMode.values)
+                        mode: mode.label,
+                    },
+                    selected: s.nextDayWeatherMode,
+                    onSelected: (mode) =>
+                        update((s) => s.copyWith(nextDayWeatherMode: mode)),
+                  ),
+                  if (s.nextDayWeatherMode != NextDayWeatherMode.none)
+                    TimetableSettingsSwitchRow(
+                      key: const Key(
+                        'tt_settings_next_day_weather_temperature',
+                      ),
+                      title: '提醒明日天气温度',
+                      value: s.nextDayWeatherTemperature,
+                      onChanged: (value) => update(
+                        (s) => s.copyWith(nextDayWeatherTemperature: value),
+                      ),
+                    ),
                   TimetableSettingsRow(
                     key: const Key('tt_settings_next_day_time'),
                     title: TtSettingsText.nextDayTime,

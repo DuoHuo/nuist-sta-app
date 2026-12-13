@@ -338,6 +338,30 @@ void main() {
   });
 
   group('WeatherController 节流、缓存新鲜度与预警去重', () {
+    test('课表首次打开绕过新鲜缓存节流，只请求一次并复用条件请求头', () async {
+      final cache = WeatherCache(
+        data: parseWeatherResponse(_samplePayload(updatedAt: baseUpdatedAt)),
+        fetchedAt: baseNow,
+        etag: '"weather-cache"',
+      );
+      var requests = 0;
+      final weather = WeatherController.test(
+        now: () => baseNow,
+        readCache: () async => cache,
+        fetch: ({etag, lastModified}) async {
+          requests++;
+          expect(etag, '"weather-cache"');
+          return const WeatherFetchResult(notModified: true);
+        },
+      );
+      addTearDown(weather.dispose);
+      await weather.ensureStarted(forceRefresh: true);
+      expect(requests, 1);
+      await weather.ensureStarted(forceRefresh: true);
+      expect(requests, 2);
+      expect(weather.data, same(cache.data));
+    });
+
     test('15 分钟内静默刷新节流，强制刷新与超 15 分钟正常请求', () async {
       var now = baseNow;
       var fetchCount = 0;
