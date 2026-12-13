@@ -1,17 +1,28 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:nuist_sta_app/core/app_manifest.dart';
+import 'package:nuist_sta_app/core/app_registry.dart';
+import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
+import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_entry_add_pages.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_entry_edit_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_home_card.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_exams_card.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_exams_page.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_overrides.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_schedule_event.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_store.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_week_layout.dart';
+import 'package:nuist_sta_app/router.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_api.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_controller.dart';
 
 final _c = TimetableController.instance;
 
@@ -200,7 +211,11 @@ void main() {
         ),
         GoRoute(
           path: '/apps/timetable',
-          builder: (_, _) => const Scaffold(body: Text('课表页占位')),
+          builder: (_, state) {
+            expect(state.extra, isNull);
+            expect(state.uri.queryParameters, isEmpty);
+            return const Scaffold(body: Text('课表页占位'));
+          },
         ),
       ],
     );
@@ -216,6 +231,120 @@ void main() {
     expect(find.byType(TimetableScheduleEditPage), findsNothing);
     expect(_c.consumePendingOpen(), isNull);
   });
+
+  testWidgets('首页整卡空白与考试文字进入真实列表，不定位单项，明暗主题返回手势可取消与完成', (tester) async {
+    tester.view.physicalSize = const Size(400, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    _load(manual: [_course('a', '示例课程')]);
+    await tester.runAsync(
+      () => _c.addScheduleEvent(
+        _ev('ex', ScheduleKind.exam, DateTime(2026, 10, 13), 9, 0, 11, 0),
+      ),
+    );
+    final navigation = AppNavigationController();
+    final notices = AnnouncementController.test(
+      fetch: ({etag, lastModified}) async =>
+          const AnnouncementFetchResult(notModified: false, items: []),
+    );
+    final router = buildRouter(
+      navigation: navigation,
+      announcementController: notices,
+      ignorePlatformInitialRoute: true,
+      registry: AppRegistry([
+        AppManifest(
+          id: 'timetable',
+          label: '课表',
+          color: Colors.blue,
+          entry: (_) => const TimetablePage(),
+          homeCard: (_) => TimetableHomeCard(now: TimetableController.clock),
+        ),
+        AppManifest(
+          id: 'exam-schedule',
+          label: '考试安排',
+          color: Colors.orange,
+          entry: (_) => const TimetableExamsPage(),
+          homeCard: (_) => const TimetableExamsCard(),
+        ),
+      ]),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      router.dispose();
+      navigation.dispose();
+      notices.dispose();
+    });
+    Future<void> gesture(String method, [double progress = 0]) async {
+      const codec = StandardMethodCodec();
+      ByteData? response;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/backgesture',
+        codec.encodeMethodCall(
+          MethodCall(method, {
+            'touchOffset': [5.0, 300.0],
+            'progress': progress,
+            'swipeEdge': 0,
+          }),
+        ),
+        (data) => response = data,
+      );
+      if (method == 'startBackGesture') {
+        expect(codec.decodeEnvelope(response!), isTrue);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> checkReturn(Finder page) async {
+      await gesture('startBackGesture');
+      await gesture('updateBackGestureProgress', 0.4);
+      await gesture('cancelBackGesture');
+      expect(page, findsOneWidget);
+      await gesture('startBackGesture');
+      await gesture('updateBackGestureProgress', 0.4);
+      await gesture('commitBackGesture');
+      expect(page, findsNothing);
+    }
+
+    await tester.pumpWidget(
+      MaterialApp.router(theme: appLightTheme(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+    final courseCard = find.byKey(const Key('home_card_tap'));
+    await tester.tapAt(
+      tester.getRect(courseCard).bottomRight - const Offset(4, 4),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetablePage), findsOneWidget);
+    expect(
+      tester.widget<TimetablePage>(find.byType(TimetablePage)).focusEvent,
+      isNull,
+    );
+    expect(find.byKey(const Key('course_detail_title')), findsNothing);
+    expect(_c.consumePendingOpen(), isNull);
+    await checkReturn(find.byType(TimetablePage));
+
+    await tester.pumpWidget(
+      MaterialApp.router(theme: appDarkTheme(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试考试ex'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetableExamsPage), findsOneWidget);
+    expect(find.byType(TimetablePage), findsNothing);
+    expect(_c.consumePendingOpen(), isNull);
+    await checkReturn(find.byType(TimetableExamsPage));
+    final examsCard = find.byKey(const Key('exams_card_tap'));
+    await tester.tapAt(
+      tester.getRect(examsCard).bottomRight - const Offset(4, 4),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetableExamsPage), findsOneWidget);
+    expect(find.byType(TimetablePage), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetableExamsPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('今天最后一项结束后按开关切换明天卡片（含日程与周日跨周），关则显示已上完', (tester) async {
     final courses = [_course('a', '今日课', day: 1), _course('b', '明日课', day: 2)];

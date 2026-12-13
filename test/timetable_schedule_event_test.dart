@@ -776,7 +776,7 @@ void main() {
       });
     }
 
-    testWidgets('首页与考试列表卡片展示/截断、开关仅影响周课表及单场定位重复触发', (tester) async {
+    testWidgets('首页与考试列表卡片展示/截断、开关仅影响周课表，首页点击始终进入列表', (tester) async {
       // 1. 无未来考试时整张卡片隐藏；有未来考试时展示倒计时并按 homeMaxExams 截断
       _load();
       await tester.runAsync(
@@ -819,7 +819,7 @@ void main() {
         () => _c.updateSettings(_c.settings.copyWith(showExams: true)),
       );
 
-      // 3. 首页标题进列表；单场直达第 8 周、高亮 3 秒消失，返回后可再次定位
+      // 3. 首页标题与考试行都进入列表，不携带单场定位，返回后可再次进入。
       _c.debugReset();
       _load();
       final focusExam = examCardItem('focus', DateTime(2026, 10, 20));
@@ -833,12 +833,11 @@ void main() {
           ),
           GoRoute(
             path: '/apps/exam-schedule',
-            builder: (_, _) => const TimetableExamsPage(),
-          ),
-          GoRoute(
-            path: '/apps/timetable',
-            builder: (_, state) =>
-                TimetablePage(focusEvent: state.extra as ScheduleEvent?),
+            builder: (_, state) {
+              expect(state.extra, isNull);
+              expect(state.uri.queryParameters, isEmpty);
+              return const TimetableExamsPage();
+            },
           ),
         ],
       );
@@ -854,13 +853,14 @@ void main() {
       router.pop();
       await tester.pumpAndSettle();
 
+      final viewingWeekBefore = _c.viewingWeek;
       for (var attempt = 0; attempt < 2; attempt++) {
         await tester.tap(find.byKey(const Key('exams_card_row_focus')));
         await tester.pumpAndSettle();
-        expect(_c.viewingWeek, 8);
-        expect(find.byKey(const Key('schedule_focus_focus')), findsOneWidget);
-        await tester.pump(const Duration(seconds: 3));
-        await tester.pumpAndSettle();
+        expect(find.byType(TimetableExamsPage), findsOneWidget);
+        expect(find.byType(TimetablePage), findsNothing);
+        expect(_c.viewingWeek, viewingWeekBefore);
+        expect(_c.consumePendingOpen(), isNull);
         expect(find.byKey(const Key('schedule_focus_focus')), findsNothing);
         router.pop();
         await tester.pumpAndSettle();
