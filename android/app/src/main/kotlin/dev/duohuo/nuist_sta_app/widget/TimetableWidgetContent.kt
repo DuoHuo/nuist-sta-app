@@ -65,7 +65,7 @@ internal fun TimetableWidgetContent(data: WidgetSnapshot, square: Boolean) {
     // 背景、圆角、点击与缓存告警统一附着在可见卡片上，保持启动动画和读屏范围一致。
     val surface = GlanceModifier.appWidgetBackground()
         .background(ImageProvider(R.drawable.wg_bg), colorFilter = bgTint).cornerRadius(20.dp)
-        .clickable(actionStartActivity(NotifyStore.launchIntent(context)))
+        .clickable(actionStartActivity(NotifyStore.widgetLaunchIntent(context)))
         .then(if (cacheWarning.isNotEmpty()) GlanceModifier.semantics {
             contentDescription = cacheWarning
         } else GlanceModifier)
@@ -109,7 +109,7 @@ private fun HostMeasuredCard(data: WidgetSnapshot, square: Boolean, surface: Gla
     val honorSquare = square && TimetableWidgetGeometry.isHonorHome(context)
     val largeHonorText = context.resources.configuration.fontScale > 1f &&
         TimetableWidgetGeometry.isHonorHome(context)
-    val open = actionStartActivity(NotifyStore.launchIntent(context))
+    val open = actionStartActivity(NotifyStore.widgetLaunchIntent(context))
     val courses = if (data.usable) data.pending.take(if (square) 2 else data.preferences.courseCount)
         else emptyList()
     Column(GlanceModifier.fillMaxSize().then(surface).padding(10.dp)) {
@@ -285,7 +285,7 @@ private fun TimetableCard(data: WidgetSnapshot, square: Boolean, modifier: Glanc
     val context = LocalContext.current
     val size = LocalSize.current
     val plan = TimetableWidgetLayout.plan(context, data, square, size.width.value, size.height.value)
-    val open = actionStartActivity(NotifyStore.launchIntent(context))
+    val open = actionStartActivity(NotifyStore.widgetLaunchIntent(context))
     Column(
         modifier = modifier.padding(plan.inset.dp),
     ) {

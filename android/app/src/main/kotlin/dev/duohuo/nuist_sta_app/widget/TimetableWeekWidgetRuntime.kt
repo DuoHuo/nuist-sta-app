@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.Trace
 import android.util.SizeF
 import android.widget.RemoteViews
+import dev.duohuo.nuist_sta_app.AppIconStore
 import dev.duohuo.nuist_sta_app.NotifyStore
 import dev.duohuo.nuist_sta_app.R
 import dev.duohuo.nuist_sta_app.TimetableWeekWidgetFlipReceiver
@@ -45,6 +46,7 @@ internal object TimetableWeekWidgetRuntime {
             snapshot.reason, snapshot.hasIndependentLocalData, snapshot.preferences, snapshot.periods, current, next,
             config.uiMode and Configuration.UI_MODE_NIGHT_MASK, config.densityDpi, config.fontScale,
             config.locales.toLanguageTags(),
+            AppIconStore.currentLauncherComponent(context),
         ))
         val state = state(context)
         for (id in ids) {
@@ -125,7 +127,7 @@ internal object TimetableWeekWidgetRuntime {
 
     private fun activity(context: Context, id: Int, settings: Boolean): PendingIntent {
         val route = if (settings) NotifyStore.ROUTE_TIMETABLE_WIDGET_SETTINGS else NotifyStore.ROUTE_TIMETABLE
-        val intent = NotifyStore.launchIntent(context, route).setAction(
+        val intent = NotifyStore.widgetLaunchIntent(context, route).setAction(
             if (settings) NotifyStore.widgetSettingsAction(context) else "${context.packageName}.OPEN_WEEK_WIDGET",
         )
         // PendingIntent 标识不包含 extra；动作和 requestCode 都区分主体/齿轮。

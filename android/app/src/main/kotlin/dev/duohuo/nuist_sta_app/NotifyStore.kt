@@ -54,6 +54,10 @@ object NotifyStore {
         return am.canScheduleExactAlarms()
     }
 
+    /** 小组件从当前图标入口进入，保留课表目标及现有启动标记。 */
+    fun widgetLaunchIntent(ctx: Context, route: String = ROUTE_TIMETABLE): Intent =
+        launchIntent(ctx, route).setComponent(AppIconStore.currentLauncherComponent(ctx))
+
     fun launchIntent(ctx: Context, route: String = ROUTE_TIMETABLE): Intent =
         Intent(ctx, MainActivity::class.java).apply {
             putExtra(EXTRA_ROUTE, route)

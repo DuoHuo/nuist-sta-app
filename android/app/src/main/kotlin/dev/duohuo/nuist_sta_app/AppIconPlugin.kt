@@ -94,6 +94,7 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
                 }
                 runInBackground(result, "icon_failed", "应用图标切换失败，已尝试恢复原图标", "app_icon.set_builtin") {
                     AppIconStore.setBuiltin(app, id)
+                    TimetableWidgetProvider.refreshAll(app, force = true)
                     main.post {
                         if (attached) (binding?.activity as? MainActivity)?.refreshTaskIcon()
                     }
@@ -401,6 +402,11 @@ internal object AppIconStore {
     fun isBuiltin(id: String): Boolean = aliases.containsKey(id)
 
     private val iconBitmaps = mutableMapOf<Int, Bitmap>()
+
+    /** 小组件使用当前启用的桌面入口，使系统任务的启动组件携带所选图标。 */
+    @Synchronized
+    fun currentLauncherComponent(context: Context): ComponentName =
+        aliasComponent(context, checkNotNull(currentBuiltin(context)) { "没有唯一启用的内置图标入口" })
 
     /** 从实际启用的桌面入口读取当前内置图标资源。 */
     @Synchronized
