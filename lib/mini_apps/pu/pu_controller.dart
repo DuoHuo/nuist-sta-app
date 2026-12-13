@@ -68,14 +68,16 @@ class PuController {
           this.hours.value = PuHours.fromJson(hours);
         }
         if (json['groups'] case final Map groups) {
+          final restored = <PuActivityStatus, List<PuActivity>>{};
           for (final status in PuActivityStatus.values) {
             if (groups[status.name] case final List rows) {
-              this.groups[status] = rows
+              restored[status] = rows
                   .whereType<Map<String, dynamic>>()
                   .map(PuActivity.fromJson)
                   .toList();
             }
           }
+          this.groups = restored;
         }
       }
     } catch (_) {

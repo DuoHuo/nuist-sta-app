@@ -124,15 +124,6 @@ class _PuStudyCardState extends State<PuStudyCard> {
                             ],
                           ),
                         ] else ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            '全部学时',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: palette.titleText,
-                            ),
-                          ),
                           const SizedBox(height: 12),
                           PuHoursMetrics(hours: hours),
                           if (recent != null) ...[

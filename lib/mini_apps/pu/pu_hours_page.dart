@@ -7,7 +7,6 @@ import '../../core/time_format.dart';
 import '../../core/app_select.dart';
 import '../../core/refresh/silent_refresh.dart';
 import 'pu_api.dart';
-import 'pu_activity_sheet.dart';
 import 'pu_hours_metrics.dart';
 
 /// PU 已获活动与实践学时明细。
@@ -251,21 +250,12 @@ class _PuHoursPageState extends State<PuHoursPage> {
                           tooltip: '刷新学时明细',
                           padding: EdgeInsets.zero,
                           iconSize: 18,
-                          color: Colors.deepOrange,
+                          color: palette.accent,
                           icon: const Icon(Icons.refresh),
                           onPressed: _reload,
                         ),
                 ),
               ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              '全部学时',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: palette.titleText,
-              ),
             ),
             const SizedBox(height: 12),
             PuHoursMetrics(hours: hours),
@@ -287,59 +277,56 @@ class _PuHoursPageState extends State<PuHoursPage> {
 
   Widget _activityTile(PuActivity row) {
     final palette = AppPalette.of(context);
-    return InkWell(
-      onTap: () => showPuActivityDetails(context, widget.session, row),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    row.name ?? '活动',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: palette.titleText,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    row.startTime ?? '',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: palette.hint,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${row.hours ?? "--"}',
+                  row.name ?? '活动',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: palette.success,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: palette.titleText,
                   ),
                 ),
+                const SizedBox(height: 4),
                 Text(
-                  '学时',
-                  style: TextStyle(fontSize: 11, color: palette.success),
+                  row.startTime ?? '',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: palette.hint,
+                    height: 1.4,
+                  ),
                 ),
               ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '${row.hours ?? "--"}',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: palette.success,
+                ),
+              ),
+              Text(
+                '学时',
+                style: TextStyle(fontSize: 11, color: palette.success),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

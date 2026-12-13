@@ -127,6 +127,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(count, 1);
     expect(find.text('示例活动'), findsOneWidget);
+    await tester.tap(find.text('示例活动'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('示例活动'), findsOneWidget);
     gate = Completer<void>();
     fail = true;
     await tester.tap(find.byTooltip('刷新学时明细'));
