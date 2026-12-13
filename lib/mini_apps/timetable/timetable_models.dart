@@ -586,6 +586,7 @@ class TimetableSettings {
     this.homeMaxExams = kDefaultHomeMaxExams,
     this.headerTextSize = kDefaultHeaderTextSize,
     this.showPeriodTimes = true,
+    this.showWeather = true,
     this.widgetShowTeacher = true,
     this.widgetShowLocation = true,
     this.widgetShowCount = true,
@@ -678,6 +679,9 @@ class TimetableSettings {
 
   /// spec-next-1020b：节数栏是否显示作息时间（默认开）。
   final bool showPeriodTimes;
+
+  /// 日期横排是否叠加天气图标底纹并允许点按查看预报（默认开）。
+  final bool showWeather;
 
   /// 小组件主块显示教师；默认开。
   final bool widgetShowTeacher;
@@ -776,6 +780,7 @@ class TimetableSettings {
     int? homeMaxExams,
     double? headerTextSize,
     bool? showPeriodTimes,
+    bool? showWeather,
     bool? widgetShowTeacher,
     bool? widgetShowLocation,
     bool? widgetShowCount,
@@ -830,6 +835,7 @@ class TimetableSettings {
     homeMaxExams: homeMaxExams ?? this.homeMaxExams,
     headerTextSize: headerTextSize ?? this.headerTextSize,
     showPeriodTimes: showPeriodTimes ?? this.showPeriodTimes,
+    showWeather: showWeather ?? this.showWeather,
     widgetShowTeacher: widgetShowTeacher ?? this.widgetShowTeacher,
     widgetShowLocation: widgetShowLocation ?? this.widgetShowLocation,
     widgetShowCount: widgetShowCount ?? this.widgetShowCount,
@@ -875,6 +881,7 @@ class TimetableSettings {
     homeMaxExams: o.homeMaxExams,
     headerTextSize: o.headerTextSize,
     showPeriodTimes: o.showPeriodTimes,
+    showWeather: o.showWeather,
     widgetShowTeacher: o.widgetShowTeacher,
     widgetShowLocation: o.widgetShowLocation,
     widgetShowCount: o.widgetShowCount,
@@ -922,6 +929,7 @@ class TimetableSettings {
     'homeMaxExams': homeMaxExams,
     'headerTextSize': headerTextSize,
     'showPeriodTimes': showPeriodTimes,
+    'showWeather': showWeather,
     'widgetShowTeacher': widgetShowTeacher,
     'widgetShowLocation': widgetShowLocation,
     'widgetShowCount': widgetShowCount,
@@ -1051,6 +1059,7 @@ class TimetableSettings {
     homeMaxExams: sanitizeHomeMaxExams(json['homeMaxExams']),
     headerTextSize: sanitizeHeaderTextSize(json['headerTextSize']),
     showPeriodTimes: _bool(json['showPeriodTimes'], true),
+    showWeather: _bool(json['showWeather'], true),
     widgetShowTeacher: _bool(json['widgetShowTeacher'], true),
     widgetShowLocation: _bool(json['widgetShowLocation'], true),
     widgetShowCount: _bool(json['widgetShowCount'], true),

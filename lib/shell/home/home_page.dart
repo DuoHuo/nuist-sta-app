@@ -10,6 +10,9 @@ import '../../core/colors.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/ui/miuix_dialog.dart';
+import '../../core/weather/weather_alert_banner.dart';
+import '../../core/weather/weather_controller.dart';
+import '../../core/weather/weather_home_banner.dart';
 import '../../mini_apps/registry.dart';
 import '../announcement/announcement_overlay.dart';
 import '../announcement/announcement_controller.dart';
@@ -20,18 +23,27 @@ import 'app_grid_item.dart';
 /// 首页：小程序信息卡片（[AppManifest.homeCard]）+ 启动宫格，数据源都是
 /// 全量注册表 [appRegistry]。
 class HomePage extends StatelessWidget {
-  const HomePage({super.key, this.updates, this.announcements, this.registry});
+  const HomePage({
+    super.key,
+    this.updates,
+    this.announcements,
+    this.registry,
+    this.weather,
+  });
 
   /// 测试和宿主可注入同一更新控制器；默认使用应用单例。
   final UpdateController? updates;
   final AnnouncementController? announcements;
   final AppRegistry? registry;
+  final WeatherController? weather;
 
   /// 并发刷新所有提供了 [AppManifest.onHomeRefresh] 的首页卡片。
   ///
   /// 走 [SilentRefresh.runAll]：单个模块失败自动重试且只写诊断日志，不打断其他
   /// 卡片，界面上也不出现「更新中 / 更新失败」的动画与文案（issue #31）。
   Future<void> _refreshAll() => SilentRefresh.runAll('shell.home', {
+    'weather': () =>
+        (weather ?? WeatherController.instance).refresh(force: true),
     for (final app in (registry ?? appRegistry).apps)
       app.id: ?app.onHomeRefresh,
   });
@@ -99,6 +111,11 @@ class HomePage extends StatelessWidget {
               16 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [
+              WeatherAlertBanner(
+                controller: weather,
+                padding: const EdgeInsets.only(bottom: 8),
+              ),
+              WeatherHomeBanner(controller: weather),
               for (final (index, app) in homeCardApps.indexed) ...[
                 // 小组件直达课表时首页在下层：卡片稍后逐张构建，不与课表首屏抢帧。
                 DeferredWhileHidden(

@@ -25,6 +25,7 @@ import 'core/predictive_back_setting.dart';
 import 'core/theme.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
+import 'core/weather/weather_setting.dart';
 import 'mini_apps/student_info/student_info_academic_source.dart';
 import 'mini_apps/timetable/timetable_change_alert.dart';
 import 'mini_apps/timetable/timetable_controller.dart';
@@ -148,6 +149,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     AppThemeMode.instance.load();
     AppPredictiveBack.instance.load();
     AppBackAnimationSpeed.instance.load();
+    AppHomeWeatherBanner.instance.load();
     PrivacyConsent.openPolicy = (context) => Navigator.of(
       context,
       rootNavigator: true,

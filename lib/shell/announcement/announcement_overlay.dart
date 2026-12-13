@@ -7,6 +7,7 @@ import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/privacy/privacy_consent.dart';
+import '../../core/ui/notice_banner.dart';
 import '../update/update_controller.dart';
 import '../update/update_dialog.dart';
 import '../update/update_models.dart';
@@ -401,7 +402,7 @@ class _AnnouncementOverlayState extends State<AnnouncementOverlay> {
             left: 16,
             right: 16,
             top: 8,
-            child: _AnnouncementBanner(
+            child: AppNoticeBanner(
               icon: Icons.system_update_rounded,
               text: '发现新版本 v${updateBanner.versionName}',
               onTap: () {
@@ -417,7 +418,7 @@ class _AnnouncementOverlayState extends State<AnnouncementOverlay> {
             left: 16,
             right: 16,
             top: 8,
-            child: _AnnouncementBanner(
+            child: AppNoticeBanner(
               icon: Icons.campaign_outlined,
               text: announcementBanner.length == 1
                   ? announcementBanner.first.title
@@ -430,57 +431,6 @@ class _AnnouncementOverlayState extends State<AnnouncementOverlay> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _AnnouncementBanner extends StatelessWidget {
-  const _AnnouncementBanner({
-    required this.icon,
-    required this.text,
-    required this.onTap,
-    required this.onClose,
-  });
-
-  final IconData icon;
-  final String text;
-  final VoidCallback onTap;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Material(
-      // 悬浮条是贴在页面内容之上的面板，底色随主题走。
-      color: palette.surface,
-      elevation: 3,
-      borderRadius: BorderRadius.circular(12),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 14),
-          child: Row(
-            children: [
-              Icon(icon, size: 20, color: palette.accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: palette.titleText),
-                ),
-              ),
-              IconButton(
-                tooltip: '收起',
-                icon: Icon(Icons.close, size: 18, color: palette.hint),
-                onPressed: onClose,
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

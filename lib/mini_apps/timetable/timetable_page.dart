@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/app_snack_bar.dart';
+import '../../core/weather/weather_alert_banner.dart';
+import '../../core/weather/weather_controller.dart';
 import 'timetable_schedule_event_detail_sheet.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_change_alert.dart';
@@ -30,6 +32,7 @@ class TimetablePage extends StatefulWidget {
     this.openWidgetSettings = false,
     this.widgetLaunchRequest,
     this.focusEvent,
+    this.weather,
   });
 
   /// 从明日通知进入时定位到明天所在周。
@@ -48,12 +51,17 @@ class TimetablePage extends StatefulWidget {
   /// 从考试安排进入时，定位并短暂强调这一场考试。
   final ScheduleEvent? focusEvent;
 
+  /// 测试可注入天气控制器；为空时使用 [WeatherController.instance]。
+  final WeatherController? weather;
+
   @override
   State<TimetablePage> createState() => _TimetablePageState();
 }
 
 class _TimetablePageState extends State<TimetablePage> {
   final _host = TimetableController.instance;
+  WeatherController get _weather =>
+      widget.weather ?? WeatherController.instance;
   TimetableController get _controller => _host.viewingController;
   TimetableController? _attachedViewing;
   StreamSubscription<TimetableSyncOutcome>? _viewingOutcomeSub;
@@ -105,6 +113,7 @@ class _TimetablePageState extends State<TimetablePage> {
     _outcomeSub = _host.syncOutcomes.listen(_onSyncOutcome);
     _syncViewingListener();
     _watchSessionExpiry(_host);
+    unawaited(_weather.ensureStarted());
     _bootstrap();
   }
 
@@ -712,6 +721,15 @@ class _TimetablePageState extends State<TimetablePage> {
                                     onExport: _openExport,
                                   ),
                                 ),
+                                WeatherAlertBanner(
+                                  controller: _weather,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    0,
+                                    12,
+                                    6,
+                                  ),
+                                ),
                                 Expanded(
                                   // 只有日程（考试 / 其他）没有课程时也显示周视图。
                                   child:
@@ -760,6 +778,7 @@ class _TimetablePageState extends State<TimetablePage> {
       _pageController,
       _focusedEvent,
       _eventFocusRevealed,
+      widget.weather,
     );
     // PageView 经过半页时会通知浏览周，只更新页头和周条。保留同一个组件，
     // 避免滚动过程中再次构建两侧周网格及其所有文字；真实内容变化仍立即更新。
@@ -786,6 +805,7 @@ class _TimetablePageState extends State<TimetablePage> {
           return WeekGrid(
             week: week,
             controller: _controller,
+            weatherController: _weather,
             revealFocusedEvent: !_eventFocusRevealed,
             onFocusedEventRevealed: () {
               _eventFocusRevealed = true;

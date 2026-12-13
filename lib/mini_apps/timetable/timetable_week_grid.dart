@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
+import '../../core/weather/weather_controller.dart';
+import '../../core/weather/weather_icons.dart';
+import '../../core/weather/weather_sheet.dart';
 import 'timetable_date_edits.dart';
 import 'timetable_day_swap_ui.dart';
 import 'timetable_schedule_event.dart';
@@ -99,6 +102,7 @@ class WeekGrid extends StatefulWidget {
     this.enableDrag = true,
     this.previewMode = false,
     this.settingsOverride,
+    this.weatherController,
   });
 
   final int week;
@@ -125,6 +129,9 @@ class WeekGrid extends StatefulWidget {
 
   /// 局部预览覆盖设置（滑杆拖动过程中避免落盘，只重绘预览）。
   final TimetableSettings? settingsOverride;
+
+  /// 测试可注入天气控制器；为空时使用 [WeatherController.instance]。
+  final WeatherController? weatherController;
 
   /// 仅测试用：累计触发整周行高重新测量的次数。
   @visibleForTesting
@@ -406,69 +413,110 @@ class _WeekGridState extends State<WeekGrid> {
                               !unplaced.any((e) => e.id == focusedEvent.id)) {
                             unplaced.add(focusedEvent);
                           }
-                          Widget header = _DayHeader(
-                            label: _weekdayLabels[days[i] - 1],
-                            day: date.day,
-                            isToday:
-                                date.year == todayDate.year &&
-                                date.month == todayDate.month &&
-                                date.day == todayDate.day,
-                            headerTextSize: settings.headerTextSize,
-                            dotColor: unplaced.isEmpty
-                                ? null
-                                : scheduleUnplacedDotColor(
-                                    controller,
-                                    unplaced,
+                          final weather =
+                              widget.weatherController ??
+                              WeatherController.instance;
+                          return ListenableBuilder(
+                            listenable: weather,
+                            builder: (context, _) {
+                              final weatherDay = settings.showWeather
+                                  ? weather.dailyForecastFor(date)
+                                  : null;
+                              Widget header = _DayHeader(
+                                label: _weekdayLabels[days[i] - 1],
+                                day: date.day,
+                                isToday:
+                                    date.year == todayDate.year &&
+                                    date.month == todayDate.month &&
+                                    date.day == todayDate.day,
+                                headerTextSize: settings.headerTextSize,
+                                dotColor: unplaced.isEmpty
+                                    ? null
+                                    : scheduleUnplacedDotColor(
+                                        controller,
+                                        unplaced,
+                                      ),
+                                swapped: controller.isSwappedDate(date),
+                                weatherSkycon: weatherDay?.skycon,
+                              );
+                              if (!widget.previewMode && unplaced.isNotEmpty) {
+                                header = Semantics(
+                                  button: true,
+                                  excludeSemantics: true,
+                                  label: scheduleUnplacedSemantics(
+                                    days[i],
+                                    unplaced.length,
                                   ),
-                            swapped: controller.isSwappedDate(date),
-                          );
-                          if (!widget.previewMode && unplaced.isNotEmpty) {
-                            header = Semantics(
-                              button: true,
-                              excludeSemantics: true,
-                              label: scheduleUnplacedSemantics(
-                                days[i],
-                                unplaced.length,
-                              ),
-                              child: GestureDetector(
-                                key: ValueKey('day_header_unplaced_${days[i]}'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => _showUnplacedSheet(
-                                  context,
-                                  days[i],
-                                  unplaced,
-                                ),
-                                child: header,
-                              ),
-                            );
-                          }
-                          // 第 8 条：长按表头整天调课 / 撤销调课。
-                          if (!widget.previewMode) {
-                            header = GestureDetector(
-                              key: ValueKey('day_header_${days[i]}'),
-                              behavior: HitTestBehavior.opaque,
-                              onLongPress: () =>
-                                  showDaySwapSheet(context, controller, date),
-                              child: header,
-                            );
-                          } else {
-                            header = KeyedSubtree(
-                              key: ValueKey('day_header_${days[i]}'),
-                              child: header,
-                            );
-                          }
-                          return SizedBox(
-                            width: dayW,
-                            child: focusHeader
-                                ? _FocusedScheduleTarget(
-                                    eventId: focusedEvent.id,
-                                    reveal: widget.revealFocusedEvent,
-                                    onRevealed: widget.onFocusedEventRevealed,
-                                    radius: TimetableTheme.todayHeaderRadius,
-                                    scrollIntoView: false,
+                                  child: GestureDetector(
+                                    key: ValueKey(
+                                      'day_header_unplaced_${days[i]}',
+                                    ),
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => _showUnplacedSheet(
+                                      context,
+                                      days[i],
+                                      unplaced,
+                                    ),
                                     child: header,
-                                  )
-                                : header,
+                                  ),
+                                );
+                              } else if (!widget.previewMode &&
+                                  weatherDay != null) {
+                                header = Semantics(
+                                  button: true,
+                                  excludeSemantics: true,
+                                  label:
+                                      '${date.month}月${date.day}日，'
+                                      '${weatherSkyconLabel(weatherDay.skycon)}，'
+                                      '点击查看天气预报',
+                                  child: GestureDetector(
+                                    key: ValueKey(
+                                      'day_header_weather_${days[i]}',
+                                    ),
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => showWeatherSheet(
+                                      context,
+                                      controller: weather,
+                                      initialDate: weatherDay.date,
+                                    ),
+                                    child: header,
+                                  ),
+                                );
+                              }
+                              // 第 8 条：长按表头整天调课 / 撤销调课。
+                              if (!widget.previewMode) {
+                                header = GestureDetector(
+                                  key: ValueKey('day_header_${days[i]}'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onLongPress: () => showDaySwapSheet(
+                                    context,
+                                    controller,
+                                    date,
+                                  ),
+                                  child: header,
+                                );
+                              } else {
+                                header = KeyedSubtree(
+                                  key: ValueKey('day_header_${days[i]}'),
+                                  child: header,
+                                );
+                              }
+                              return SizedBox(
+                                width: dayW,
+                                child: focusHeader
+                                    ? _FocusedScheduleTarget(
+                                        eventId: focusedEvent.id,
+                                        reveal: widget.revealFocusedEvent,
+                                        onRevealed:
+                                            widget.onFocusedEventRevealed,
+                                        radius:
+                                            TimetableTheme.todayHeaderRadius,
+                                        scrollIntoView: false,
+                                        child: header,
+                                      )
+                                    : header,
+                              );
+                            },
                           );
                         },
                       ),
@@ -2070,6 +2118,7 @@ class _DayHeader extends StatelessWidget {
     this.headerTextSize = kDefaultHeaderTextSize,
     this.dotColor,
     this.swapped = false,
+    this.weatherSkycon,
   });
 
   /// 这一天参与了整天调课：星期旁显示「调」（第 8 条）。
@@ -2084,6 +2133,9 @@ class _DayHeader extends StatelessWidget {
 
   /// 非空：当天有不在节次内的日程，日期下画 4dp 圆点（EV-2）。
   final Color? dotColor;
+
+  /// 非空：当天有完整逐日天气预报且课表天气开关开启，在角落叠极简线性底纹。
+  final String? weatherSkycon;
 
   @override
   Widget build(BuildContext context) {
@@ -2179,7 +2231,36 @@ class _DayHeader extends StatelessWidget {
         ),
       ),
     );
-    if (!isToday || isWakeup) return child;
+    final Widget content = weatherSkycon == null
+        ? child
+        : ClipRect(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: Align(
+                      alignment: Alignment.bottomRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 2, bottom: 1),
+                        child: WeatherIcon(
+                          key: const Key('day_header_weather_watermark'),
+                          skycon: weatherSkycon!,
+                          size: 18,
+                          strokeWidth: 1.25,
+                          color: labelColor.withValues(
+                            alpha: isToday ? 0.18 : 0.14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                child,
+              ],
+            ),
+          );
+    if (!isToday || isWakeup) return content;
     final todayBoxBg = bgSpec != null && bgSpec.hasCustomBackground
         ? bgSpec.todayWeekdayText.withValues(alpha: 0.14)
         : colors.accentSoft;
@@ -2189,7 +2270,8 @@ class _DayHeader extends StatelessWidget {
         color: todayBoxBg,
         borderRadius: BorderRadius.circular(TimetableTheme.todayHeaderRadius),
       ),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: content,
     );
   }
 }

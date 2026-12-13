@@ -231,6 +231,14 @@ class TimetableSettingsPage extends StatelessWidget {
                             ),
                           ),
                         ),
+                        TimetableSettingsSwitchRow(
+                          key: const Key('tt_settings_show_weather'),
+                          title: '日期天气底纹',
+                          subtitle: '在日期栏显示天气图标，点击查看预报',
+                          value: s.showWeather,
+                          onChanged: (v) =>
+                              update((x) => x.copyWith(showWeather: v)),
+                        ),
                       ],
                     ),
                     TimetableSettingsGroup(
