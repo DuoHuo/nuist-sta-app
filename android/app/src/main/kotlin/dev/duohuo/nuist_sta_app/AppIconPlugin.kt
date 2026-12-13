@@ -411,14 +411,7 @@ internal object AppIconStore {
         else -> R.mipmap.ic_launcher
     }
 
-    /** 通知大小图标使用同一款内置资源，后台发送时读取当前桌面入口。 */
-    @Synchronized
-    fun notificationIcon(context: Context): Pair<Int, Bitmap> {
-        val resource = currentIconResId(context)
-        return resource to iconBitmap(context, resource)
-    }
-
-    /** 将自适应图标绘制为 Bitmap，供通知和 Android 8 的任务图标共用。 */
+    /** 将自适应图标绘制为 Bitmap，供 Android 8 的任务图标使用。 */
     @Synchronized
     fun iconBitmap(context: Context, resource: Int): Bitmap =
         iconBitmaps.getOrPut(resource) {

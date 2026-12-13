@@ -343,8 +343,7 @@ class AppUpdateService : Service() {
             val view = PendingIntent.getActivity(context, NOTIFICATION_ID, open,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val builder = Notification.Builder(context, CHANNEL_ID)
-            val icon = AppIconStore.notificationIcon(context)
-            builder.setSmallIcon(icon.first).setLargeIcon(icon.second)
+            builder.setSmallIcon(AppIconStore.currentIconResId(context))
                 .setContentTitle("应用更新").setContentText(text).setContentIntent(view)
                 .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
                 .setCategory(Notification.CATEGORY_PROGRESS)
