@@ -24,10 +24,21 @@ class ContributorApi {
   final Dio _dio;
   final bool _ownsDio;
 
-  Future<List<Contributor>> fetch() async {
-    final response = await _dio.get<Object?>(kContributorsEndpoint);
+  Future<ContributorFetchResult> fetch(String? etag) async {
+    final response = await _dio.get<Object?>(
+      kContributorsEndpoint,
+      options: Options(
+        headers: {'If-None-Match': ?etag},
+        validateStatus: (status) => status == 200 || status == 304,
+      ),
+    );
     _log.debug('fetch.response', fields: {'status_code': response.statusCode});
-    return parseContributorsResponse(response.data);
+    return ContributorFetchResult(
+      items: response.statusCode == 304
+          ? null
+          : parseContributorsResponse(response.data),
+      etag: response.headers.value('etag'),
+    );
   }
 
   /// 仅关闭本类创建的客户端。

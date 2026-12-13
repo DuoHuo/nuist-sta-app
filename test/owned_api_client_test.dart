@@ -100,7 +100,7 @@ void main() {
     final exports = TimetableExportApi(dio: dio);
     final avatars = ContributorAvatarLoader(dio: dio);
     await announcements.fetch(etag: '"existing"');
-    await contributors.fetch();
+    await contributors.fetch(null);
     await exports.generate(_snapshot);
     expect(await avatars.load('$kContributorsEndpoint/avatars/sample'), [
       1,
@@ -206,25 +206,24 @@ void main() {
     expect(jsonEncode(records), isNot(contains('private-header')));
   });
 
-  test('头像请求合并、缓存到期重取且失败不缓存', () async {
-    var now = DateTime(2026, 11, 9);
+  test('头像请求合并、版本不变复用且失败不缓存', () async {
     var fail = false;
     final (dio, adapter) = _client(
       (_) => fail
           ? ResponseBody.fromString('', 503)
           : ResponseBody.fromBytes([1], 200),
     );
-    final avatars = ContributorAvatarLoader(dio: dio, now: () => now);
+    final avatars = ContributorAvatarLoader(dio: dio);
+    addTearDown(avatars.close);
     const url = '$kContributorsEndpoint/avatars/sample';
     await Future.wait([avatars.load(url), avatars.load(url)]);
     expect(adapter.requests, hasLength(1));
     await avatars.load(url);
     expect(adapter.requests, hasLength(1));
-    now = now.add(const Duration(hours: 1));
     fail = true;
-    expect(await avatars.load(url), isNull);
+    expect(await avatars.load(url, crc32: '11111111'), isNull);
     fail = false;
-    expect(await avatars.load(url), [1]);
+    expect(await avatars.load(url, crc32: '11111111'), [1]);
     expect(adapter.requests, hasLength(3));
     expect(await avatars.load('https://example.com/a.png'), isNull);
     expect(adapter.requests, hasLength(3));

@@ -11,7 +11,7 @@ class ContributorController extends ChangeNotifier {
   static final _log = AppLog.logger('shell.profile.contributors.controller');
 
   ContributorController({
-    Future<List<Contributor>> Function()? fetch,
+    Future<ContributorFetchResult> Function(String? etag)? fetch,
     ContributorStore? store,
     DateTime Function()? now,
   }) : _fetch = fetch,
@@ -19,12 +19,13 @@ class ContributorController extends ChangeNotifier {
        _store = store ?? const ContributorStore(),
        _now = now ?? DateTime.now;
 
-  final Future<List<Contributor>> Function()? _fetch;
+  final Future<ContributorFetchResult> Function(String? etag)? _fetch;
   final ContributorApi? _api;
   final ContributorStore _store;
   final DateTime Function() _now;
 
   List<Contributor>? _items;
+  ContributorCache? _cache;
   bool _loading = false;
   bool _failed = false;
   bool _disposed = false;
@@ -41,6 +42,7 @@ class ContributorController extends ChangeNotifier {
   Future<void> load() async {
     final cache = await _store.read();
     if (cache != null) {
+      _cache = cache;
       _items = cache.items;
       _notify();
       if (!cache.isStale(_now())) return;
@@ -62,10 +64,17 @@ class ContributorController extends ChangeNotifier {
       await _log.operation(
         'refresh',
         () async {
-          final items = await (_fetch ?? _api!.fetch)();
+          final result = await (_fetch ?? _api!.fetch)(_cache?.etag);
+          final items = result.items ?? _cache?.items;
+          if (items == null) throw const FormatException('没有本地名单时收到 304');
           _items = items;
           _failed = false;
-          await _store.save(ContributorCache(items: items, fetchedAt: _now()));
+          _cache = ContributorCache(
+            items: items,
+            fetchedAt: _now(),
+            etag: result.etag ?? (result.items == null ? _cache?.etag : null),
+          );
+          await _store.save(_cache!);
         },
         failureEvent: 'refresh.failed',
         resultFields: (_) => {'count': _items?.length ?? 0},
