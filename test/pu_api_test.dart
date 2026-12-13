@@ -56,6 +56,30 @@ void main() {
       isEmpty,
     );
   });
+  test('实践明细保留审核时间，缺失时不生成日期', () async {
+    final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
+      expect(uri.path, '/apis/credit/applyList');
+      return {
+        'code': 0,
+        'data': {
+          'pageInfo': {'total': 1},
+          'list': [
+            {'name': '示例实践记录', 'credit': 2, 'auditTime': '2026-12-01 10:30:00'},
+            {'name': '未提供日期的实践记录', 'credit': 1},
+          ],
+        },
+      };
+    });
+    final records = await api.practiceRecords(
+      PuPractice.fromJson({
+        'name': '实践分类',
+        'ids': [7],
+      }),
+    );
+    expect(records[0].auditTime, '2026-12-01 10:30:00');
+    expect(records[1].auditTime, isNull);
+  });
+
   test('学习页明细跨页只保留已发放正学时的活动', () async {
     final api = PuApi((_) => throw UnimplementedError(), (uri, body) async {
       expect(uri.path, '/apis/credit/activityList');

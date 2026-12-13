@@ -337,15 +337,31 @@ class _PuHoursPageState extends State<PuHoursPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
-          child: Text(
-            item.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: palette.titleText,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: palette.titleText,
+                ),
+              ),
+              if (item.auditTime?.isNotEmpty ?? false) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '审核时间　${item.auditTime}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: palette.hint,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
         const SizedBox(width: 12),

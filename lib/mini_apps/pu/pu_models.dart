@@ -130,6 +130,7 @@ class PuPractice {
   PuPractice.fromJson(Map row)
     : name = row['name']?.toString() ?? '实践记录',
       hours = num.tryParse('${row['credit']}'),
+      auditTime = row['auditTime']?.toString(),
       ids = (row['ids'] as List? ?? const []).whereType<int>().toList(),
       children = [
         if (row['children'] case final List entries)
@@ -138,6 +139,9 @@ class PuPractice {
       ];
   final String name;
   final num? hours;
+
+  /// 实践明细的审核时间，保留接口提供的显示格式。
+  final String? auditTime;
   final List<int> ids;
   final List<PuPractice> children;
 }
