@@ -1,10 +1,13 @@
 package dev.duohuo.nuist_sta_app
 
+import android.app.ActivityManager
 import android.content.res.Configuration
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import android.content.pm.ShortcutManager
 import io.flutter.embedding.android.FlutterActivity
@@ -17,6 +20,43 @@ class MainActivity : FlutterActivity() {
     private var permissionRequestInFlight = false
     private var initialRouteRead = false
     private var initialRoute: String? = null
+    private var lastTaskLabel: String? = null
+    private var lastTaskPrimaryColor = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        refreshTaskIcon()
+    }
+
+    /** 保留 Flutter 更新的标题和主题色，统一注入当前内置图标。 */
+    override fun setTaskDescription(taskDescription: ActivityManager.TaskDescription?) {
+        if (taskDescription != null) {
+            lastTaskLabel = taskDescription.label
+            lastTaskPrimaryColor = taskDescription.primaryColor
+        }
+        refreshTaskIcon()
+    }
+
+    /** 在主线程刷新任务图标，供冷启动和内置图标热切换使用。 */
+    @Suppress("DEPRECATION")
+    fun refreshTaskIcon() {
+        val iconResId = AppIconStore.currentIconResId(this)
+        val label = lastTaskLabel ?: applicationInfo.loadLabel(packageManager).toString()
+        val color = lastTaskPrimaryColor.takeIf { it != 0 && Color.alpha(it) == 255 } ?: 0
+        val description = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ActivityManager.TaskDescription.Builder()
+                .setLabel(label)
+                .setIcon(iconResId)
+                .apply { if (color != 0) setPrimaryColor(color) }
+                .build()
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ActivityManager.TaskDescription(label, iconResId, color)
+        } else {
+            ActivityManager.TaskDescription(label, AppIconStore.iconBitmap(this, iconResId), color)
+        }
+        // 直接交给系统，避免再次进入重写方法。
+        super.setTaskDescription(description)
+    }
 
     override fun shouldHandleDeeplinking(): Boolean = false
 

@@ -94,6 +94,9 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
                 }
                 runInBackground(result, "icon_failed", "应用图标切换失败，已尝试恢复原图标", "app_icon.set_builtin") {
                     AppIconStore.setBuiltin(app, id)
+                    main.post {
+                        if (attached) (binding?.activity as? MainActivity)?.refreshTaskIcon()
+                    }
                     AppIconStore.state(app)
                 }
             }
@@ -397,26 +400,34 @@ internal object AppIconStore {
 
     fun isBuiltin(id: String): Boolean = aliases.containsKey(id)
 
-    private val notificationBitmaps = mutableMapOf<Int, Bitmap>()
+    private val iconBitmaps = mutableMapOf<Int, Bitmap>()
+
+    /** 从实际启用的桌面入口读取当前内置图标资源。 */
+    @Synchronized
+    fun currentIconResId(context: Context): Int = when (currentBuiltin(context)) {
+        "alt" -> R.mipmap.ic_launcher_alt
+        "mascot" -> R.mipmap.ic_launcher_mascot
+        "mascot_color" -> R.mipmap.ic_launcher_mascot_color
+        else -> R.mipmap.ic_launcher
+    }
 
     /** 通知大小图标使用同一款内置资源，后台发送时读取当前桌面入口。 */
     @Synchronized
     fun notificationIcon(context: Context): Pair<Int, Bitmap> {
-        val resource = when (currentBuiltin(context)) {
-            "alt" -> R.mipmap.ic_launcher_alt
-            "mascot" -> R.mipmap.ic_launcher_mascot
-            "mascot_color" -> R.mipmap.ic_launcher_mascot_color
-            else -> R.mipmap.ic_launcher
-        }
-        val bitmap = notificationBitmaps.getOrPut(resource) {
+        val resource = currentIconResId(context)
+        return resource to iconBitmap(context, resource)
+    }
+
+    /** 将自适应图标绘制为 Bitmap，供通知和 Android 8 的任务图标共用。 */
+    @Synchronized
+    fun iconBitmap(context: Context, resource: Int): Bitmap =
+        iconBitmaps.getOrPut(resource) {
             val drawable = context.resources.getDrawable(resource, context.theme)
             Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
                 drawable.setBounds(0, 0, it.width, it.height)
                 drawable.draw(Canvas(it))
             }
         }
-        return resource to bitmap
-    }
 
     fun isCustomShortcut(id: String): Boolean = id == SHORTCUT_ID || id.startsWith(SHORTCUT_PREFIX)
 
