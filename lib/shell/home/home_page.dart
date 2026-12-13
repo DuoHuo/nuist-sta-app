@@ -85,6 +85,7 @@ class HomePage extends StatelessWidget {
         if (app.homeCard != null) app,
     ];
     final updateController = updates ?? UpdateController.instance;
+    final weatherController = weather ?? WeatherController.instance;
     final wide = AppNavigationScope.maybeOf(context)?.wide ?? false;
     return Scaffold(
       appBar: AppBar(
@@ -97,9 +98,16 @@ class HomePage extends StatelessWidget {
             ),
         ],
       ),
-      body: AnnouncementOverlay(
-        controller: announcements,
-        updates: updateController,
+      body: ListenableBuilder(
+        listenable: weatherController,
+        builder: (context, child) => AnnouncementOverlay(
+          controller: announcements,
+          updates: updateController,
+          priorityBanner: weatherController.topBannerAlert == null
+              ? null
+              : WeatherAlertBanner(controller: weatherController),
+          child: child!,
+        ),
         child: PullToRefresh(
           onRefresh: _refreshAll,
           child: ListView(
@@ -111,10 +119,6 @@ class HomePage extends StatelessWidget {
               16 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [
-              WeatherAlertBanner(
-                controller: weather,
-                padding: const EdgeInsets.only(bottom: 8),
-              ),
               WeatherHomeBanner(controller: weather),
               for (final (index, app) in homeCardApps.indexed) ...[
                 // 小组件直达课表时首页在下层：卡片稍后逐张构建，不与课表首屏抢帧。

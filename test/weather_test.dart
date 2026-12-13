@@ -5,7 +5,9 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_directories.dart';
+import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/theme.dart';
+import 'package:nuist_sta_app/core/ui/notice_banner.dart';
 import 'package:nuist_sta_app/core/weather/weather_alert_banner.dart';
 import 'package:nuist_sta_app/core/weather/weather_api.dart';
 import 'package:nuist_sta_app/core/weather/weather_controller.dart';
@@ -18,6 +20,10 @@ import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_schedule_event.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_week_grid.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_controller.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_api.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_models.dart';
+import 'package:nuist_sta_app/shell/home/home_page.dart';
 
 Map<String, dynamic> _samplePayload({
   required int updatedAt,
@@ -521,6 +527,72 @@ void main() {
   });
 
   group('Widget 交互、预警共享关闭、课表日期点击协调与窄屏防溢出', () {
+    testWidgets('首页预警优先且只显示一条悬浮提示，关闭后恢复公告', (tester) async {
+      final weather = WeatherController.test(
+        now: () => baseNow,
+        initialData: parseWeatherResponse(
+          _samplePayload(
+            updatedAt: baseUpdatedAt,
+            alerts: [
+              {
+                'id': 'priority-alert',
+                'level': 'red',
+                'title': '暴雨红色预警',
+                'pub_time': baseUpdatedAt,
+                'description': '预警正文',
+              },
+            ],
+          ),
+        ),
+        fetch: ({etag, lastModified}) async =>
+            const WeatherFetchResult(notModified: true),
+      );
+      final announcements = AnnouncementController.test(
+        fetch: ({etag, lastModified}) async => AnnouncementFetchResult(
+          notModified: false,
+          items: [
+            Announcement(
+              id: 'notice',
+              title: '测试公告',
+              summary: '',
+              content: '',
+              remind: AnnouncementRemind.badge,
+            ),
+          ],
+        ),
+      );
+      addTearDown(weather.dispose);
+      addTearDown(announcements.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: HomePage(
+            weather: weather,
+            announcements: announcements,
+            registry: AppRegistry(const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(AppNoticeBanner), findsOneWidget);
+      expect(find.text('暴雨红色预警'), findsOneWidget);
+      expect(find.text('测试公告'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('weather_alert_banner')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('weather_sheet')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('weather_sheet_close')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('weather_alert_banner_close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('weather_alert_banner')), findsNothing);
+      expect(find.byType(AppNoticeBanner), findsOneWidget);
+      expect(find.text('测试公告'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
     testWidgets('首页 Banner 显隐控制、点击弹出半屏、预警展开与日期切换', (tester) async {
       final enabled = ValueNotifier<bool>(true);
       addTearDown(enabled.dispose);

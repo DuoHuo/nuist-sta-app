@@ -721,34 +721,39 @@ class _TimetablePageState extends State<TimetablePage> {
                                     onExport: _openExport,
                                   ),
                                 ),
-                                WeatherAlertBanner(
-                                  controller: _weather,
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    0,
-                                    12,
-                                    6,
-                                  ),
-                                ),
                                 Expanded(
-                                  // 只有日程（考试 / 其他）没有课程时也显示周视图。
-                                  child:
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      // 只有日程（考试 / 其他）没有课程时也显示周视图。
                                       active.hasCourses ||
-                                          active.scheduleEvents.isNotEmpty
-                                      ? _buildWeekPager()
-                                      : _EmptyState(
-                                          loggedIn: _host.portalBound,
-                                          loading:
-                                              active.loading || _host.loading,
-                                          isImported:
-                                              meta?.isImportedSchedule == true,
-                                          hasOtherSchedules:
-                                              _host.schedules.length > 1,
-                                          onLogin: _openLogin,
-                                          onImport: _openImport,
-                                          onSwitchSchedule:
-                                              _openWeekAndSchedulePopup,
+                                              active.scheduleEvents.isNotEmpty
+                                          ? _buildWeekPager()
+                                          : _EmptyState(
+                                              loggedIn: _host.portalBound,
+                                              loading:
+                                                  active.loading ||
+                                                  _host.loading,
+                                              isImported:
+                                                  meta?.isImportedSchedule ==
+                                                  true,
+                                              hasOtherSchedules:
+                                                  _host.schedules.length > 1,
+                                              onLogin: _openLogin,
+                                              onImport: _openImport,
+                                              onSwitchSchedule:
+                                                  _openWeekAndSchedulePopup,
+                                            ),
+                                      Positioned(
+                                        left: 12,
+                                        right: 12,
+                                        top: 8,
+                                        child: WeatherAlertBanner(
+                                          controller: _weather,
                                         ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ],
                             ),

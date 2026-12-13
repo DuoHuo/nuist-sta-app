@@ -156,6 +156,7 @@ class AnnouncementOverlay extends StatefulWidget {
     required this.child,
     this.controller,
     this.updates,
+    this.priorityBanner,
   });
 
   final Widget child;
@@ -165,6 +166,9 @@ class AnnouncementOverlay extends StatefulWidget {
 
   /// 首页可接入更新提示，与公告共用顺序，独立公告测试无需启动更新。
   final UpdateController? updates;
+
+  /// 优先显示的悬浮提示；存在时暂时隐藏公告和更新悬浮条。
+  final Widget? priorityBanner;
 
   @override
   State<AnnouncementOverlay> createState() => _AnnouncementOverlayState();
@@ -397,7 +401,9 @@ class _AnnouncementOverlayState extends State<AnnouncementOverlay> {
     return Stack(
       children: [
         widget.child,
-        if (showUpdateBanner)
+        if (widget.priorityBanner != null)
+          Positioned(left: 16, right: 16, top: 8, child: widget.priorityBanner!)
+        else if (showUpdateBanner)
           Positioned(
             left: 16,
             right: 16,
