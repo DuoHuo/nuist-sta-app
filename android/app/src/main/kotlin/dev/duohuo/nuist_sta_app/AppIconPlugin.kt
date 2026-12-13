@@ -100,6 +100,8 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             "pickImage" -> pickImage(result)
             "setCustomIcon" -> setCustomIcon(call, result)
             "pinCustomIcon" -> pinCustomIcon(result)
+            "shortcutPermission" -> result.success(DesktopShortcutPermission.check(app))
+            "openShortcutSettings" -> result.success(DesktopShortcutPermission.openSettings(binding?.activity ?: app))
             "clearCustomIcon" -> runInBackground(result, "icon_failed", "删除上次图片失败", "app_icon.clear_custom") {
                 if (customInFlight) throw AppIconFailure("icon_failed", "正在处理自定义图标")
                 AppIconStore.clearCustomIcon(app)
@@ -275,7 +277,7 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
     }
 
     private fun normalizeCode(code: String?): String = when (code) {
-        "too_large", "invalid_image", "pick_failed", "shortcut_unsupported", "shortcut_failed", "icon_failed" -> code
+        "too_large", "invalid_image", "pick_failed", "shortcut_unsupported", "shortcut_failed", "shortcut_permission_required", "icon_failed" -> code
         "image_too_large" -> "too_large"
         "image_read", "no_image" -> "pick_failed"
         "unsupported" -> "shortcut_unsupported"
@@ -851,6 +853,9 @@ internal object AppIconStore {
         bitmap: Bitmap,
         previousIconBytes: ByteArray? = readCustomIcon(context),
     ) {
+        if (DesktopShortcutPermission.check(context) == false) {
+            throw AppIconFailure("shortcut_permission_required", "请开启添加桌面快捷方式权限")
+        }
         refreshPinConfirmation(context)
         val prefs = prefs(context)
         val pinnedIds = manager.pinnedShortcuts.filter { isCustomShortcut(it.id) }.map { it.id }.toSet()

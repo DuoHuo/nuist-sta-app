@@ -53,6 +53,51 @@ class AppIconController extends ChangeNotifier {
   /// 页面首次挂载或回到前台时刷新状态，重复调用只执行一次。
   Future<void> ensureStarted() => _starting ??= _refresh();
 
+  /// 添加前查询快捷方式权限；无法读取的系统保留未知，调用失败记录错误。
+  Future<bool?> checkShortcutPermission() async {
+    if (_disposed || _busy || _picking || !_state.supported || !_state.canPin) {
+      return null;
+    }
+    _clearError();
+    try {
+      return await _log.operation(
+        'shortcut.permission',
+        _bridge.shortcutPermission,
+        resultFields: (permission) => {
+          'permission': permission == null
+              ? 'unknown'
+              : permission
+              ? 'granted'
+              : 'denied',
+        },
+      );
+    } catch (_) {
+      if (!_disposed) _showError('无法检查桌面快捷方式权限，请稍后重试');
+      return null;
+    } finally {
+      _notify();
+    }
+  }
+
+  /// 用户确认引导后进入权限页；返回值只说明设置页是否成功打开。
+  Future<bool> openShortcutSettings() async {
+    if (_disposed || _busy || _picking || !_state.supported) return false;
+    _clearError();
+    try {
+      final opened = await _log.operation(
+        'shortcut.settings',
+        _bridge.openShortcutSettings,
+      );
+      if (!opened && !_disposed) _showError('未能打开权限页，请在系统设置中开启桌面快捷方式权限');
+      return opened;
+    } catch (_) {
+      if (!_disposed) _showError('未能打开权限页，请稍后重试');
+      return false;
+    } finally {
+      _notify();
+    }
+  }
+
   /// 从系统确认页回到应用后重新查询真实状态。
   Future<void> refresh() async {
     if (_busy) return;
@@ -282,6 +327,7 @@ class AppIconController extends ChangeNotifier {
     'pick_failed' => '无法打开相册，请稍后重试',
     'shortcut_unsupported' => '当前桌面不支持添加快捷方式',
     'shortcut_failed' => '未能创建桌面快捷方式，请检查桌面空间后重试',
+    'shortcut_permission_required' => '请先开启添加桌面快捷方式权限',
     'icon_failed' => '图标保存失败，请稍后重试',
     _ => '操作失败，请稍后重试',
   };

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../../core/navigation/app_page.dart';
 import '../../../core/app_snack_bar.dart';
 import '../../../core/colors.dart';
+import '../../../core/ui/miuix_dialog.dart';
 import 'app_icon_controller.dart';
 import 'app_icon_crop_page.dart';
 import 'app_icon_models.dart';
@@ -28,6 +29,10 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
   late final bool _ownsController = widget.controller == null;
   // 提示和重试随图标页一起退出，避免在设置页继续触发旧页面的写入。
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  bool _checkingShortcut = false;
+  // 仅记录本页已展示引导并打开过权限页，不代表系统已经授权。
+  bool _shortcutSettingsVisited = false;
+  bool _shortcutSettingsPending = false;
 
   @override
   void initState() {
@@ -40,6 +45,13 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_controller.refresh());
+      if (_shortcutSettingsPending) {
+        _shortcutSettingsPending = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _showMessage('确认已开启「添加桌面快捷方式」权限后，请再次选择图片或点击「添加到桌面」。');
+        });
+      }
     }
   }
 
@@ -62,6 +74,7 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
   }
 
   Future<void> _chooseImage() async {
+    if (!await _ensureShortcutPermission(_chooseImage) || !mounted) return;
     final picked = await _controller.pickImage();
     if (!mounted) return;
     if (picked == null) {
@@ -81,6 +94,10 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
   }
 
   Future<void> _commitCustom(Uint8List bytes) async {
+    if (!await _ensureShortcutPermission(() => _commitCustom(bytes)) ||
+        !mounted) {
+      return;
+    }
     final ok = await _controller.setCustomIcon(bytes);
     if (!mounted) return;
     if (!ok) {
@@ -98,6 +115,7 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
   }
 
   Future<void> _pinCustom() async {
+    if (!await _ensureShortcutPermission(_pinCustom) || !mounted) return;
     final ok = await _controller.pinCustomIcon();
     if (!mounted) return;
     if (!ok) {
@@ -105,6 +123,49 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
       return;
     }
     _showMessage('请在系统提示中确认添加到桌面');
+  }
+
+  /// 所有手机先展示开启引导，权限页返回后再次检查，由系统确认最终添加。
+  Future<bool> _ensureShortcutPermission(Future<void> Function() retry) async {
+    if (_checkingShortcut || _controller.busy || _controller.picking) {
+      return false;
+    }
+    setState(() => _checkingShortcut = true);
+    try {
+      final permission = await _controller.checkShortcutPermission();
+      if (!mounted) return false;
+      if (_controller.error) {
+        _showErrorWithRetry(_controller.errorMessage, retry);
+        return false;
+      }
+      if (_shortcutSettingsVisited && permission != false) return true;
+      final confirmed = await showMiuixConfirmDialog(
+        context,
+        title: '开启桌面快捷方式',
+        paragraphs: [
+          permission == true
+              ? '当前已允许添加桌面快捷方式，请在权限页确认设置后返回。'
+              : '请先在系统权限页允许本应用添加桌面快捷方式。',
+          '1. 点击「去开启权限」，进入本应用的权限页。',
+          '2. 在「权限」或「其他权限」中，允许「添加桌面快捷方式」。',
+          '3. 返回本页，再次选择图片或点击「添加到桌面」。',
+        ],
+        confirmLabel: '去开启权限',
+        cancelLabel: '暂不开启',
+      );
+      if (!confirmed || !mounted) return false;
+      final opened = await _controller.openShortcutSettings();
+      if (!mounted) return false;
+      if (opened) {
+        _shortcutSettingsVisited = true;
+        _shortcutSettingsPending = true;
+      } else {
+        _showErrorWithRetry(_controller.errorMessage, retry);
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _checkingShortcut = false);
+    }
   }
 
   Future<void> _clearCustom() async {
@@ -229,7 +290,10 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
                   ),
                   _CustomSection(
                     state: state,
-                    busy: _controller.busy || _controller.picking,
+                    busy:
+                        _controller.busy ||
+                        _controller.picking ||
+                        _checkingShortcut,
                     unsupported: _controller.unsupported,
                     onChoose: _chooseImage,
                     onPin: _pinCustom,
