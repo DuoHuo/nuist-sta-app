@@ -175,7 +175,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
                       padding: const EdgeInsets.all(16),
                       child: Text(
                         practice ? '暂无已获实践学时明细' : '暂无已获学时的活动',
-                        style: TextStyle(fontSize: 13, color: palette.hint),
+                        style: TextStyle(fontSize: 12, color: palette.hint),
                       ),
                     );
                   }
@@ -184,7 +184,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
                   return Column(
                     children: [
                       if (practice)
-                        _practiceTile(types[index - 1])
+                        _practiceTile(types[index - 1], outer: true)
                       else
                         _activityTile(earned[index - 1]),
                       if (!last)
@@ -192,9 +192,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
                           height: 1,
                           indent: 16,
                           color: palette.rowDivider,
-                        )
-                      else
-                        const SizedBox(height: 4),
+                        ),
                     ],
                   );
                 },
@@ -309,25 +307,50 @@ class _PuHoursPageState extends State<PuHoursPage> {
             ),
           ),
           const SizedBox(width: 12),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '${row.hours ?? "--"}',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: palette.success,
-                ),
-              ),
-              Text(
-                '学时',
-                style: TextStyle(fontSize: 11, color: palette.success),
-              ),
-            ],
-          ),
+          _hoursValue(row.hours),
         ],
       ),
+    );
+  }
+
+  Widget _hoursValue(num? hours, {bool compact = false}) {
+    final palette = AppPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          '${hours ?? "--"}',
+          style: TextStyle(
+            fontSize: compact ? 16 : 20,
+            fontWeight: FontWeight.w700,
+            color: palette.success,
+          ),
+        ),
+        Text('学时', style: TextStyle(fontSize: 11, color: palette.success)),
+      ],
+    );
+  }
+
+  Widget _practiceTitle(PuPractice item, {bool compactHours = false}) {
+    final palette = AppPalette.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            item.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: palette.titleText,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        _hoursValue(item.hours, compact: compactHours),
+      ],
     );
   }
 
@@ -339,45 +362,92 @@ class _PuHoursPageState extends State<PuHoursPage> {
   );
 
   final _practiceRecords = <PuPractice, Future<List<PuPractice>>>{};
-  Widget _practiceTile(PuPractice item) => ExpansionTile(
-    title: Text(item.name),
-    subtitle: Text('${item.hours ?? "—"} 学时'),
-    onExpansionChanged: (open) {
-      if (open &&
-          item.children.isEmpty &&
-          !_practiceRecords.containsKey(item)) {
-        setState(() => _practiceRecords[item] = _api.practiceRecords(item));
-      }
-    },
-    children: [
-      ...item.children.map(_practiceTile),
-      if (_practiceRecords[item] case final future?)
-        FutureBuilder(
-          future: future,
-          builder: (_, snap) {
-            if (snap.hasError) {
-              return TextButton(
-                onPressed: () => setState(
-                  () => _practiceRecords[item] = _api.practiceRecords(item),
-                ),
-                child: const Text('获取失败，点击重试'),
-              );
+  Widget _practiceDivider() =>
+      Divider(height: 1, indent: 16, color: AppPalette.of(context).rowDivider);
+
+  Widget _practiceTile(PuPractice item, {bool outer = false}) =>
+      ListTileTheme.merge(
+        minVerticalPadding: 0,
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: outer ? 6 : 8,
+          ),
+          childrenPadding: const EdgeInsets.only(left: 16),
+          expandedAlignment: Alignment.topLeft,
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          minTileHeight: 0,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          iconColor: AppPalette.of(context).chevron,
+          collapsedIconColor: AppPalette.of(context).chevron,
+          title: _practiceTitle(item, compactHours: outer),
+          onExpansionChanged: (open) {
+            if (open &&
+                item.children.isEmpty &&
+                !_practiceRecords.containsKey(item)) {
+              setState(() {
+                _practiceRecords[item] = _api.practiceRecords(item);
+              });
             }
-            if (!snap.hasData) return const LinearProgressIndicator();
-            if (snap.requireData.isEmpty) {
-              return const ListTile(title: Text('暂无已获实践学时明细'));
-            }
-            return Column(
-              children: [
-                for (final record in snap.requireData)
-                  ListTile(
-                    title: Text(record.name),
-                    trailing: Text('${record.hours} 学时'),
-                  ),
-              ],
-            );
           },
+          children: [
+            if (item.children.isNotEmpty) _practiceDivider(),
+            for (var index = 0; index < item.children.length; index++) ...[
+              _practiceTile(item.children[index]),
+              if (index < item.children.length - 1) _practiceDivider(),
+            ],
+            if (_practiceRecords[item] case final future?)
+              FutureBuilder(
+                future: future,
+                builder: (_, snap) {
+                  if (snap.hasError) {
+                    return TextButton(
+                      onPressed: () => setState(() {
+                        _practiceRecords[item] = _api.practiceRecords(item);
+                      }),
+                      child: const Text('获取失败，点击重试'),
+                    );
+                  }
+                  if (!snap.hasData) return const LinearProgressIndicator();
+                  if (snap.requireData.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        '暂无已获实践学时明细',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppPalette.of(context).hint,
+                        ),
+                      ),
+                    );
+                  }
+                  return Column(
+                    children: [
+                      _practiceDivider(),
+                      for (
+                        var index = 0;
+                        index < snap.requireData.length;
+                        index++
+                      ) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 8,
+                          ),
+                          child: _practiceTitle(snap.requireData[index]),
+                        ),
+                        if (index < snap.requireData.length - 1)
+                          _practiceDivider(),
+                      ],
+                    ],
+                  );
+                },
+              ),
+          ],
         ),
-    ],
-  );
+      );
 }

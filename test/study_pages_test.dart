@@ -204,6 +204,100 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('PU 实践分类窄屏可展开、重试并复用明细请求', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 800);
+    addTearDown(tester.view.reset);
+    var recordRequests = 0;
+    var fail = true;
+    final recordResponse = Completer<void>();
+    final api = PuApi(
+      (uri) async => {
+        'code': 0,
+        'data': uri.path.endsWith('/index')
+            ? {'totalCredit': 6, 'activityCredit': 4, 'applyCredit': 2}
+            : {
+                'list': [
+                  {
+                    'name': '实践分类',
+                    'credit': 2,
+                    'children': [
+                      {
+                        'name': '实践子分类',
+                        'credit': 2,
+                        'ids': [7],
+                      },
+                    ],
+                  },
+                ],
+              },
+      },
+      (uri, body) async {
+        if (uri.path.endsWith('/applyList')) {
+          recordRequests++;
+          await recordResponse.future;
+          if (fail) throw StateError('查询失败');
+          return {
+            'code': 0,
+            'data': {
+              'list': [
+                {'name': '示例实践记录', 'credit': 2},
+              ],
+              'pageInfo': {'total': 1},
+            },
+          };
+        }
+        return {
+          'code': 0,
+          'data': {
+            'list': [
+              {'id': 7, 'name': '示例活动', 'credit': 4, 'finishStatus': '已完结发分'},
+            ],
+            'pageInfo': {'total': 1},
+          },
+        };
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appDarkTheme(),
+        home: PuHoursPage(
+          session: const PuSession('test-token', '223825283317760'),
+          api: api,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('活动学时').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('实践学时').last);
+    await tester.pumpAndSettle();
+    expect(find.text('示例活动'), findsNothing);
+    expect(recordRequests, 0);
+    await tester.tap(find.text('实践分类'));
+    await tester.pumpAndSettle();
+    expect(recordRequests, 0);
+    await tester.tap(find.text('实践子分类'));
+    await tester.pump();
+    recordResponse.complete();
+    await tester.pumpAndSettle();
+    expect(recordRequests, 1);
+    expect(find.text('获取失败，点击重试'), findsOneWidget);
+    fail = false;
+    await tester.tap(find.text('获取失败，点击重试'));
+    await tester.pumpAndSettle();
+    expect(recordRequests, 2);
+    expect(find.text('示例实践记录'), findsOneWidget);
+    await tester.tap(find.text('实践子分类'));
+    await tester.pumpAndSettle();
+    expect(find.text('示例实践记录'), findsNothing);
+    await tester.tap(find.text('实践子分类'));
+    await tester.pumpAndSettle();
+    expect(find.text('示例实践记录'), findsOneWidget);
+    expect(recordRequests, 2);
+    expect(tester.takeException(), isNull);
+  });
+
   group('学习页懒加载与状态恢复', () {
     testWidgets('根壳键盘与无障碍更新透传隐藏分支，切到双栏保留输入', (tester) async {
       tester.view.devicePixelRatio = 1;

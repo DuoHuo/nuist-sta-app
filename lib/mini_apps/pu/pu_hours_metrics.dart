@@ -30,7 +30,7 @@ class PuHoursMetrics extends StatelessWidget {
         Text(
           '${value ?? "--"}',
           style: TextStyle(
-            fontSize: 17,
+            fontSize: 22,
             fontWeight: FontWeight.w600,
             color: palette.titleText,
             height: 1.1,

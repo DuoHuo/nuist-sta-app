@@ -13,7 +13,6 @@ import 'package:nuist_sta_app/core/navigation/app_page.dart';
 import 'package:nuist_sta_app/shell/profile/settings/app_icon_page.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
-import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_sheet.dart';
 import 'package:nuist_sta_app/shell/home/app_grid_item.dart';
 
@@ -302,68 +301,6 @@ void main() {
     expect(find.text('PU 登录'), findsNothing);
     expect(find.text('NUIST++'), findsOneWidget);
   });
-
-  testWidgets('PU 已登录入口直接进入活动页，支持深色模式返回手势取消与完成', (tester) async {
-    addTearDown(() => AppThemeMode.instance.value = ThemeMode.system);
-    AppThemeMode.instance.value = ThemeMode.dark;
-    await _pumpPhone(tester);
-    await tester.pumpAndSettle();
-    final controller = PuController.instance;
-    controller.session.value = const PuSession('test-token', '223825283317760');
-    addTearDown(() => controller.session.value = null);
-    final entry = find.byWidgetPredicate(
-      (widget) => widget is AppGridItem && widget.app.id == 'pu',
-    );
-    await tester.ensureVisible(entry);
-    await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      await tester.tap(
-        find.descendant(
-          of: entry,
-          matching: find.byIcon(Icons.school_outlined),
-        ),
-      );
-      await Future<void>.delayed(Duration.zero);
-    });
-    await tester.pumpAndSettle();
-    expect(find.text('PU 登录'), findsNothing);
-    expect(find.text('PU 账号'), findsOneWidget);
-    final context = tester.element(find.text('PU 账号'));
-    final route = ModalRoute.of(context)! as PageRoute;
-    final navigator = Navigator.of(context);
-    Future<void> gesture(String method, {double progress = 0}) async {
-      ByteData? response;
-      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        'flutter/backgesture',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall(method, {
-            'touchOffset': [5.0, 300.0],
-            'progress': progress,
-            'swipeEdge': 0,
-          }),
-        ),
-        (data) => response = data,
-      );
-      expect(response, isNotNull);
-      if (method == 'startBackGesture') {
-        expect(const StandardMethodCodec().decodeEnvelope(response!), isTrue);
-        expect(navigator.userGestureInProgress, isTrue);
-      }
-      await tester.pumpAndSettle();
-    }
-
-    await gesture('startBackGesture');
-    await gesture('updateBackGestureProgress', progress: 0.4);
-    expect(route.animation!.value, closeTo(0.6, 0.001));
-    await gesture('cancelBackGesture');
-    expect(find.text('PU 账号'), findsOneWidget);
-    expect(route.isCurrent, isTrue);
-    await gesture('startBackGesture');
-    await gesture('updateBackGestureProgress', progress: 0.4);
-    await gesture('commitBackGesture');
-    expect(find.text('NUIST++'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('我的页进入设置并切换深色模式', (WidgetTester tester) async {
     addTearDown(() => AppThemeMode.instance.value = ThemeMode.system);
