@@ -110,10 +110,12 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  child: HomePage(
-                    updates: updateController,
-                    announcements: announcementController,
-                    registry: apps,
+                  child: AppBranchRootPage(
+                    child: HomePage(
+                      updates: updateController,
+                      announcements: announcementController,
+                      registry: apps,
+                    ),
                   ),
                 ),
                 routes: details('home/'),
@@ -130,7 +132,7 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  child: StudyPage(registry: apps),
+                  child: AppBranchRootPage(child: StudyPage(registry: apps)),
                 ),
                 routes: details(''),
               ),
@@ -145,7 +147,7 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  child: const ProfilePage(),
+                  child: const AppBranchRootPage(child: ProfilePage()),
                 ),
                 routes: details(''),
               ),

@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:nuist_sta_app/app.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
+import 'package:nuist_sta_app/core/predictive_back_setting.dart';
+import 'package:nuist_sta_app/core/navigation/app_page.dart';
+import 'package:nuist_sta_app/shell/profile/settings/app_icon_page.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
@@ -21,10 +25,175 @@ Future<void> _pumpPhone(WidgetTester tester) async {
   await tester.pumpWidget(const NuistApp());
 }
 
+Future<bool> _backGesture(
+  WidgetTester tester,
+  String method, {
+  double progress = 0,
+  int edge = 0,
+  double touchY = 300,
+}) async {
+  ByteData? response;
+  const codec = StandardMethodCodec();
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    'flutter/backgesture',
+    codec.encodeMethodCall(
+      MethodCall(method, {
+        'touchOffset': [edge == 0 ? 5.0 : 385.0, touchY],
+        'progress': progress,
+        'swipeEdge': edge,
+      }),
+    ),
+    (data) => response = data,
+  );
+  final result = codec.decodeEnvelope(response!);
+  return result == true;
+}
+
+Future<void> _openSettings(WidgetTester tester) async {
+  await _pumpPhone(tester);
+  await tester.tap(find.text('我的'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('设置'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(() async {
     await PuController.instance.ensureStarted();
   });
+
+  testWidgets('详情覆盖底栏时主页面位置保持不变，取消和完成后底栏可用', (tester) async {
+    await _pumpPhone(tester);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    final baseTitle = find.text('统一门户', skipOffstage: false);
+    final basePosition = tester.getTopLeft(baseTitle);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('首页').hitTestable(), findsNothing);
+    expect(tester.getTopLeft(baseTitle), basePosition);
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.7);
+    await tester.pump();
+    expect(tester.getTopLeft(baseTitle), basePosition);
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(baseTitle), basePosition);
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 1);
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(baseTitle), basePosition);
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+    expect(find.text('NUIST++'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('高密度屏幕按手指的逻辑位置缩小，取消后恢复可点击', (tester) async {
+    await _openSettings(tester);
+    tester.view.devicePixelRatio = 3;
+    tester.view.physicalSize = const Size(1170, 2532);
+    await tester.pumpAndSettle();
+    final title = find.text('深色模式');
+    final original = Rect.fromPoints(
+      tester.getTopLeft(title),
+      tester.getBottomRight(title),
+    );
+    expect(await _backGesture(tester, 'startBackGesture', touchY: 900), isTrue);
+    await _backGesture(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.7,
+      touchY: 1800,
+    );
+    await tester.pump();
+    final preview = Rect.fromPoints(
+      tester.getTopLeft(title),
+      tester.getBottomRight(title),
+    );
+    final scale = preview.width / original.width;
+    // 缩放围绕起手位置：该逻辑坐标点在变换前后应保持同一高度。
+    expect(preview.top + (300 - original.top) * scale, closeTo(300, 0.01));
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title), original.topLeft);
+    await tester.tap(find.byKey(const Key('settings_app_icon')));
+    await tester.pumpAndSettle();
+    expect(find.text('内置图标'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('重复起手与连续取消不会遗留导航冻结', (tester) async {
+    await _openSettings(tester);
+    final navigator = Navigator.of(tester.element(find.text('深色模式')));
+    for (var i = 0; i < 3; i++) {
+      expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+      await _backGesture(tester, 'updateBackGestureProgress', progress: 0.5);
+      expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+      await _backGesture(tester, 'updateBackGestureProgress', progress: 0);
+      await _backGesture(tester, 'cancelBackGesture');
+      await tester.pumpAndSettle();
+      expect(navigator.userGestureInProgress, isFalse);
+    }
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('首页'));
+    await tester.pumpAndSettle();
+    expect(find.text('NUIST++'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('手势期间被真实图标页面盖住后取消，设置恢复完整状态', (tester) async {
+    await _openSettings(tester);
+    final title = find.text('深色模式');
+    final original = tester.getTopLeft(title);
+    final route = ModalRoute.of(tester.element(title))!;
+    final navigator = route.navigator!;
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.5);
+    navigator.push(AppPageRoute<void>(builder: (_) => const AppIconPage()));
+    await tester.pumpAndSettle();
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(navigator.userGestureInProgress, isFalse);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(route.isCurrent, isTrue);
+    expect(route.animation!.value, 1);
+    expect(tester.getTopLeft(title), original);
+    await tester.tap(find.byKey(const Key('settings_app_icon')));
+    await tester.pumpAndSettle();
+    expect(find.text('内置图标'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('手势中的页面被移除，即使没有结束通知也释放导航', (tester) async {
+    await _openSettings(tester);
+    final route = ModalRoute.of(tester.element(find.text('深色模式')))!;
+    final navigator = route.navigator!;
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.5);
+    GoRouter.of(tester.element(find.text('深色模式'))).go('/profile');
+    await tester.pumpAndSettle();
+    expect(navigator.userGestureInProgress, isFalse);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('深色模式'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('系统取消先回报零进度后仍释放导航并允许再次进入', (tester) async {
+    await _openSettings(tester);
+    final route = ModalRoute.of(tester.element(find.text('深色模式')))!;
+    final navigator = route.navigator!;
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.5);
+    await tester.pump();
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0);
+    await tester.pump();
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(navigator.userGestureInProgress, isFalse);
+    await tester.tap(find.byKey(const Key('settings_app_icon')));
+    await tester.pumpAndSettle();
+    expect(find.text('内置图标'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   test('小程序注册表 id 全局唯一且入口完整', () {
     final ids = appRegistry.apps.map((m) => m.id).toList();
@@ -274,7 +443,7 @@ void main() {
 
     await gesture('startBackGesture');
     await gesture('updateBackGestureProgress', 0.4);
-    expect(route.animation!.value, closeTo(0.6, 0.001));
+    expect(route.popGestureInProgress, isTrue);
     await gesture('cancelBackGesture');
     expect(route.isCurrent, isTrue);
     expect(find.text('馆藏查询'), findsOneWidget);
@@ -302,12 +471,6 @@ void main() {
     final navigator = Navigator.of(context);
     expect(settingsRoute.popGestureEnabled, isTrue);
     expect(settingsRoute.isCurrent, isTrue);
-    final builder = Theme.of(context)
-        .pageTransitionsTheme
-        .builders[TargetPlatform.android];
-    expect(builder, isA<PredictiveBackPageTransitionsBuilder>());
-    // 默认转场速度为「优雅」。
-    expect(builder!.transitionDuration, Durations.extralong1);
     Future<void> gesture(String method, {double progress = 0}) async {
       ByteData? response;
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
@@ -333,7 +496,7 @@ void main() {
     await gesture('startBackGesture');
     await gesture('updateBackGestureProgress', progress: 0.4);
     expect(navigator.userGestureInProgress, isTrue);
-    expect(settingsRoute.animation!.value, closeTo(0.6, 0.001));
+    expect(settingsRoute.popGestureInProgress, isTrue);
     await gesture('cancelBackGesture');
     expect(navigator.userGestureInProgress, isFalse);
     expect(settingsRoute.isCurrent, isTrue);
@@ -346,7 +509,7 @@ void main() {
     await tester.pumpAndSettle();
     await gesture('startBackGesture');
     await gesture('updateBackGestureProgress', progress: 0.4);
-    expect(detailRoute.animation!.value, closeTo(0.6, 0.001));
+    expect(detailRoute.popGestureInProgress, isTrue);
     await gesture('commitBackGesture');
     expect(find.text('内部详情'), findsNothing);
     expect(settingsRoute.isCurrent, isTrue);
@@ -357,6 +520,193 @@ void main() {
     expect(find.text('深色模式'), findsNothing);
     expect(find.text('统一门户'), findsOneWidget);
     expect(navigator.canPop(), isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('满进度返回从松手位置继续退场，收尾期间不重复返回', (tester) async {
+    await _openSettings(tester);
+    final title = find.text('深色模式');
+    final route = ModalRoute.of(tester.element(title))! as PageRoute;
+    final navigator = route.navigator!;
+    final origin = tester.getTopLeft(title);
+    final originalBounds = Rect.fromPoints(
+      tester.getTopLeft(title),
+      tester.getBottomRight(title),
+    );
+
+    expect(
+      await _backGesture(tester, 'startBackGesture', progress: 0.2),
+      isTrue,
+    );
+    await tester.pump();
+    final start = tester.getTopLeft(title);
+    expect(start.dx, greaterThan(origin.dx));
+    await _backGesture(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1,
+      touchY: 600,
+    );
+    await tester.pump();
+    final released = tester.getTopLeft(title);
+    final releasedBounds = Rect.fromPoints(
+      released,
+      tester.getBottomRight(title),
+    );
+    expect(released.dx, greaterThan(start.dx));
+    expect(releasedBounds.width, lessThan(originalBounds.width));
+    await _backGesture(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1,
+      touchY: 100,
+    );
+    await tester.pump();
+    expect(tester.getTopLeft(title), released);
+
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pump();
+    expect(find.text('深色模式'), findsOneWidget);
+    expect(tester.getTopLeft(title).dx, closeTo(released.dx, 0.001));
+    expect(tester.getTopLeft(title).dy, closeTo(released.dy, 0.001));
+    expect(find.text('首页'), findsOneWidget);
+    expect(navigator.userGestureInProgress, isTrue);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getTopLeft(title).dx, greaterThan(released.dx));
+    final settlingBounds = Rect.fromPoints(
+      tester.getTopLeft(title),
+      tester.getBottomRight(title),
+    );
+    expect(settlingBounds.width, closeTo(releasedBounds.width, 0.001));
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+    expect(navigator.userGestureInProgress, isFalse);
+    expect(find.text('统一门户'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('右边缘返回取消后恢复原位，点击返回仍使用默认方向', (tester) async {
+    await _openSettings(tester);
+    final title = find.text('深色模式');
+    final route = ModalRoute.of(tester.element(title))!;
+    final origin = tester.getTopLeft(title);
+    expect(await _backGesture(tester, 'startBackGesture', edge: 1), isTrue);
+    await _backGesture(
+      tester,
+      'updateBackGestureProgress',
+      progress: 0.4,
+      edge: 1,
+    );
+    await tester.pump();
+    final dragged = tester.getTopLeft(title);
+    expect(dragged, isNot(origin));
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pump();
+    expect(tester.getTopLeft(title).dx, closeTo(dragged.dx, 0.001));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title), origin);
+    expect(route.navigator!.userGestureInProgress, isFalse);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getTopLeft(title).dx, greaterThan(origin.dx));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('应用图标页返回设置的收尾期间，不启动设置页的第二次返回', (tester) async {
+    await _openSettings(tester);
+    await tester.tap(find.byKey(const Key('settings_app_icon')));
+    await tester.pumpAndSettle();
+    final icon = find.text('内置图标');
+    final navigator = Navigator.of(tester.element(icon));
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.4);
+    await tester.pump();
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pump();
+    expect(navigator.userGestureInProgress, isTrue);
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await tester.pumpAndSettle();
+    expect(icon, findsNothing);
+    expect(find.text('深色模式'), findsOneWidget);
+    expect(navigator.userGestureInProgress, isFalse);
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.text('深色模式'), findsOneWidget);
+    expect(navigator.userGestureInProgress, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('深色页面从右边缘完成返回后再次打开，普通返回方向不残留', (tester) async {
+    addTearDown(() => AppThemeMode.instance.value = ThemeMode.system);
+    AppThemeMode.instance.value = ThemeMode.dark;
+    await _openSettings(tester);
+    final title = find.text('深色模式');
+    expect(Theme.of(tester.element(title)).brightness, Brightness.dark);
+    final origin = tester.getTopLeft(title);
+    expect(await _backGesture(tester, 'startBackGesture', edge: 1), isTrue);
+    await _backGesture(
+      tester,
+      'updateBackGestureProgress',
+      progress: 1,
+      edge: 1,
+    );
+    await tester.pump();
+    final released = tester.getTopLeft(title);
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pump();
+    expect(tester.getTopLeft(title).dx, closeTo(released.dx, 0.001));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getTopLeft(title).dx, greaterThan(released.dx));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(title), origin);
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getTopLeft(title).dx, greaterThan(origin.dx));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('关闭预测性返回后普通页面进出仍水平移动', (tester) async {
+    addTearDown(() => AppPredictiveBack.instance.value = true);
+    AppPredictiveBack.instance.value = false;
+    await _openSettings(tester);
+    final title = find.text('深色模式');
+    final origin = tester.getTopLeft(title);
+    expect(await _backGesture(tester, 'startBackGesture'), isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.getTopLeft(title).dx, greaterThan(origin.dx));
+    await tester.pumpAndSettle();
+    expect(title, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('手势中途页面被其他操作返回后释放手势状态', (tester) async {
+    await _openSettings(tester);
+    final route = ModalRoute.of(tester.element(find.text('深色模式')))!;
+    final navigator = route.navigator!;
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.4);
+    await tester.pump();
+    navigator.pop();
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(navigator.userGestureInProgress, isFalse);
+    expect(find.text('深色模式'), findsNothing);
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.text('深色模式'), findsOneWidget);
+    expect(navigator.userGestureInProgress, isFalse);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('窄屏直启点击首页铃铛遮罩覆盖底栏且不触发切换', (tester) async {
@@ -390,7 +740,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('窄屏退场中途点击其他页签立即切换，切回原页签无残影', (tester) async {
+  testWidgets('详情退场露出保留的底栏，退场结束后可切换页签', (tester) async {
     await _pumpPhone(tester);
     await tester.tap(find.text('我的'));
     await tester.pumpAndSettle();
@@ -399,8 +749,9 @@ void main() {
 
     await tester.binding.handlePopRoute();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('首页'), findsOneWidget);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('学习'));
     await tester.pumpAndSettle();
     expect(find.text('本学期'), findsOneWidget);
@@ -433,9 +784,12 @@ void main() {
     messenger.showSnackBar(const SnackBar(content: Text('已更新')));
     await tester.pumpAndSettle();
     final scaffold = tester.widget<Scaffold>(
-      find.byWidgetPredicate(
-        (widget) => widget is Scaffold && widget.bottomNavigationBar != null,
-      ),
+      find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scaffold && widget.bottomNavigationBar != null,
+          )
+          .first,
     );
     expect(
       tester.getBottomLeft(find.byType(SnackBar)).dy,

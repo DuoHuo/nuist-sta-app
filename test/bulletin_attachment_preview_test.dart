@@ -345,7 +345,7 @@ void main() {
         (_) {},
       );
       await tester.pumpAndSettle();
-      expect(route.animation!.value, closeTo(0.6, 0.001));
+      expect(route.popGestureInProgress, isTrue);
 
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
         'flutter/backgesture',

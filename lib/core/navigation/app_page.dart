@@ -123,6 +123,14 @@ mixin _CoordinatedBack<T> on PageRoute<T> {
       super.popGestureEnabled && (navigation?.isBackTarget(navigator!) ?? true);
 
   @override
+  void handleCancelBackGesture() {
+    // 手势中被新页面盖住时，框架不会恢复非当前路由的控制器。
+    // 保留在栈里的页面必须恢复完整状态；已弹出的路由继续正常退场。
+    if (!isCurrent && isActive) controller?.value = 1;
+    super.handleCancelBackGesture();
+  }
+
+  @override
   void handleStartBackGesture({double progress = 0.0}) {
     navigation?.beginGesture(navigator!);
     super.handleStartBackGesture(progress: progress);

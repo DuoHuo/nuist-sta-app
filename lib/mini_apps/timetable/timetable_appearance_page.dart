@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/navigation/app_page.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_color_picker.dart';
 import 'timetable_colors.dart';
@@ -360,7 +361,7 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                                   value: c.activePalette.name,
                                   showChevron: true,
                                   onTap: () => Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
+                                    AppPageRoute<void>(
                                       builder: (_) =>
                                           TimetablePalettePage(controller: c),
                                     ),
@@ -917,7 +918,7 @@ class TimetablePalettePage extends StatelessWidget {
                               switch (action) {
                                 case 'edit':
                                   await Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
+                                    AppPageRoute<void>(
                                       builder: (_) =>
                                           TimetablePaletteEditorPage(
                                             controller: c,
@@ -961,7 +962,7 @@ class TimetablePalettePage extends StatelessWidget {
                     subtitle: '逐槽自选 4–24 种浅色底色，深色自动换算',
                     showChevron: true,
                     onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
+                      AppPageRoute<void>(
                         builder: (_) =>
                             TimetablePaletteEditorPage(controller: c),
                       ),

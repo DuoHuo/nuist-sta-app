@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_snack_bar.dart';
 import 'colors.dart';
+import 'navigation/app_page_transitions.dart';
 
 /// 浅色主题。[predictiveBack]、[transitionDuration] 见 [_buildTheme]。
 ThemeData appLightTheme({
@@ -38,22 +39,16 @@ ThemeData _buildTheme(
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
-    // Android 全局使用 Flutter 内置的 Material 转场，覆盖 go_router 与直接 push 的
-    // Material 路由；默认接入预测性返回手势跟手，关闭时换成预测性返回在非手势导航下
-    // 使用的同款转场，进出页观感不变。两者时长都按 [transitionDuration]。
+    // Android 普通进出小幅平移并淡入淡出；预测性返回
+    // 拖动时缩小预览，松手后从预览状态滑出。关闭时保留同款普通进出转场。
     // 明暗主题共用配置，其余平台沿用 Flutter 默认转场。
     pageTransitionsTheme: PageTransitionsTheme(
       builders: {
         ...const PageTransitionsTheme().builders,
-        TargetPlatform.android: predictiveBack
-            ? _PredictiveBackTransitions(
-                duration: transitionDuration,
-                fallbackColor: palette.pageBg,
-              )
-            : _FadeForwardsTransitions(
-                duration: transitionDuration,
-                backgroundColor: palette.pageBg,
-              ),
+        TargetPlatform.android: AppPageTransitionsBuilder(
+          duration: transitionDuration,
+          predictiveBack: predictiveBack,
+        ),
       },
     ),
     // 品牌色不走 M3 seed 推导：seed 会把 primary 调成算法生成的近似色，
@@ -103,30 +98,4 @@ ThemeData _buildTheme(
     ),
     extensions: <ThemeExtension<dynamic>>[palette],
   );
-}
-
-/// 时长可调的 [PredictiveBackPageTransitionsBuilder]，动画本身沿用 Flutter 内置实现。
-class _PredictiveBackTransitions extends PredictiveBackPageTransitionsBuilder {
-  const _PredictiveBackTransitions({
-    required this.duration,
-    super.fallbackColor,
-  });
-
-  final Duration duration;
-
-  @override
-  Duration get transitionDuration => duration;
-}
-
-/// 时长可调的 [FadeForwardsPageTransitionsBuilder]，动画本身沿用 Flutter 内置实现。
-class _FadeForwardsTransitions extends FadeForwardsPageTransitionsBuilder {
-  const _FadeForwardsTransitions({
-    required this.duration,
-    super.backgroundColor,
-  });
-
-  final Duration duration;
-
-  @override
-  Duration get transitionDuration => duration;
 }

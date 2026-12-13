@@ -330,7 +330,7 @@ void main() {
       expect(directRoute.animation!.value, 1.0);
       await gesture('startBackGesture');
       await gesture('updateBackGestureProgress', .4);
-      expect(directRoute.animation!.value, closeTo(.6, .001));
+      expect(directRoute.popGestureInProgress, isTrue);
       await messenger.handlePlatformMessage(
         'flutter/backgesture',
         const StandardMethodCodec().encodeMethodCall(

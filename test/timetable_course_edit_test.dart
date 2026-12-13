@@ -391,7 +391,7 @@ void main() {
       progress: 0.4,
       edge: 1,
     );
-    expect(editRoute.animation!.value, closeTo(0.6, 0.001));
+    expect(editRoute.popGestureInProgress, isTrue);
     await _backGesture(tester, 'cancelBackGesture', edge: 1);
     expect(editRoute.isCurrent, isTrue);
 

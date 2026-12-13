@@ -99,7 +99,6 @@ class _RootPageState extends State<RootPage> {
             final navigation = widget.navigation;
             final current = navigation.updateLayout(wide: layout.wide);
             final combined = layout.wide && current != 2;
-            final showBar = layout.wide || !navigation.hasDetails(current);
             Widget tabButton(_TabItem item) => _TabButton(
               item: item,
               selected: layout.wide
@@ -112,26 +111,18 @@ class _RootPageState extends State<RootPage> {
                 : combined
                 ? layout.region
                 : layout.singleRegion;
-            final barHeight = showBar
-                ? math
-                      .max(56.0, 30 + textScaler.scale(10))
-                      .clamp(0.0, region.height)
-                : 0.0;
-            Rect contentRect(Rect rect) => Rect.fromLTRB(
-              rect.left,
-              rect.top,
-              rect.right,
-              math.max(rect.top, rect.bottom - barHeight),
-            );
+            final barHeight = math
+                .max(56.0, 30 + textScaler.scale(10))
+                .clamp(0.0, region.height);
             final safeRects = <int, Rect>{
               if (combined) ...{
-                0: contentRect(layout.home!),
-                1: contentRect(layout.study!),
+                0: layout.home!,
+                1: layout.study!,
               } else
-                current: contentRect(region),
+                current: region,
             };
             // 面板背景延伸到系统栏下方，内容避让交给面板内的系统内边距。
-            final singleRect = layout.toWindowEdges(contentRect(region), size);
+            final singleRect = layout.toWindowEdges(region, size);
             final rects = <int, Rect>{
               for (final entry in safeRects.entries)
                 entry.key: layout.toWindowEdges(entry.value, size),
@@ -148,11 +139,69 @@ class _RootPageState extends State<RootPage> {
             final barFillHeight = region.bottom >= layout.windowRegion.bottom
                 ? barSlotHeight
                 : barHeight;
+            Widget paneBar(int index) => SizedBox(
+              height: barSlotHeight,
+              child: Material(
+                color: palette.surface,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: palette.divider)),
+                  ),
+                  child: SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        height: barHeight,
+                        child: Row(
+                          children: [
+                            for (final item
+                                in combined && index < 2
+                                    ? [_wideItems[index]]
+                                    : layout.wide
+                                    ? _wideItems
+                                    : _phoneItems)
+                              Expanded(child: tabButton(item)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            final barBackground = IgnorePointer(
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: barLeft,
+                    top: 0,
+                    width: barRight - barLeft,
+                    height: barFillHeight,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: palette.surface,
+                        border: Border(top: BorderSide(color: palette.divider)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
             final scaffold = Scaffold(
               resizeToAvoidBottomInset: false,
+              extendBody: true,
               backgroundColor: palette.pageBg,
               body: Stack(
                 children: [
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: barSlotHeight,
+                    child: barBackground,
+                  ),
                   for (var index = 0; index < widget.children.length; index++)
                     _pane(
                       index,
@@ -160,6 +209,7 @@ class _RootPageState extends State<RootPage> {
                       size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
+                      bottomBar: paneBar(index),
                     ),
                   if (combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
@@ -180,69 +230,9 @@ class _RootPageState extends State<RootPage> {
                     ),
                 ],
               ),
-              // 真实底栏参与 Scaffold 几何，浮动提示显示在入口上方。
-              bottomNavigationBar: showBar
-                  ? SizedBox(
-                      height: barSlotHeight,
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            left: barLeft,
-                            top: 0,
-                            width: barRight - barLeft,
-                            height: barFillHeight,
-                            child: Material(
-                              color: palette.surface,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    top: BorderSide(color: palette.divider),
-                                  ),
-                                ),
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    left: region.left - barLeft,
-                                    right: barRight - region.right,
-                                  ),
-                                  child: Align(
-                                    alignment: Alignment.topCenter,
-                                    child: SizedBox(
-                                      height: barHeight,
-                                      child: Row(
-                                        children: [
-                                          if (combined &&
-                                              layout.separatedByHinge) ...[
-                                            SizedBox(
-                                              width: layout.home!.width,
-                                              child: tabButton(_wideItems[0]),
-                                            ),
-                                            SizedBox(
-                                              width:
-                                                  layout.study!.left -
-                                                  layout.home!.right,
-                                            ),
-                                            SizedBox(
-                                              width: layout.study!.width,
-                                              child: tabButton(_wideItems[1]),
-                                            ),
-                                          ] else
-                                            for (final item
-                                                in layout.wide
-                                                    ? _wideItems
-                                                    : _phoneItems)
-                                              Expanded(child: tabButton(item)),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  : null,
+              // 固定底栏几何为全局提示保留空间；真实底栏属于各分支根页，
+              // 详情路由覆盖根页，导航器始终占满面板。
+              bottomNavigationBar: SizedBox(height: barSlotHeight),
             );
             // 面板切换只改变可见性，也要通知根路由更新系统返回登记。
             // 仅有可见详情、内部保护或弹层时接管，耗尽后立即恢复系统退出。
@@ -259,6 +249,7 @@ class _RootPageState extends State<RootPage> {
     Size windowSize, {
     required bool visible,
     required bool wide,
+    required Widget bottomBar,
   }) => Positioned.fromRect(
     key: ValueKey('app-pane-$index'),
     rect: rect,
@@ -287,7 +278,10 @@ class _RootPageState extends State<RootPage> {
                   child: NotificationListener<NavigationNotification>(
                     // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
                     onNotification: (_) => !visible,
-                    child: widget.children[index],
+                    child: _BranchRootFrame(
+                      bottomBar: bottomBar,
+                      child: widget.children[index],
+                    ),
                   ),
                 ),
               ),
@@ -312,13 +306,48 @@ class _PaneMediaQuery extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => MediaQuery(
-    data: AppPaneLayout.mediaForRect(
-      MediaQuery.of(context).copyWith(size: windowSize),
-      rect,
-    ),
-    child: child,
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return MediaQuery(
+      data: AppPaneLayout.mediaForRect(
+        media.copyWith(
+          size: windowSize,
+          // extendBody 为全局提示保留的底栏高度不属于页面系统安全区。
+          padding: media.padding.copyWith(
+            bottom: math.min(media.padding.bottom, media.viewPadding.bottom),
+          ),
+        ),
+        rect,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// 底栏固定属于分支根页，详情路由从上方覆盖整个面板。
+class AppBranchRootPage extends StatelessWidget {
+  const AppBranchRootPage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    resizeToAvoidBottomInset: false,
+    body: child,
+    bottomNavigationBar: context
+        .dependOnInheritedWidgetOfExactType<_BranchRootFrame>()!
+        .bottomBar,
   );
+}
+
+class _BranchRootFrame extends InheritedWidget {
+  const _BranchRootFrame({required this.bottomBar, required super.child});
+
+  final Widget bottomBar;
+
+  @override
+  bool updateShouldNotify(_BranchRootFrame oldWidget) =>
+      bottomBar != oldWidget.bottomBar;
 }
 
 class _TabItem {
