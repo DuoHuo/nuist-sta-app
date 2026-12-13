@@ -223,6 +223,8 @@ class _TimetableExamsCardState extends State<TimetableExamsCard>
           child: InkWell(
             key: const Key('exams_card_tap'),
             onTap: _openExams,
+            splashFactory: NoSplash.splashFactory,
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
             borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(

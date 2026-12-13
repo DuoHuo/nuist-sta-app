@@ -227,6 +227,8 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
           child: InkWell(
             key: const Key('home_card_tap'),
             onTap: _openTimetable,
+            splashFactory: NoSplash.splashFactory,
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
             borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
             child: Stack(
               children: [
