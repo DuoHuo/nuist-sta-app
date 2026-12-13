@@ -70,14 +70,14 @@ class AppPredictiveBack extends ValueNotifier<bool> {
 /// 页面返回时同样如此；底部弹层取消返回手势后的回弹按 [sheetCancelDuration]。
 /// 预测性返回开关不影响它。
 enum BackAnimationSpeed {
-  /// 页面 700ms（`extralong1`）；弹层回弹 350ms（`medium3`）。
-  graceful('优雅', Durations.extralong1, Durations.medium3),
+  /// 页面 800ms（`extralong2`）；弹层回弹 350ms（`medium3`）。
+  graceful('优雅', Durations.extralong2, Durations.medium3),
 
   /// 页面 600ms（`long4`）；弹层回弹 300ms（`medium2`）。
   balanced('均衡', Durations.long4, Durations.medium2),
 
-  /// 页面 200ms（`short4`）；弹层回弹 100ms（`short2`）。
-  swift('快速', Durations.short4, Durations.short2);
+  /// 页面 400ms（`medium4`）；弹层回弹 100ms（`short2`）。
+  swift('快速', Durations.medium4, Durations.short2);
 
   const BackAnimationSpeed(this.label, this.duration, this.sheetCancelDuration);
 
