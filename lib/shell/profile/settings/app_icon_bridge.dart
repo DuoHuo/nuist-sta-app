@@ -52,6 +52,9 @@ abstract interface class AppIconBridge {
 
   /// 使用已保存的自定义图标请求一个新的桌面快捷方式。
   Future<AppIconState> pinCustomIcon();
+
+  /// 删除保存的自定义图片与未确认请求，保留已固定的桌面快捷方式。
+  Future<AppIconState> clearCustomIcon();
 }
 
 /// 通过 `nuist/app_icon` 调用 Android 原生实现。
@@ -63,6 +66,18 @@ class MethodChannelAppIconBridge implements AppIconBridge {
   static final _log = AppLog.logger('app_icon.bridge');
 
   final MethodChannel _channel;
+
+  @override
+  Future<AppIconState> clearCustomIcon() async {
+    try {
+      final value = await _channel.invokeMethod<Object?>('clearCustomIcon');
+      return _parseState(value);
+    } on MissingPluginException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'clearCustomIcon');
+    } on PlatformException catch (error, stackTrace) {
+      throw _failure(error, stackTrace, 'clearCustomIcon');
+    }
+  }
 
   @override
   Future<AppIconState> getState() async {

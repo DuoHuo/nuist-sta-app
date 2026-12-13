@@ -107,6 +107,16 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
     _showMessage('请在系统提示中确认添加到桌面');
   }
 
+  Future<void> _clearCustom() async {
+    final ok = await _controller.clearCustomIcon();
+    if (!mounted) return;
+    if (!ok) {
+      _showErrorWithRetry(_controller.errorMessage, _clearCustom);
+      return;
+    }
+    _showMessage('已删除上次图片', tone: AppSnackBarTone.success);
+  }
+
   void _showErrorWithRetry(String? message, Future<void> Function() retry) {
     final text = message ?? '操作失败，请稍后重试';
     _messengerKey.currentState
@@ -223,6 +233,7 @@ class _AppIconPageState extends State<AppIconPage> with WidgetsBindingObserver {
                     unsupported: _controller.unsupported,
                     onChoose: _chooseImage,
                     onPin: _pinCustom,
+                    onDelete: _clearCustom,
                   ),
                 ],
               ),
@@ -395,6 +406,7 @@ class _CustomSection extends StatelessWidget {
     required this.unsupported,
     required this.onChoose,
     required this.onPin,
+    required this.onDelete,
   });
 
   final AppIconState state;
@@ -402,6 +414,7 @@ class _CustomSection extends StatelessWidget {
   final bool unsupported;
   final VoidCallback onChoose;
   final VoidCallback onPin;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -409,7 +422,10 @@ class _CustomSection extends StatelessWidget {
     final available = state.supported && state.canPin;
     final status = switch (true) {
       _ when state.pending => '等待系统确认。如果系统提示已关闭，可再次点击“添加到桌面”。',
-      _ when state.customPinned => '已添加到桌面；仍可继续添加新的快捷方式。',
+      _ when state.customPinned =>
+        state.customIcon == null
+            ? '已添加到桌面；重新选择图片后可继续添加。'
+            : '已添加到桌面；仍可继续添加新的快捷方式。',
       _ when state.customIcon != null => '已保存上次图片，可直接添加到桌面。',
       _ when !state.supported => '当前系统暂不支持自定义桌面图标。',
       _ when !state.canPin => '当前桌面不支持添加快捷方式，内置图标仍可切换。',
@@ -427,7 +443,28 @@ class _CustomSection extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _CustomPreview(bytes: state.customIcon, enabled: available),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    _CustomPreview(bytes: state.customIcon, enabled: available),
+                    if (state.customIcon != null)
+                      Positioned(
+                        right: -6,
+                        top: -6,
+                        child: SizedBox.square(
+                          dimension: 28,
+                          child: IconButton.filledTonal(
+                            key: const Key('app_icon_delete_custom'),
+                            tooltip: '删除上次图片',
+                            padding: EdgeInsets.zero,
+                            onPressed: busy ? null : onDelete,
+                            iconSize: 16,
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(

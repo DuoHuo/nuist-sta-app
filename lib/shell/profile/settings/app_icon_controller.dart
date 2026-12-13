@@ -215,6 +215,38 @@ class AppIconController extends ChangeNotifier {
     }
   }
 
+  /// 删除保存的上次图片，已固定到桌面的快捷方式由系统保留。
+  Future<bool> clearCustomIcon() async {
+    if (_disposed ||
+        _busy ||
+        _picking ||
+        !_state.supported ||
+        _state.customIcon == null) {
+      return false;
+    }
+    _busy = true;
+    _clearError();
+    _notify();
+    try {
+      final next = await _log.operation(
+        'custom.clear',
+        () => _bridge.clearCustomIcon(),
+      );
+      if (_disposed) return false;
+      _state = next;
+      _pickedImage = null;
+      return true;
+    } catch (_) {
+      if (!_disposed) _showError('删除图片失败，请稍后重试');
+      return false;
+    } finally {
+      if (!_disposed) {
+        _busy = false;
+        _notify();
+      }
+    }
+  }
+
   /// 放弃本次从相册选出的图片。
   void clearPickedImage() {
     if (_pickedImage == null) return;

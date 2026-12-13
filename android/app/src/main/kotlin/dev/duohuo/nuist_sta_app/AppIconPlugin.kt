@@ -100,6 +100,11 @@ class AppIconPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             "pickImage" -> pickImage(result)
             "setCustomIcon" -> setCustomIcon(call, result)
             "pinCustomIcon" -> pinCustomIcon(result)
+            "clearCustomIcon" -> runInBackground(result, "icon_failed", "删除上次图片失败", "app_icon.clear_custom") {
+                if (customInFlight) throw AppIconFailure("icon_failed", "正在处理自定义图标")
+                AppIconStore.clearCustomIcon(app)
+                AppIconStore.state(app)
+            }
             else -> result.notImplemented()
         }
     }
@@ -935,6 +940,23 @@ internal object AppIconStore {
             intent,
             android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    /** 清除保存图片与未确认的动态请求，系统已固定的快捷方式保留。 */
+    @Synchronized
+    fun clearCustomIcon(context: Context) {
+        val directory = iconDirectory(context)
+        for (name in listOf("${ICON_FILE}.tmp", "${ICON_FILE}.bak", ICON_FILE)) {
+            val file = File(directory, name)
+            if (file.exists() && !file.delete()) throw AppIconFailure("storage", "无法删除上次图片")
+        }
+        val manager = shortcutManager(context)
+        if (manager != null) {
+            val pinned = manager.pinnedShortcuts.map { it.id }.toSet()
+            val pending = manager.dynamicShortcuts.filter { isCustomShortcut(it.id) && it.id !in pinned }
+            if (pending.isNotEmpty()) manager.removeDynamicShortcuts(pending.map { it.id })
+        }
+        clearShortcutPending(context)
     }
 
     fun readCustomIcon(context: Context): ByteArray? = try {
