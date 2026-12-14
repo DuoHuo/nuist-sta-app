@@ -196,6 +196,7 @@ internal fun nextDayReminderWeatherText(mode: String, temperature: Boolean, skyc
     val code = skycon?.trim()?.uppercase(Locale.ROOT)
     val wet = when (code) {
         "LIGHT_RAIN", "MODERATE_RAIN", "HEAVY_RAIN", "STORM_RAIN" -> "有雨"
+        "SLEET" -> "雨夹雪"
         "LIGHT_SNOW", "MODERATE_SNOW", "HEAVY_SNOW", "STORM_SNOW" -> "有雪"
         else -> null
     }

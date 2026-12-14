@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -12,6 +13,7 @@ import 'package:nuist_sta_app/core/weather/weather_alert_banner.dart';
 import 'package:nuist_sta_app/core/weather/weather_api.dart';
 import 'package:nuist_sta_app/core/weather/weather_controller.dart';
 import 'package:nuist_sta_app/core/weather/weather_home_banner.dart';
+import 'package:nuist_sta_app/core/weather/weather_icons.dart';
 import 'package:nuist_sta_app/core/weather/weather_models.dart';
 import 'package:nuist_sta_app/core/weather/weather_setting.dart';
 import 'package:nuist_sta_app/core/weather/weather_sheet.dart';
@@ -1398,6 +1400,82 @@ void main() {
       expect(find.text('20分钟后雪渐小'), findsOneWidget);
       expect(hourlyController.offset, greaterThan(0));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('天气图标去重与雨夹雪支持', () {
+    const allKnownSkycons = <String>[
+      'CLEAR_DAY',
+      'CLEAR_NIGHT',
+      'PARTLY_CLOUDY_DAY',
+      'PARTLY_CLOUDY_NIGHT',
+      'CLOUDY',
+      'LIGHT_RAIN',
+      'MODERATE_RAIN',
+      'HEAVY_RAIN',
+      'STORM_RAIN',
+      'SLEET',
+      'LIGHT_SNOW',
+      'MODERATE_SNOW',
+      'HEAVY_SNOW',
+      'STORM_SNOW',
+      'FOG',
+      'LIGHT_HAZE',
+      'MODERATE_HAZE',
+      'HEAVY_HAZE',
+      'DUST',
+      'SAND',
+      'WIND',
+    ];
+
+    test('全部 21 种天气现象均有中文标签且包含雨夹雪 SLEET', () {
+      expect(weatherSkyconLabel('SLEET'), '雨夹雪');
+      for (final code in allKnownSkycons) {
+        expect(weatherSkyconLabel(code), isNot('未知'), reason: code);
+      }
+    });
+
+    testWidgets('全部 21 种天气图标各自独立绘制、无重复复用', (tester) async {
+      final signatures = <String, String>{};
+      for (final code in allKnownSkycons) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Center(
+              child: WeatherIcon(skycon: code, color: Colors.black, size: 48),
+            ),
+          ),
+        );
+        final customPaint = tester.widget<CustomPaint>(
+          find.descendant(
+            of: find.byType(WeatherIcon),
+            matching: find.byType(CustomPaint),
+          ),
+        );
+        final painter = customPaint.painter!;
+        final bytes = await tester.runAsync(() async {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          painter.paint(canvas, const Size(48, 48));
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(48, 48);
+          final data = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          picture.dispose();
+          return data!.buffer.asUint8List();
+        });
+        expect(bytes, isNotNull, reason: code);
+        expect(bytes!.any((b) => b != 0), isTrue, reason: '$code 绘制为空白');
+        final key = base64Encode(bytes);
+        expect(
+          signatures.containsKey(key),
+          isFalse,
+          reason: '$code 与 ${signatures[key]} 绘制完全相同',
+        );
+        signatures[key] = code;
+      }
+      expect(signatures.length, allKnownSkycons.length);
     });
   });
 }
