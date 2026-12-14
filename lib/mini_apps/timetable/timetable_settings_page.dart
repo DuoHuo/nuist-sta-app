@@ -101,7 +101,6 @@ class TimetableSettingsPage extends StatelessWidget {
     String? saveError;
     final saved = await showAppModalBottomSheet<bool>(
       context: context,
-      enablePredictiveBackScale: true,
       isScrollControlled: true,
       builder: (_) => StatefulBuilder(
         builder: (sheetContext, setSheetState) => SafeArea(
@@ -800,7 +799,6 @@ class _TimetableWidgetSettingsPageState
   }) async {
     return await showAppModalBottomSheet<bool>(
           context: context,
-          enablePredictiveBackScale: true,
           isScrollControlled: true,
           backgroundColor: Colors.transparent,
           constraints: const BoxConstraints(maxWidth: 560),

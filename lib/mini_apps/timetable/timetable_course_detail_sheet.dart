@@ -16,7 +16,7 @@ import 'timetable_models.dart';
 import 'timetable_theme.dart';
 import 'timetable_week_format.dart';
 
-/// 课程详情底部弹层（不启用跟手缩放变形，侧滑或下滑直接走标准底部收起退场）。
+/// 课程详情底部弹层（侧滑或下滑直接走标准底部收起退场）。
 Future<void> showCourseDetailSheet(
   BuildContext context, {
   required GridCell cell,

@@ -11,7 +11,6 @@ import 'free_classroom_widgets.dart';
 Future<T?> _present<T>(BuildContext context, WidgetBuilder builder) {
   return showAppModalBottomSheet<T>(
     context: context,
-    enablePredictiveBackScale: true,
     backgroundColor: AppPalette.of(context).surface,
     showDragHandle: true,
     shape: const RoundedRectangleBorder(

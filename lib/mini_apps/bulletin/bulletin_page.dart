@@ -94,7 +94,6 @@ class _BulletinPageState extends State<BulletinPage> {
     final palette = AppPalette.of(context);
     await showAppModalBottomSheet<void>(
       context: context,
-      enablePredictiveBackScale: true,
       isScrollControlled: true,
       showDragHandle: true,
       backgroundColor: palette.pageBg,

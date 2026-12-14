@@ -1263,7 +1263,6 @@ class _WeekGridState extends State<WeekGrid> {
         : slot.weeksLabel;
     return showAppModalBottomSheet<void>(
       context: context,
-      enablePredictiveBackScale: true,
       backgroundColor: colors.surface,
       builder: (sheetContext) => SafeArea(
         child: Column(
@@ -1309,7 +1308,6 @@ class _WeekGridState extends State<WeekGrid> {
   ) {
     return showAppModalBottomSheet<void>(
       context: context,
-      enablePredictiveBackScale: true,
       builder: (sheetContext) => SafeArea(
         child: Column(
           key: const Key('unplaced_events_sheet'),
@@ -1385,7 +1383,6 @@ class _WeekGridState extends State<WeekGrid> {
 
     return showAppModalBottomSheet<void>(
       context: context,
-      enablePredictiveBackScale: true,
       builder: (sheetContext) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,

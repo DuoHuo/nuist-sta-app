@@ -45,7 +45,9 @@ Future<bool?> _backGesture(
 
 void main() {
   for (final dark in [false, true]) {
-    testWidgets('${dark ? '深色' : '浅色'}底部弹层支持预测性返回缩放、取消保留与提交关闭', (tester) async {
+    testWidgets('${dark ? '深色' : '浅色'}底部弹层不接管预测性返回，提交返回直接收起且不穿透底层页', (
+      tester,
+    ) async {
       Object? result = 'unset';
       await tester.pumpWidget(
         MaterialApp(
@@ -54,76 +56,52 @@ void main() {
             builder: (context) => Scaffold(
               body: TextButton(
                 onPressed: () {
-                  showAppModalBottomSheet<String>(
-                    context: context,
-                    enablePredictiveBackScale: true,
-                    builder: (_) => const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [TextField(key: Key('sheet_input'))],
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (pageContext) => Scaffold(
+                        body: TextButton(
+                          onPressed: () {
+                            showAppModalBottomSheet<String>(
+                              context: pageContext,
+                              builder: (_) => const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextField(key: Key('sheet_input')),
+                                  ],
+                                ),
+                              ),
+                            ).then((value) => result = value);
+                          },
+                          child: const Text('打开弹层'),
+                        ),
                       ),
                     ),
-                  ).then((value) => result = value);
+                  );
                 },
-                child: const Text('打开弹层'),
+                child: const Text('进入详情'),
               ),
             ),
           ),
         ),
       );
 
+      await tester.tap(find.text('进入详情'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('打开弹层'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('sheet_input')), '保留输入');
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
 
-      Transform? sheetTransform() {
-        final transforms = tester.widgetList<Transform>(
-          find.ancestor(
-            of: find.byKey(const Key('sheet_input')),
-            matching: find.byType(Transform),
-          ),
-        );
-        for (final t in transforms) {
-          if (t.alignment == Alignment.bottomCenter &&
-              t.transform.storage[0] < 1.0) {
-            return t;
-          }
-        }
-        return null;
-      }
-
-      expect(await _backGesture(tester, 'startBackGesture'), isTrue);
-      await _backGesture(tester, 'updateBackGestureProgress', progress: 0.5);
-      final scaled = sheetTransform();
-      expect(scaled, isNotNull);
-      expect(scaled!.transform.storage[0], lessThan(1.0));
-      expect(scaled.transform.storage[5], lessThan(1.0));
-
-      // 遮罩层不应跟随缩放。
-      expect(
-        find.ancestor(
-          of: find.byType(ModalBarrier).last,
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is Transform &&
-                w.alignment == Alignment.bottomCenter &&
-                w.transform.storage[0] < 1.0,
-          ),
-        ),
-        findsNothing,
-      );
-
-      await _backGesture(tester, 'cancelBackGesture');
-      expect(sheetTransform(), isNull);
+      // 半屏弹层不接管预测性返回手势，底层详情页也因非当前路由而不抢手势。
+      expect(await _backGesture(tester, 'startBackGesture'), isFalse);
       expect(find.text('保留输入'), findsOneWidget);
 
-      expect(await _backGesture(tester, 'startBackGesture'), isTrue);
-      await _backGesture(tester, 'updateBackGestureProgress', progress: 0.6);
       await _backGesture(tester, 'commitBackGesture');
       expect(find.byKey(const Key('sheet_input')), findsNothing);
+      expect(find.text('打开弹层'), findsOneWidget);
       expect(result, isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
@@ -143,7 +121,6 @@ void main() {
                     body: TextButton(
                       onPressed: () => showAppModalBottomSheet<void>(
                         context: context,
-                        enablePredictiveBackScale: true,
                         builder: (_) =>
                             const SizedBox(height: 160, child: Text('普通弹层')),
                       ),
@@ -175,7 +152,7 @@ void main() {
     expect(find.text('进入详情'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('底部弹层内部 PopScope(canPop: false) 时不接手缩放，保留拦截回调', (tester) async {
+  testWidgets('底部弹层内部 PopScope(canPop: false) 时保留拦截回调', (tester) async {
     var intercepted = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -186,7 +163,6 @@ void main() {
               onPressed: () {
                 showAppModalBottomSheet<void>(
                   context: context,
-                  enablePredictiveBackScale: true,
                   builder: (_) => PopScope(
                     canPop: false,
                     onPopInvokedWithResult: (didPop, _) {
@@ -212,7 +188,137 @@ void main() {
     expect(find.text('受保护弹层'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('宽屏双栏下非目标栏的底部弹层不接手手势，目标栏接手；真实课表入口弹层可用', (tester) async {
+  testWidgets('三指下滑截屏与生命周期失焦打断拖拽时，半屏弹层不会卡在半拖位置或误关', (tester) async {
+    late AnimationController sheetController;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appLightTheme(),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () {
+                sheetController = BottomSheet.createAnimationController(
+                  Navigator.of(context),
+                );
+                showAppModalBottomSheet<void>(
+                  context: context,
+                  transitionAnimationController: sheetController,
+                  builder: (_) => const SizedBox(
+                    key: Key('guarded_sheet'),
+                    height: 320,
+                    child: Center(child: Text('半屏内容')),
+                  ),
+                );
+              },
+              child: const Text('打开弹层'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开弹层'));
+    await tester.pumpAndSettle();
+    expect(find.text('半屏内容'), findsOneWidget);
+    expect(sheetController.value, 1.0);
+
+    // 1. 模拟三指下滑截屏：三指同时落下并快速下滑，弹层应取消多指拖拽并保持展开。
+    final rect = tester.getRect(find.byKey(const Key('guarded_sheet')));
+    final g1 = await tester.startGesture(Offset(rect.left + 60, rect.top + 40));
+    final g2 = await tester.startGesture(Offset(rect.center.dx, rect.top + 40));
+    final g3 = await tester.startGesture(
+      Offset(rect.right - 60, rect.top + 40),
+    );
+    await tester.pump();
+    await g1.moveBy(const Offset(0, 120));
+    await g2.moveBy(const Offset(0, 120));
+    await g3.moveBy(const Offset(0, 120));
+    await tester.pump();
+    await g1.cancel();
+    await g2.cancel();
+    await g3.cancel();
+    await tester.pumpAndSettle();
+
+    expect(find.text('半屏内容'), findsOneWidget);
+    expect(sheetController.value, 1.0);
+
+    // 2. 模拟单指拖到一半时触发系统截屏浮层（应用进入 inactive 且触点未正常抬起）：
+    // 应自动取消滞留触点并将弹层恢复到完全展开，而非停在半截。
+    final drag = await tester.startGesture(
+      Offset(rect.center.dx, rect.top + 40),
+    );
+    await drag.moveBy(const Offset(0, 30));
+    await tester.pump();
+    await drag.moveBy(const Offset(0, 70));
+    await tester.pump();
+    expect(sheetController.value, lessThan(1.0));
+    expect(sheetController.value, greaterThan(0.5));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    expect(find.text('半屏内容'), findsOneWidget);
+    expect(sheetController.value, 1.0);
+
+    // 清理测试手势后关闭弹层，确认后续交互正常。
+    await drag.cancel();
+    await tester.pumpAndSettle();
+    await _backGesture(tester, 'commitBackGesture');
+    expect(find.text('半屏内容'), findsNothing);
+    sheetController.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('页面预测性返回拖拽中被系统失焦打断时，立即释放手势锁并恢复可导航', (tester) async {
+    final navigation = AppNavigationController();
+    final notices = AnnouncementController.test(
+      fetch: ({etag, lastModified}) async =>
+          const AnnouncementFetchResult(notModified: false, items: []),
+    );
+    final router = buildRouter(
+      navigation: navigation,
+      announcementController: notices,
+      registry: AppRegistry([
+        AppManifest(
+          id: 'probe-detail',
+          label: '测试详情',
+          color: Colors.blue,
+          entry: (_) => const Scaffold(body: Center(child: Text('详情内容'))),
+        ),
+      ]),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      navigation.dispose();
+      router.dispose();
+      notices.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp.router(theme: appLightTheme(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(AppGridItem, '测试详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('详情内容'), findsOneWidget);
+
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.4);
+    expect(navigation.gestureInProgress, isTrue);
+
+    // 模拟系统截屏/悬浮窗打断且未补发 cancelBackGesture。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pumpAndSettle();
+    expect(navigation.gestureInProgress, isFalse);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(navigation.gestureInProgress, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('宽屏双栏下底部弹层均走标准系统返回，真实课表入口弹层不穿透底层页', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(800, 900);
     addTearDown(tester.view.resetPhysicalSize);
@@ -277,7 +383,6 @@ void main() {
                 onPressed: () {
                   showAppModalBottomSheet<void>(
                     context: context,
-                    enablePredictiveBackScale: true,
                     useRootNavigator: false,
                     builder: (_) =>
                         const SizedBox(height: 160, child: Text('右栏弹层')),
@@ -303,7 +408,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 在右栏打开一个局部底部弹层，然后切到左栏，右栏弹层不应接手手势。
+    // 在右栏打开一个局部底部弹层，然后切到左栏。
     await tester.tap(find.text('打开右栏弹层'));
     await tester.pumpAndSettle();
     expect(find.text('右栏弹层'), findsOneWidget);
@@ -312,19 +417,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(navigation.activeIndex, 0);
 
-    // 左栏进入课表后，左栏自己是返回目标，右栏弹层不抢手势；验证左栏课表真实入口打开的弹层能接手。
+    // 左栏课表切换弹层：不接管预测性返回，提交返回直接收起，右栏弹层不受影响。
     await tester.tap(
       find.byKey(const Key('timetable_schedule_switcher_button')),
     );
     await tester.pumpAndSettle();
     expect(find.text('切换周数与课表'), findsOneWidget);
-    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    expect(await _backGesture(tester, 'startBackGesture'), isFalse);
     await _backGesture(tester, 'commitBackGesture');
     expect(find.text('切换周数与课表'), findsNothing);
     expect(find.text('右栏弹层'), findsOneWidget);
 
-    // 真实课程格点击打开课程详情弹层：不接入预测性返回手势（startBackGesture 为 false），
-    // 提交系统返回直接走标准关闭且不穿透底层课表页。
+    // 真实课程格点击打开课程详情弹层：提交系统返回直接走标准关闭且不穿透底层课表页。
     await tester.tap(find.text('示例课程').first);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('course_detail_title')), findsOneWidget);
@@ -336,10 +440,10 @@ void main() {
       findsOneWidget,
     );
 
-    // 切回右栏后，右栏弹层可正常接手手势并关闭。
+    // 切回右栏后，右栏弹层同样按标准系统返回关闭。
     navigation.interact(1);
     await tester.pumpAndSettle();
-    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    expect(await _backGesture(tester, 'startBackGesture'), isFalse);
     await _backGesture(tester, 'commitBackGesture');
     expect(find.text('右栏弹层'), findsNothing);
     expect(find.byType(StudyPage), findsOneWidget);

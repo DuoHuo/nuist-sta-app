@@ -1,20 +1,13 @@
-import 'dart:math' as math;
-
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-
-import '../navigation/app_navigation.dart';
-import '../predictive_back_setting.dart';
 
 const double _kDefaultScrollControlDisabledMaxHeightRatio = 9.0 / 16.0;
 
 /// 显示模态底部弹层。
 ///
 /// 参数与 [showModalBottomSheet] 保持一致，内部使用 [AppModalBottomSheetRoute]。
-/// [enablePredictiveBackScale] 默认 `false`：不接入预测性返回手势（`startBackGesture`
-/// 返回 `false`），按普通系统返回直接关闭弹层。需要跟手反馈的弹层显式传 `true`，
-/// 在 Android 预测性返回推进阶段对弹层卡片做跟手缩放；用户在设置里关闭预测性返回
-/// （[AppPredictiveBack]）时同样不接入。
+/// 半屏弹层不接入 Android 预测性返回跟手缩放，系统返回按标准路径直接关闭弹层；
+/// 同时在系统截屏、失焦或触控取消打断拖拽时自动恢复弹层状态，避免卡在半拖位置。
 Future<T?> showAppModalBottomSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -38,7 +31,6 @@ Future<T?> showAppModalBottomSheet<T>({
   Offset? anchorPoint,
   AnimationStyle? sheetAnimationStyle,
   bool? requestFocus,
-  bool enablePredictiveBackScale = false,
 }) {
   assert(debugCheckHasMediaQuery(context));
   assert(debugCheckHasMaterialLocalizations(context));
@@ -74,12 +66,14 @@ Future<T?> showAppModalBottomSheet<T>({
       useSafeArea: useSafeArea,
       sheetAnimationStyle: sheetAnimationStyle,
       requestFocus: requestFocus,
-      enablePredictiveBackScale: enablePredictiveBackScale,
     ),
   );
 }
 
-/// 在 [ModalBottomSheetRoute] 基础上协调 Android 预测性返回的路由。
+/// 统一模态底部弹层路由。
+///
+/// 不接管 Android 预测性返回手势，并在三指截屏、系统浮层打断、应用失焦或上层
+/// 路由遮挡后恢复可能停留在半途的拖拽动画，防止半屏窗口卡住。
 class AppModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
   AppModalBottomSheetRoute({
     required super.builder,
@@ -104,11 +98,17 @@ class AppModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.useSafeArea = false,
     super.sheetAnimationStyle,
     super.requestFocus,
-    this.enablePredictiveBackScale = false,
   });
 
-  /// 是否在预测性返回推进阶段执行卡片缩放反馈。
-  final bool enablePredictiveBackScale;
+  /// 若弹层仍处于活跃状态、未在退场且动画停在半拖位置，则恢复至完全展开。
+  void _recoverStuckDrag() {
+    final c = controller;
+    if (c == null || !isActive || !isCurrent) return;
+    if (c.status == AnimationStatus.reverse) return;
+    if (!c.isAnimating && c.value < c.upperBound) {
+      c.forward();
+    }
+  }
 
   @override
   Widget buildTransitions(
@@ -123,13 +123,13 @@ class AppModalBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
       secondaryAnimation,
       child,
     );
-    if (!enablePredictiveBackScale) return base;
-    return _PredictiveBackSheetFeedback(route: this, child: base);
+    return _BottomSheetInteractionGuard(route: this, child: base);
   }
 }
 
-class _PredictiveBackSheetFeedback extends StatefulWidget {
-  const _PredictiveBackSheetFeedback({
+/// 防止半屏弹层在三指下滑截屏、系统浮层失焦或被上层路由打断后卡在半拖态。
+class _BottomSheetInteractionGuard extends StatefulWidget {
+  const _BottomSheetInteractionGuard({
     required this.route,
     required this.child,
   });
@@ -138,109 +138,108 @@ class _PredictiveBackSheetFeedback extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_PredictiveBackSheetFeedback> createState() =>
-      _PredictiveBackSheetFeedbackState();
+  State<_BottomSheetInteractionGuard> createState() =>
+      _BottomSheetInteractionGuardState();
 }
 
-class _PredictiveBackSheetFeedbackState
-    extends State<_PredictiveBackSheetFeedback>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
-  late final AnimationController _progress = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 200),
-  );
-  bool _previewing = false;
+class _BottomSheetInteractionGuardState
+    extends State<_BottomSheetInteractionGuard>
+    with WidgetsBindingObserver {
+  final Set<int> _activePointers = <int>{};
+  bool _recoveryScheduled = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.route.secondaryAnimation?.addStatusListener(_onSecondaryStatus);
+  }
+
+  @override
+  void didUpdateWidget(_BottomSheetInteractionGuard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.route != widget.route) {
+      oldWidget.route.secondaryAnimation?.removeStatusListener(
+        _onSecondaryStatus,
+      );
+      widget.route.secondaryAnimation?.addStatusListener(_onSecondaryStatus);
+    }
   }
 
   @override
   void dispose() {
+    widget.route.secondaryAnimation?.removeStatusListener(_onSecondaryStatus);
     WidgetsBinding.instance.removeObserver(this);
-    _progress.dispose();
+    _activePointers.clear();
     super.dispose();
   }
 
-  @override
-  bool handleStartBackGesture(PredictiveBackEvent backEvent) {
-    final route = widget.route;
-    final navigator = route.navigator;
-    if (!AppPredictiveBack.instance.value ||
-        backEvent.isButtonEvent ||
-        navigator == null ||
-        !route.isCurrent ||
-        !route.isDismissible ||
-        route.popDisposition != RoutePopDisposition.pop ||
-        route.willHandlePopInternally) {
-      return false;
-    }
-    final isBackTarget =
-        AppNavigationScope.readOf(navigator.context)?.navigation
-            .isBackTarget(navigator) ??
-        true;
-    if (!isBackTarget) return false;
-
-    _previewing = true;
-    _progress.stop();
-    _progress.value = backEvent.progress.clamp(0.0, 1.0);
-    return true;
-  }
-
-  @override
-  void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (_previewing) {
-      _progress.value = backEvent.progress.clamp(0.0, 1.0);
+  void _onSecondaryStatus(AnimationStatus status) {
+    if (status == AnimationStatus.forward) {
+      // 被上层弹层或页面覆盖时取消遗留触点，避免底层拖拽识别器悬挂。
+      _cancelActivePointers();
+    } else if (status == AnimationStatus.dismissed) {
+      // 上层覆盖消失回到当前半屏时，恢复可能被中断的拖拽进度。
+      _scheduleRecovery();
     }
   }
 
   @override
-  void handleCancelBackGesture() {
-    if (!_previewing) return;
-    _previewing = false;
-    _progress.animateBack(
-      0.0,
-      duration: AppBackAnimationSpeed.instance.value.sheetCancelDuration,
-      curve: Curves.easeOutCubic,
-    );
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // 系统截屏浮层、通知栏或切后台可能吞掉多指 ACTION_UP/ACTION_CANCEL，
+      // 主动取消滞留触点，避免 BottomSheet 的垂直拖拽识别器一直卡在 accepted 态。
+      _cancelActivePointers();
+      _scheduleRecovery();
+    } else if (state == AppLifecycleState.resumed) {
+      _scheduleRecovery();
+    }
   }
 
-  @override
-  void handleCommitBackGesture() {
-    if (!_previewing) return;
-    _previewing = false;
-    _progress.value = 0.0;
-    widget.route.navigator?.maybePop();
+  void _cancelActivePointers() {
+    if (_activePointers.isEmpty) return;
+    final pointers = List<int>.of(_activePointers);
+    _activePointers.clear();
+    // cancelPointer 采用队头插入（LIFO）；倒序入队可让最早落下的触点先取消、
+    // 最新落下的触点（无速度样本）最后取消，避免多指截屏被误判为高速下滑关闭。
+    for (final pointer in pointers.reversed) {
+      GestureBinding.instance.cancelPointer(pointer);
+    }
+  }
+
+  void _scheduleRecovery() {
+    if (_recoveryScheduled || !mounted) return;
+    _recoveryScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _recoveryScheduled = false;
+      if (!mounted) return;
+      widget.route._recoverStuckDrag();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    // 参照 MDC-Android MaterialBottomContainerBackHelper：以底边中点为锚点，
-    // 水平最多收窄约 48dp（受最小比例限制）、垂直最多压缩约 24dp。
-    return AnimatedBuilder(
-      animation: _progress,
-      child: widget.child,
-      builder: (context, child) {
-        final raw = _progress.value;
-        if (raw <= 0.0) return child!;
-        final eased = Curves.easeOutCubic.transform(raw);
-        final size = MediaQuery.sizeOf(context);
-        final scaleX = size.width > 0
-            ? 1.0 - (48.0 / size.width).clamp(0.0, 0.15) * eased
-            : 1.0;
-        final scaleY = size.height > 0
-            ? 1.0 -
-                  (24.0 / math.max(size.height * 0.5, 240.0)).clamp(0.0, 0.08) *
-                      eased
-            : 1.0;
-        return Transform(
-          alignment: Alignment.bottomCenter,
-          transform: Matrix4.diagonal3Values(scaleX, scaleY, 1.0),
-          child: child,
-        );
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) {
+        _activePointers.add(event.pointer);
+        if (_activePointers.length >= 3) {
+          // 三指触控（典型为 Android 三指下滑截屏）不驱动半屏拖拽，
+          // 立即取消当前触点并安排恢复，防止半屏被拖到半截卡住或误关。
+          _cancelActivePointers();
+          _scheduleRecovery();
+        }
       },
+      onPointerUp: (event) => _activePointers.remove(event.pointer),
+      onPointerCancel: (event) {
+        _activePointers.remove(event.pointer);
+        if (_activePointers.isEmpty) {
+          _scheduleRecovery();
+        }
+      },
+      child: widget.child,
     );
   }
 }

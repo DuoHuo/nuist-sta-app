@@ -209,11 +209,28 @@ class _ScaleBackTransitionState extends State<_ScaleBackTransition>
     });
   }
 
-  void _releaseInterruptedGesture() {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 预测性返回拖拽中被系统截屏、浮层或切后台打断时，系统可能不再补发
+    // cancelBackGesture。主动释放手势计数与路由进度，防止导航器永久锁死。
+    if (_ownsGesture &&
+        _phase == _Phase.dragging &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden)) {
+      _releaseInterruptedGesture(snapToComplete: true);
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _releaseInterruptedGesture({bool snapToComplete = false}) {
     if (!_ownsGesture) return;
     _ownsGesture = false;
     _phase = _Phase.idle;
     _settle.stop();
+    if (snapToComplete) {
+      widget.route.handleUpdateBackGestureProgress(progress: 1);
+    }
     widget.route.handleCancelBackGesture();
   }
 

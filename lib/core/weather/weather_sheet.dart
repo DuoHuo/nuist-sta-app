@@ -24,7 +24,6 @@ Future<void> showWeatherSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    enablePredictiveBackScale: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _WeatherSheet(controller: c, initialDate: initialDate),
   );
