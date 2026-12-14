@@ -843,13 +843,22 @@ void main() {
       await tester.tap(find.byKey(const Key('weather_sheet_close')));
       await tester.pumpAndSettle();
 
-      // 周二有 unplaced 日程，点击仍保留原有 unplaced 弹层行为。
+      // 周二有 unplaced 日程，点击仍保留原有 unplaced 弹层行为，且弹层内提供查看当日天气入口。
       await tester.tap(find.byKey(const ValueKey('day_header_unplaced_2')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('unplaced_events_sheet')), findsOneWidget);
-      Navigator.of(
-        tester.element(find.byKey(const Key('unplaced_events_sheet'))),
-      ).pop();
+      expect(
+        find.byKey(const Key('unplaced_sheet_weather_entry')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('unplaced_sheet_weather_entry')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('weather_sheet')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('weather_day_detail_2026-03-03')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('weather_sheet_close')));
       await tester.pumpAndSettle();
 
       // 关闭课表天气开关后，底纹立即消失。
