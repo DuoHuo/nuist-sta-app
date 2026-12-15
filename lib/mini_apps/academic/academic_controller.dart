@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../core/auth/passkey_store.dart';
 import '../../core/auth/portal_exceptions.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/time_format.dart';
 import 'academic_api.dart';
@@ -18,7 +18,7 @@ class AcademicController extends ChangeNotifier {
     : _readCache = AcademicStore.read,
       _saveCache = AcademicStore.save,
       _fetch = AcademicApi.fetchSummary,
-      _bindingCheck = _hasPortalBinding;
+      _bindingCheck = PortalIdentity.isBound;
 
   /// 测试使用独立实例，避免请求学校接口或修改真实缓存。
   @visibleForTesting
@@ -28,9 +28,6 @@ class AcademicController extends ChangeNotifier {
     required this._fetch,
     required this._bindingCheck,
   });
-
-  static Future<bool> _hasPortalBinding() async =>
-      await PasskeyStore.read() != null;
 
   final Future<AcademicSummary?> Function() _readCache;
   final Future<void> Function(AcademicSummary) _saveCache;

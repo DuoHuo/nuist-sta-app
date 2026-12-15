@@ -132,6 +132,10 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 
 少数区域刻意不随深色模式反色，都在源码里写了注释：品牌色实心块上的白字、Passkey 导出二维码（需要浅底深码）、扫码取景框、电费折线图 tooltip、校园地图浅色底图（外围面板仍跟随主题），以及学校原始 WebView 页面。
 
+## 统一门户身份接口
+
+小程序只通过 `core/auth/portal_identity.dart` 的 `PortalIdentity` 查询当前身份。仅判断绑定调用 `isBound()`，获取学号调用 `studentId()`，同时需要两者时调用 `read()`。接口复用 `PasskeyStore` 的缓存和并发读取，不维护另一份状态。凭据只在认证层使用。
+
 ## 自有服务与隐私同意
 
 应用公告、应用更新（`kUpdateEndpoint`）、贡献者名单和课表 WakeUp 分享通过 `lib/core/network/owned_api_client.dart` 的 `createOwnedApiDio()` 访问 `api_endpoints.dart` 配置的 HTTPS 端点，不复用门户 Cookie。

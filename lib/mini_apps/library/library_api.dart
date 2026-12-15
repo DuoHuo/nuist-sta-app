@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
-import '../../core/auth/passkey_store.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/auth/service_auth_spec.dart';
 import '../../core/auth/session_executor.dart';
@@ -60,7 +60,7 @@ class LibraryApi {
       _suppliedExecutor ?? (_portal ?? PortalSession.instance).executor;
 
   /// 检查本机是否已绑定统一门户。
-  Future<bool> hasPortalBinding() async => await PasskeyStore.read() != null;
+  Future<bool> hasPortalBinding() => PortalIdentity.isBound();
 
   /// 查询公开馆藏的一页结果。
   Future<LibraryResultPage<LibraryBook>> search(

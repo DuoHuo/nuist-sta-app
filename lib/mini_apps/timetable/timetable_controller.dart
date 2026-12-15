@@ -7,7 +7,7 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
-import '../../core/auth/passkey_store.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/weather/weather_controller.dart';
@@ -1288,10 +1288,7 @@ class TimetableController extends ChangeNotifier {
 
   /// 是否已绑定门户凭据（测试可替换）。
   @visibleForTesting
-  static Future<bool> Function() bindingCheck = _defaultBindingCheck;
-
-  static Future<bool> _defaultBindingCheck() async =>
-      await PasskeyStore.read() != null;
+  static Future<bool> Function() bindingCheck = PortalIdentity.isBound;
 
   /// 由学号前 4 位推导的入学年份（测试可替换；未绑定或解析失败返回 null）。
   @visibleForTesting
@@ -1299,8 +1296,7 @@ class TimetableController extends ChangeNotifier {
       _defaultEnrollmentYearCheck;
 
   static Future<int?> _defaultEnrollmentYearCheck() async {
-    final bundle = await PasskeyStore.read();
-    return enrollmentYearFromStudentId(bundle?.studentId);
+    return enrollmentYearFromStudentId(await PortalIdentity.studentId());
   }
 
   /// 测试用：替换教务拉取。

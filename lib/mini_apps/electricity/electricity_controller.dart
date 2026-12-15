@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../core/auth/passkey_store.dart';
 import '../../core/auth/portal_exceptions.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/refresh/silent_refresh.dart';
 import 'electricity_api.dart';
@@ -22,7 +22,7 @@ class ElectricityController extends ChangeNotifier {
     Future<DateTime?> Function()? readLastAutomaticAttempt,
     Future<void> Function(DateTime at)? saveLastAutomaticAttempt,
     DateTime Function()? now,
-  }) : _bindingCheck = bindingCheck ?? _readPortalBound,
+  }) : _bindingCheck = bindingCheck ?? PortalIdentity.isBound,
        _readRoom = readRoom ?? ElectricityStore.readRoom,
        _readLatest = readLatest ?? ElectricityStore.latest,
        _queryBalance = queryBalance ?? ElectricityApi.queryBalance,
@@ -66,9 +66,6 @@ class ElectricityController extends ChangeNotifier {
   /// 冷启动自动刷新的最短间隔（成功或失败的尝试都计入）。
   /// 手动刷新、换宿舍和重新绑定不受限制。
   static const autoRefreshInterval = Duration(hours: 8);
-
-  static Future<bool> _readPortalBound() async =>
-      await PasskeyStore.read() != null;
 
   final Future<bool> Function() _bindingCheck;
   final Future<ElecRoom?> Function() _readRoom;

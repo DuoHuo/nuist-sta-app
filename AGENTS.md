@@ -110,6 +110,7 @@ fix(electricity): 修复只有一条记录时折线图不显示
 - **返回交互**：Android 上可正常退回上一页的页面必须支持预测性返回的手势跟随、取消和完成，保留全局适配；禁止在 Android 上仅因页面是全屏表单或需要关闭图标就设置 `fullscreenDialog: true`。平台差异和实现方式见[返回行为与预测性返回](docs/architecture.md#返回行为与预测性返回)。
 - 返回拦截必须有明确原因，并通过 `PopScope.canPop` 提前反映当前状态；仅在保护未保存内容、关键写入或处理页面内部返回层级等必要场景拦截，原因消失后立即恢复。禁止使用 `WillPopScope` 或为省事长期设置 `canPop: false`，也禁止为了动画绕过内容保护和正确的返回顺序。
 - 普通提示必须提供退出路径；业务确需禁止关闭时，必须明确依据、作用范围和解除条件，不得把局部限制扩大为整页无法返回。
+- 小程序需要判断绑定状态或获取学号时使用 `PortalIdentity.isBound()` 或 `PortalIdentity.studentId()`，禁止直接读取 `PasskeyStore`。
 - 门户接口一律走 `PortalSession`，不要自己实现登录；区分 `PortalNetworkError` / `PortalCredentialError` / `PortalLoginError`；`request` 的回调可能执行两次，不能放有副作用的逻辑。
 - 配色一律用 `AppPalette.of(context)`，它随当前主题明暗返回对应色值；`AppColors` / `AppColorsDark` 只用于构造主题。明暗默认跟随系统，用户也可以在「我的 → 设置」里手动选浅色或深色，所以取色时禁止假定浅色。
 - 注释和文档用中文，公开的类和方法应当写 `///` 文档注释；`lib/` 内部用相对路径 import。

@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../core/auth/passkey_store.dart';
 import '../../core/auth/portal_exceptions.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/logging/app_log.dart';
 import 'free_classroom_api.dart';
 import 'free_classroom_models.dart';
@@ -149,7 +149,7 @@ class FreeClassroomController extends ChangeNotifier {
   }
 
   Future<void> _start() async {
-    _portalBound = await PasskeyStore.read() != null;
+    _portalBound = await PortalIdentity.isBound();
     _buildings = await FreeClassroomStore.readBuildings();
     _building = await FreeClassroomStore.readBuilding();
     // 首次打开且没有缓存时，日期回到今天，避免跨天后停在昨天。
@@ -161,7 +161,7 @@ class FreeClassroomController extends ChangeNotifier {
 
   /// 重新检查门户绑定状态（从绑定页返回后调用）。
   Future<void> recheckPortal() async {
-    final bound = await PasskeyStore.read() != null;
+    final bound = await PortalIdentity.isBound();
     if (bound == _portalBound) return;
     _portalBound = bound;
     notifyListeners();
@@ -283,7 +283,7 @@ class FreeClassroomController extends ChangeNotifier {
   Future<void> query({bool force = false}) async {
     final building = _building;
     if (building == null) return;
-    _portalBound = await PasskeyStore.read() != null;
+    _portalBound = await PortalIdentity.isBound();
     if (!_portalBound) {
       notifyListeners();
       return;

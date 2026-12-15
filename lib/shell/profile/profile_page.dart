@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_navigation.dart';
-import '../../core/auth/passkey_store.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/auth/student_id_mask.dart';
@@ -36,11 +36,11 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Future<void> _loadPortalBound() async {
-    final bundle = await PasskeyStore.read();
-    final id = bundle?.studentId;
+    final identity = await PortalIdentity.read();
+    final id = identity.studentId;
     if (mounted) {
       setState(() {
-        _portalBound = bundle != null;
+        _portalBound = identity.bound;
         _maskedStudentId = id == null ? null : maskStudentId(id);
       });
     }

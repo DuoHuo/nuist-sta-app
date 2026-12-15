@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../core/auth/passkey_store.dart';
 import '../../core/auth/portal_exceptions.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/time_format.dart';
 import 'score_api.dart';
@@ -18,7 +18,7 @@ class ScoreController extends ChangeNotifier {
       _saveCache = ScoreStore.save,
       _fetch = ScoreApi.fetch,
       _fetchFitness = ScoreApi.fetchFitnessScores,
-      _bindingCheck = _hasPortalBinding;
+      _bindingCheck = PortalIdentity.isBound;
 
   /// 测试使用独立实例，避免请求学校接口或修改真实缓存。
   @visibleForTesting
@@ -30,9 +30,6 @@ class ScoreController extends ChangeNotifier {
     Future<List<FitnessScoreBatch>> Function()? fetchFitness,
   }) : _fetchFitness =
            fetchFitness ?? (() async => const <FitnessScoreBatch>[]);
-
-  static Future<bool> _hasPortalBinding() async =>
-      await PasskeyStore.read() != null;
 
   final Future<ScoreReport?> Function() _readCache;
   final Future<void> Function(ScoreReport) _saveCache;

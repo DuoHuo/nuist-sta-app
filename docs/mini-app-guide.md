@@ -126,6 +126,8 @@ const demoWebManifest = AppManifest(
 
 ## 使用统一门户登录态
 
+小程序用 `await PortalIdentity.isBound()` 判断绑定，用 `await PortalIdentity.studentId()` 获取学号，不直接读取 `PasskeyStore`。
+
 需要登录的校内接口直接走 `PortalSession`，不要自己写登录流程（细节见 [统一门户登录](portal-auth.md)）：
 
 ```dart

@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/auth/enrollment_year.dart';
-import '../../core/auth/passkey_store.dart';
 import '../../core/auth/student_academic_info.dart';
+import '../../core/auth/portal_identity.dart';
 import '../../core/logging/app_log.dart';
 import 'student_info_models.dart';
 import 'student_info_store.dart';
@@ -11,7 +11,7 @@ import 'student_info_store.dart';
 class StudentInfoAcademicSource implements StudentAcademicSource {
   StudentInfoAcademicSource._()
     : _readCache = StudentInfoStore.read,
-      _readBoundAccount = _currentBoundAccount;
+      _readBoundAccount = PortalIdentity.studentId;
 
   /// 测试注入缓存和绑定读取，不访问真实存储或学校接口。
   @visibleForTesting
@@ -23,9 +23,6 @@ class StudentInfoAcademicSource implements StudentAcademicSource {
   static final StudentInfoAcademicSource instance =
       StudentInfoAcademicSource._();
   static final _log = AppLog.logger('student_info.academic_source');
-
-  static Future<String?> _currentBoundAccount() async =>
-      (await PasskeyStore.read())?.studentId;
 
   final Future<StudentInfo?> Function() _readCache;
   final Future<String?> Function() _readBoundAccount;
