@@ -85,26 +85,9 @@ class PuController {
     }
   }
 
-  /// 活动缓存的共享通知源。
-  final activityGroups = ValueNotifier<Map<PuActivityStatus, List<PuActivity>>>(
-    {},
-  );
+  /// PU 活动页与课表同步共用的活动缓存。
+  Map<PuActivityStatus, List<PuActivity>> groups = {};
 
-  Map<PuActivityStatus, List<PuActivity>> get groups => activityGroups.value;
-  set groups(Map<PuActivityStatus, List<PuActivity>> value) =>
-      activityGroups.value = value;
-
-  /// 未开始活动的时间信息，按当前活动缓存派生。
-  List<PuCalendarEntry> get upcomingEntries => [
-    for (final item in groups[PuActivityStatus.upcoming] ?? <PuActivity>[])
-      (
-        id: item.id!,
-        title: item.name ?? 'PU 活动',
-        address: item.address ?? '',
-        start: DateTime.parse(item.startTime!),
-        end: DateTime.parse(item.endTime!),
-      ),
-  ];
   Future<List<PuCalendarEntry>?>? _pendingSync;
   PuSession? _syncOwner;
 
@@ -185,17 +168,17 @@ class PuController {
   Future<void> refreshHours() async {
     await ensureStarted();
     final s = session.value;
-    if (s == null) return;
-    final value = await client.queries(s).totalHours();
-    if (identical(s, session.value)) {
-      hours.value = value;
-      await saveCache();
+    if (s == null) {
+      SilentRefresh.skipCurrent(reason: 'unbound');
+      return;
     }
-  }
-
-  /// 同时刷新学时与个人活动。
-  Future<void> refreshAll() async {
-    await Future.wait([refreshHours(), syncActivities()]);
+    final value = await client.queries(s).totalHours();
+    if (!identical(s, session.value)) {
+      SilentRefresh.skipCurrent();
+      return;
+    }
+    hours.value = value;
+    await saveCache();
   }
 }
 

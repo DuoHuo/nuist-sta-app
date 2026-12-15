@@ -1,17 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
-import 'pu_controller.dart';
-import 'pu_models.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/refresh/silent_refresh.dart';
-import '../../core/schedule/pu_calendar.dart';
+import 'pu_controller.dart';
 import 'pu_login_page.dart';
 import 'pu_hours_page.dart';
 import 'pu_hours_metrics.dart';
 
-/// 学习页的 PU 学时与近期活动卡片。
+/// 学习页的 PU 学时卡片。
 class PuStudyCard extends StatefulWidget {
   const PuStudyCard({super.key});
   @override
@@ -28,7 +26,7 @@ class _PuStudyCardState extends State<PuStudyCard> {
       started = true;
       SilentRefresh.run(
         'pu.study',
-        action: PuController.instance.refreshAll,
+        action: PuController.instance.refreshHours,
         rethrowNonNetwork: false,
       );
     }
@@ -41,18 +39,9 @@ class _PuStudyCardState extends State<PuStudyCard> {
       listenable: Listenable.merge([
         PuController.instance.session,
         PuController.instance.hours,
-        PuController.instance.activityGroups,
       ]),
       builder: (context, _) {
         final palette = AppPalette.of(context);
-        final campusNow = puCampusTime();
-        PuCalendarEntry? recent;
-        for (final item in PuController.instance.upcomingEntries) {
-          if (item.end.isAfter(campusNow) &&
-              (recent == null || item.start.isBefore(recent.start))) {
-            recent = item;
-          }
-        }
         final session = PuController.instance.session.value;
         final hours = PuController.instance.hours.value;
         return Material(
@@ -60,8 +49,10 @@ class _PuStudyCardState extends State<PuStudyCard> {
           borderRadius: BorderRadius.circular(12),
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
+            splashFactory: NoSplash.splashFactory,
+            highlightColor: Colors.transparent,
             onTap: session == null
-                ? null
+                ? () => openPuLogin(context)
                 : () => Navigator.of(context).push<void>(
                     AppPageRoute(builder: (_) => PuHoursPage(session: session)),
                   ),
@@ -109,41 +100,21 @@ class _PuStudyCardState extends State<PuStudyCard> {
                                   ),
                                 ),
                               ),
-                              TextButton(
-                                onPressed: () => openPuLogin(context),
-                                style: TextButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                  ),
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
                                 ),
-                                child: const Text('去登录'),
+                                child: Text(
+                                  '去登录',
+                                  style: Theme.of(context).textTheme.labelLarge
+                                      ?.copyWith(color: palette.accent),
+                                ),
                               ),
                             ],
                           ),
                         ] else ...[
                           const SizedBox(height: 12),
                           PuHoursMetrics(hours: hours),
-                          if (recent != null) ...[
-                            const SizedBox(height: 10),
-                            Text(
-                              '最近活动　${recent.title}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: palette.titleText,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${recent.start.month}月${recent.start.day}日 ${recent.start.hour.toString().padLeft(2, '0')}:${recent.start.minute.toString().padLeft(2, '0')}${recent.address.isEmpty ? '' : '　${recent.address}'}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: palette.hint,
-                              ),
-                            ),
-                          ],
                           const SizedBox(height: 10),
                           Row(
                             children: [

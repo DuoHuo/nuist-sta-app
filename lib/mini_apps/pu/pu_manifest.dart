@@ -20,6 +20,6 @@ final puManifest = AppManifest(
   studyCard: StudyCardContribution(
     order: 60,
     builder: (_) => const PuStudyCard(),
-    onRefresh: PuController.instance.refreshAll,
+    onRefresh: PuController.instance.refreshHours,
   ),
 );
