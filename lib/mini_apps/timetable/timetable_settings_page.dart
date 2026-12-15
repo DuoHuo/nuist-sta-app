@@ -92,66 +92,6 @@ class TimetableSettingsPage extends StatelessWidget {
   static String _reminderTime(int minute) =>
       '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
 
-  Future<void> _pickNextDayTime(
-    BuildContext context,
-    TimetableController c, {
-    Future<void> Function()? onPermissionChecked,
-  }) async {
-    var saving = false;
-    String? saveError;
-    final saved = await showAppModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => SafeArea(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (saveError case final message?)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    child: TimetablePersistenceErrorText(message),
-                  ),
-                for (final minute in TimetableSettings.nextDayReminderOptions)
-                  ListTile(
-                    title: Text(_reminderTime(minute)),
-                    trailing: minute == c.settings.nextDayReminderMinute
-                        ? const Icon(Icons.check)
-                        : null,
-                    onTap: saving
-                        ? null
-                        : () async {
-                            setSheetState(() {
-                              saving = true;
-                              saveError = null;
-                            });
-                            final saved = await _saveSettingsAction(
-                              sheetContext,
-                              () => c.updateSettings(
-                                c.settingsForEditing.copyWith(
-                                  nextDayReminderMinute: minute,
-                                ),
-                              ),
-                              onError: (message) =>
-                                  setSheetState(() => saveError = message),
-                            );
-                            if (!sheetContext.mounted) return;
-                            setSheetState(() => saving = false);
-                            if (saved) Navigator.pop(sheetContext, true);
-                          },
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (saved != true || !context.mounted) return;
-    await NextDayReminderChannel.requestPermission();
-    await onPermissionChecked?.call();
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = controller ?? TimetableController.instance;
@@ -220,17 +160,26 @@ class TimetableSettingsPage extends StatelessWidget {
                         (s) => s.copyWith(nextDayWeatherTemperature: value),
                       ),
                     ),
-                  TimetableSettingsRow(
+                  TimetableSettingsChoiceRow<int>(
                     key: const Key('tt_settings_next_day_time'),
                     title: TtSettingsText.nextDayTime,
                     enabled: s.nextDayReminderEnabled,
-                    value: _reminderTime(s.nextDayReminderMinute),
-                    showChevron: true,
-                    onTap: () => _pickNextDayTime(
-                      context,
-                      c,
-                      onPermissionChecked: onPermissionChecked,
-                    ),
+                    showInlineOptions: false,
+                    options: {
+                      for (final minute
+                          in TimetableSettings.nextDayReminderOptions)
+                        minute: _reminderTime(minute),
+                    },
+                    selected: s.nextDayReminderMinute,
+                    onSelected: (minute) async {
+                      final saved = await update(
+                        (s) => s.copyWith(nextDayReminderMinute: minute),
+                      );
+                      if (saved && context.mounted) {
+                        await NextDayReminderChannel.requestPermission();
+                        await onPermissionChecked?.call();
+                      }
+                    },
                   ),
                 ];
                 return ListView(
@@ -365,13 +314,12 @@ class TimetableSettingsPage extends StatelessWidget {
 /// 设置操作保存成功后才继续关闭面板或发起权限等后续操作。
 Future<bool> _saveSettingsAction(
   BuildContext context,
-  Future<void> Function() action, {
-  ValueChanged<String>? onError,
-}) async =>
+  Future<void> Function() action,
+) async =>
     await withTimetablePersistenceFeedback(context, () async {
       await action();
       return true;
-    }, onError: onError) ==
+    }) ==
     true;
 
 /// 「恢复教务课程」：二次确认后调用 [TimetableController.restoreAllJwxt]。
@@ -719,7 +667,7 @@ class TimetableWidgetSettingsPage extends StatefulWidget {
     super.key,
     this.controller,
     this.actions,
-    this.initialSize = WidgetPinSize.wide,
+    this.initialSize = WidgetPinSize.square,
   });
 
   final TimetableController? controller;
@@ -737,7 +685,6 @@ class _TimetableWidgetSettingsPageState
     extends State<TimetableWidgetSettingsPage>
     with WidgetsBindingObserver {
   late WidgetPinSize _size = widget.initialSize;
-  bool _previewLast = false;
   bool _pinning = false;
   bool _permissionSettingsPending = false;
 
@@ -922,25 +869,6 @@ class _TimetableWidgetSettingsPageState
                       setState(() => _size = value.single),
                 ),
               ),
-              if (!week)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('有后续课程'),
-                        selected: !_previewLast,
-                        onSelected: (_) => setState(() => _previewLast = false),
-                      ),
-                      ChoiceChip(
-                        label: const Text('最后一节'),
-                        selected: _previewLast,
-                        onSelected: (_) => setState(() => _previewLast = true),
-                      ),
-                    ],
-                  ),
-                ),
               _WidgetSettingsPreview(
                 size: _size,
                 settings: week
@@ -949,7 +877,6 @@ class _TimetableWidgetSettingsPageState
                         widgetWeekWidgetOpacity: _draftWeekSurfaceOpacity,
                       )
                     : s,
-                last: _previewLast,
               ),
               pinRow,
             ],
@@ -2170,14 +2097,9 @@ class _SettingsSubpage extends StatelessWidget {
 
 /// 使用明确的示例内容演示开关效果，不读取或生成真实课程数据。
 class _WidgetSettingsPreview extends StatelessWidget {
-  const _WidgetSettingsPreview({
-    required this.settings,
-    required this.size,
-    required this.last,
-  });
+  const _WidgetSettingsPreview({required this.settings, required this.size});
   final TimetableSettings settings;
   final WidgetPinSize size;
-  final bool last;
 
   bool get square => size == WidgetPinSize.square;
 
@@ -2269,363 +2191,319 @@ class _WidgetSettingsPreview extends StatelessWidget {
     return Padding(
       key: const Key('tt_settings_widget_preview'),
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '显示效果预览 · 示例内容',
-            style: TimetableTheme.captionStyle(color: colors.labelText),
-          ),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (size == WidgetPinSize.week) {
-                return _WeekWidgetSettingsPreview(
-                  settings: settings,
-                  now: DateTime.now(),
-                );
-              }
-              final width = constraints.maxWidth
-                  .clamp(0.0, square ? 160.0 : 320.0)
-                  .toDouble();
-              final height = square ? width : 168.0;
-              final innerWidth = width - 20;
-              final timerWidth = textWidth(
-                '88:88',
-                17,
-                FontWeight.w600,
-              ).clamp(68.0, double.infinity);
-              final available =
-                  innerWidth - (square ? 12 : 28 + timerWidth + 8);
-              final minimal =
-                  scale >= 1.5 ||
-                  (!square &&
-                      !last &&
-                      count > 1 &&
-                      height <
-                          20 +
-                              16 * scale +
-                              4 +
-                              56 * scale +
-                              kWidgetBlockGapDp +
-                              kWidgetNextCourseDp);
-              final showClock =
-                  !square &&
-                  !minimal &&
-                  textWidth('18:45–20:20', 10) <= available;
-              final layout = widgetLayout(
-                remaining: last ? 0 : 3,
-                widthDp: width.round(),
-                heightDp: height.round(),
-                fontScale: scale,
-                prefs: WidgetPrefs(
-                  courseCount: count,
-                  showCount: settings.widgetShowCount,
-                ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (size == WidgetPinSize.week) {
+            return _WeekWidgetSettingsPreview(
+              settings: settings,
+              now: DateTime.now(),
+            );
+          }
+          final width = constraints.maxWidth
+              .clamp(0.0, square ? 160.0 : 320.0)
+              .toDouble();
+          final height = square ? width : 168.0;
+          final innerWidth = width - 20;
+          final timerWidth = textWidth(
+            '88:88',
+            17,
+            FontWeight.w600,
+          ).clamp(68.0, double.infinity);
+          final available = innerWidth - (square ? 12 : 28 + timerWidth + 8);
+          final minimal =
+              scale >= 1.5 ||
+              (!square &&
+                  count > 1 &&
+                  height <
+                      20 +
+                          16 * scale +
+                          4 +
+                          56 * scale +
+                          kWidgetBlockGapDp +
+                          kWidgetNextCourseDp);
+          final showClock =
+              !square && !minimal && textWidth('18:45–20:20', 10) <= available;
+          final layout = widgetLayout(
+            remaining: 3,
+            widthDp: width.round(),
+            heightDp: height.round(),
+            fontScale: scale,
+            prefs: WidgetPrefs(
+              courseCount: count,
+              showCount: settings.widgetShowCount,
+            ),
+          );
+          final follows = square ? (scale < 1.3 ? 1 : 0) : layout.rows;
+
+          Widget course(int index) {
+            final compact = index == 2;
+            final hasClock = !square && (index > 0 || showClock) && !minimal;
+            final courseTimerWidth = index == 0
+                ? timerWidth
+                : textWidth(
+                    '23:59',
+                    15,
+                    FontWeight.w500,
+                  ).clamp(64.0, double.infinity);
+            final contentWidth =
+                innerWidth -
+                (square ? 12 : 28 + (hasClock ? 8 + courseTimerWidth : 0));
+            final name = index == 0
+                ? '高等数学 A'
+                : index == 1
+                ? '大学英语'
+                : '大学物理';
+            final start = index == 0
+                ? '18:45'
+                : index == 1
+                ? '20:30'
+                : '21:20';
+            final range = index == 0 ? '18:45–20:20' : '20:30–21:20';
+            final location = index == 0 ? '示例教室 A101' : '示例教室 C102';
+            final locationText = settings.widgetShowLocation ? location : '';
+            const teacherText = '示例教师';
+            final fullDetails = [
+              locationText,
+              if (settings.widgetShowTeacher) teacherText,
+            ].where((s) => s.isNotEmpty).join(' · ');
+            var details = fullDetails;
+            if (textWidth(fullDetails, 11) > contentWidth &&
+                settings.widgetShowTeacher) {
+              final prefix = locationText.isEmpty ? '' : '$locationText · ';
+              final teacher = ellipsize(
+                teacherText,
+                11,
+                contentWidth - textWidth(prefix, 11),
               );
-              final follows = last
-                  ? 0
-                  : square
-                  ? (scale < 1.3 ? 1 : 0)
-                  : layout.rows;
-
-              Widget course(int index) {
-                final compact = index == 2;
-                final hasClock =
-                    !square && (index > 0 || showClock) && !minimal;
-                final courseTimerWidth = index == 0
-                    ? timerWidth
-                    : textWidth(
-                        '23:59',
-                        15,
-                        FontWeight.w500,
-                      ).clamp(64.0, double.infinity);
-                final contentWidth =
-                    innerWidth -
-                    (square ? 12 : 28 + (hasClock ? 8 + courseTimerWidth : 0));
-                final name = index == 0
-                    ? '高等数学 A'
-                    : index == 1
-                    ? '大学英语'
-                    : '大学物理';
-                final start = index == 0
-                    ? '18:45'
-                    : index == 1
-                    ? '20:30'
-                    : '21:20';
-                final range = index == 0 ? '18:45–20:20' : '20:30–21:20';
-                final location = index == 0 ? '示例教室 A101' : '示例教室 C102';
-                final locationText = settings.widgetShowLocation
-                    ? location
-                    : '';
-                const teacherText = '示例教师';
-                final fullDetails = [
-                  locationText,
-                  if (settings.widgetShowTeacher) teacherText,
-                ].where((s) => s.isNotEmpty).join(' · ');
-                var details = fullDetails;
-                if (textWidth(fullDetails, 11) > contentWidth &&
-                    settings.widgetShowTeacher) {
-                  final prefix = locationText.isEmpty ? '' : '$locationText · ';
-                  final teacher = ellipsize(
-                    teacherText,
-                    11,
-                    contentWidth - textWidth(prefix, 11),
-                  );
-                  details = teacher.isEmpty ? locationText : '$prefix$teacher';
-                }
-                final fullTime = settings.widgetShowPeriod && !square
-                    ? '${index == 0 ? '第9–10节' : '第11–12节'} · $range'
-                    : range;
-                var time =
-                    !minimal &&
-                        textWidth(fullTime, square ? 11 : 10) <= contentWidth
-                    ? fullTime
-                    : textWidth(range, square ? 11 : 10) <= contentWidth
-                    ? range
-                    : textWidth('$start 上课', square ? 11 : 10) <= contentWidth
-                    ? '$start 上课'
+              details = teacher.isEmpty ? locationText : '$prefix$teacher';
+            }
+            final fullTime = settings.widgetShowPeriod && !square
+                ? '${index == 0 ? '第9–10节' : '第11–12节'} · $range'
+                : range;
+            var time =
+                !minimal &&
+                    textWidth(fullTime, square ? 11 : 10) <= contentWidth
+                ? fullTime
+                : textWidth(range, square ? 11 : 10) <= contentWidth
+                ? range
+                : textWidth('$start 上课', square ? 11 : 10) <= contentWidth
+                ? '$start 上课'
+                : start;
+            if (square && index > 0) {
+              final prefix = '之后 $start';
+              final full = [
+                prefix,
+                if (settings.widgetShowLocation) 'C102',
+              ].join(' · ');
+              if (textWidth(full, 11) <= contentWidth ||
+                  !settings.widgetShowLocation) {
+                time = full;
+              } else {
+                final roomPrefix = '$prefix · ';
+                final room = ellipsize(
+                  'C102',
+                  11,
+                  contentWidth - textWidth(roomPrefix, 11),
+                );
+                time = room.isNotEmpty
+                    ? '$roomPrefix$room'
+                    : textWidth(prefix, 11) <= contentWidth
+                    ? prefix
                     : start;
-                if (square && index > 0) {
-                  final prefix = '之后 $start';
-                  final full = [
-                    prefix,
-                    if (settings.widgetShowLocation) 'C102',
-                  ].join(' · ');
-                  if (textWidth(full, 11) <= contentWidth ||
-                      !settings.widgetShowLocation) {
-                    time = full;
-                  } else {
-                    final roomPrefix = '$prefix · ';
-                    final room = ellipsize(
-                      'C102',
-                      11,
-                      contentWidth - textWidth(roomPrefix, 11),
-                    );
-                    time = room.isNotEmpty
-                        ? '$roomPrefix$room'
-                        : textWidth(prefix, 11) <= contentWidth
-                        ? prefix
-                        : start;
-                  }
-                }
+              }
+            }
 
-                return IntrinsicHeight(
-                  key: ValueKey('tt_widget_preview_course_data_$index'),
-                  child: Row(
+            return IntrinsicHeight(
+              key: ValueKey('tt_widget_preview_course_data_$index'),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  bar(index == 0 ? accent : AppPalette.of(context).success),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        label(
+                          name,
+                          square ? (index == 0 ? 16 : 12) : (compact ? 13 : 14),
+                          weight: FontWeight.w500,
+                          key: ValueKey('tt_widget_preview_course_$index'),
+                        ),
+                        if (!compact &&
+                            !minimal &&
+                            details.isNotEmpty &&
+                            (!square || index == 0)) ...[
+                          const SizedBox(height: 2),
+                          label(details, 11, color: colors.labelText),
+                        ],
+                        if (!compact) ...[
+                          const SizedBox(height: 2),
+                          label(
+                            time,
+                            square ? 11 : 10,
+                            color: colors.labelText,
+                            key: ValueKey('tt_widget_preview_time_$index'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (hasClock) ...[
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: courseTimerWidth,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (!compact)
+                            label(
+                              index == 0 ? '下课' : '上课',
+                              10,
+                              color: index == 0 ? accent : colors.labelText,
+                            ),
+                          label(
+                            index == 0 ? '20:20' : start,
+                            index == 0
+                                ? 17
+                                : compact
+                                ? 12
+                                : 15,
+                            color: index == 0 ? accent : colors.titleText,
+                            weight: FontWeight.w500,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          }
+
+          Widget block(int index) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: square ? colors.surface : colors.chipBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Padding(
+              padding: square
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Align(
+                heightFactor: index == 0 && (square || follows == 0) ? 1 : null,
+                alignment: index == 0 && follows == 0
+                    ? Alignment.topLeft
+                    : Alignment.centerLeft,
+                child: course(index),
+              ),
+            ),
+          );
+
+          final mainArea = Align(
+            key: const Key('tt_widget_preview_main_area'),
+            heightFactor: square || follows == 0 ? 1 : null,
+            alignment: follows == 0 ? Alignment.topLeft : Alignment.centerLeft,
+            child: block(0),
+          );
+
+          return Center(
+            child: SizedBox(
+              key: Key(
+                square ? 'tt_widget_preview_2x2' : 'tt_widget_preview_4x2',
+              ),
+              width: width,
+              height: height,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: colors.divider),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      bar(index == 0 ? accent : AppPalette.of(context).success),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            label(
-                              name,
-                              square
-                                  ? (index == 0 ? 16 : 12)
-                                  : (compact ? 13 : 14),
-                              weight: FontWeight.w500,
-                              key: ValueKey('tt_widget_preview_course_$index'),
-                            ),
-                            if (!compact &&
-                                !minimal &&
-                                details.isNotEmpty &&
-                                (!square || index == 0)) ...[
-                              const SizedBox(height: 2),
-                              label(details, 11, color: colors.labelText),
-                            ],
-                            if (!compact) ...[
-                              const SizedBox(height: 2),
-                              label(
-                                time,
-                                square ? 11 : 10,
-                                color: colors.labelText,
-                                key: ValueKey('tt_widget_preview_time_$index'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                      if (hasClock) ...[
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: courseTimerWidth,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.end,
+                      if (!minimal) ...[
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 16),
+                          child: Row(
+                            crossAxisAlignment: square
+                                ? CrossAxisAlignment.baseline
+                                : CrossAxisAlignment.center,
+                            textBaseline: TextBaseline.alphabetic,
                             children: [
-                              if (!compact)
-                                label(
-                                  index == 0 ? '下课' : '上课',
-                                  10,
-                                  color: index == 0 ? accent : colors.labelText,
+                              Expanded(
+                                child: label(
+                                  square ? '我的课表' : '今日课表',
+                                  square ? 11 : 12,
+                                  color: colors.labelText,
+                                  key: const Key(
+                                    'tt_widget_preview_header_title',
+                                  ),
                                 ),
+                              ),
+                              if (!square &&
+                                  settings.widgetShowCount &&
+                                  3 - follows > 0) ...[
+                                const SizedBox(width: 8),
+                                label('+${3 - follows}', 12, color: accent),
+                              ],
+                              const SizedBox(width: 8),
                               label(
-                                index == 0 ? '20:20' : start,
-                                index == 0
-                                    ? 17
-                                    : compact
-                                    ? 12
-                                    : 15,
-                                color: index == 0 ? accent : colors.titleText,
-                                weight: FontWeight.w500,
+                                '10/28',
+                                square ? 10 : 11,
+                                color: colors.labelText,
+                                key: const Key('tt_widget_preview_header_date'),
+                              ),
+                              const SizedBox(width: 3),
+                              label(
+                                '周三',
+                                square ? 10 : 11,
+                                color: colors.accent,
+                                key: const Key('tt_widget_preview_weekday'),
                               ),
                             ],
                           ),
                         ),
+                        const SizedBox(height: 4),
                       ],
+                      if (square && follows > 0) const Spacer(),
+                      if (!square && follows > 0)
+                        Expanded(child: mainArea)
+                      else
+                        mainArea,
+                      if (follows > 0) ...[
+                        const SizedBox(height: 5),
+                        if (square)
+                          SizedBox(
+                            key: const Key('tt_widget_preview_after_area'),
+                            height: 42,
+                            child: block(1),
+                          )
+                        else
+                          Expanded(
+                            child: SizedBox(
+                              key: const Key('tt_widget_preview_after_area'),
+                              child: block(1),
+                            ),
+                          ),
+                        if (follows > 1) ...[
+                          const SizedBox(height: 5),
+                          SizedBox(height: 24 * scale, child: block(2)),
+                        ],
+                      ],
+                      if (square || follows == 0) const Spacer(),
                     ],
                   ),
-                );
-              }
-
-              Widget block(int index) => DecoratedBox(
-                decoration: BoxDecoration(
-                  color: square ? colors.surface : colors.chipBg,
-                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Padding(
-                  padding: square
-                      ? EdgeInsets.zero
-                      : const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  child: Align(
-                    heightFactor: index == 0 && (square || follows == 0)
-                        ? 1
-                        : null,
-                    alignment: index == 0 && follows == 0
-                        ? Alignment.topLeft
-                        : Alignment.centerLeft,
-                    child: course(index),
-                  ),
-                ),
-              );
-
-              final mainArea = Align(
-                key: const Key('tt_widget_preview_main_area'),
-                heightFactor: square || follows == 0 ? 1 : null,
-                alignment: follows == 0
-                    ? Alignment.topLeft
-                    : Alignment.centerLeft,
-                child: block(0),
-              );
-
-              return Center(
-                child: SizedBox(
-                  key: Key(
-                    square ? 'tt_widget_preview_2x2' : 'tt_widget_preview_4x2',
-                  ),
-                  width: width,
-                  height: height,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: colors.divider),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (!minimal) ...[
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 16),
-                              child: Row(
-                                crossAxisAlignment: square
-                                    ? CrossAxisAlignment.baseline
-                                    : CrossAxisAlignment.center,
-                                textBaseline: TextBaseline.alphabetic,
-                                children: [
-                                  Expanded(
-                                    child: label(
-                                      square ? '我的课表' : '今日课表',
-                                      square ? 11 : 12,
-                                      color: colors.labelText,
-                                      key: const Key(
-                                        'tt_widget_preview_header_title',
-                                      ),
-                                    ),
-                                  ),
-                                  if (!square &&
-                                      settings.widgetShowCount &&
-                                      !last &&
-                                      3 - follows > 0) ...[
-                                    const SizedBox(width: 8),
-                                    label('+${3 - follows}', 12, color: accent),
-                                  ],
-                                  const SizedBox(width: 8),
-                                  label(
-                                    '10/28',
-                                    square ? 10 : 11,
-                                    color: colors.labelText,
-                                    key: const Key(
-                                      'tt_widget_preview_header_date',
-                                    ),
-                                  ),
-                                  const SizedBox(width: 3),
-                                  label(
-                                    '周三',
-                                    square ? 10 : 11,
-                                    color: colors.accent,
-                                    key: const Key('tt_widget_preview_weekday'),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                          ],
-                          if (square && follows > 0) const Spacer(),
-                          if (!square && follows > 0)
-                            Expanded(child: mainArea)
-                          else
-                            mainArea,
-                          if (follows > 0) ...[
-                            const SizedBox(height: 5),
-                            if (square)
-                              SizedBox(
-                                key: const Key('tt_widget_preview_after_area'),
-                                height: 42,
-                                child: block(1),
-                              )
-                            else
-                              Expanded(
-                                child: SizedBox(
-                                  key: const Key(
-                                    'tt_widget_preview_after_area',
-                                  ),
-                                  child: block(1),
-                                ),
-                              ),
-                            if (follows > 1) ...[
-                              const SizedBox(height: 5),
-                              SizedBox(height: 24 * scale, child: block(2)),
-                            ],
-                          ],
-                          if (square || follows == 0) const Spacer(),
-                          if (last) ...[
-                            const SizedBox(height: 4),
-                            Padding(
-                              padding: EdgeInsets.only(left: square ? 0 : 8),
-                              child: label(
-                                '今天最后一节',
-                                10,
-                                color: colors.labelText,
-                                key: const Key('tt_widget_preview_last'),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }

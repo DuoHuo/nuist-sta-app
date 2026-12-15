@@ -315,25 +315,22 @@ void main() {
     await tester.tap(find.byKey(const Key('tt_settings_widget_entry')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('tt_widget_preview_4x2')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('tt_settings_widgetShowPeriod')));
-    await settleIo(tester);
-    expect(_c.settings.widgetShowPeriod, isFalse);
-
-    await tester.tap(find.text('2×2 日课表'));
-    await tester.pumpAndSettle();
     expect(find.byKey(const Key('tt_widget_preview_2x2')), findsOneWidget);
-    expect(
-      find.byKey(const Key('tt_settings_widgetCourseCount')),
-      findsNothing,
-    );
+    expect(find.text('大学英语'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('tt_settings_widget_pin')));
     await tester.pumpAndSettle();
     expect(find.text('添加「当前/下一节」'), findsOneWidget);
     await tester.drag(find.byType(BottomSheet), const Offset(0, 700));
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsNothing);
+
+    await tester.tap(find.text('4×2 日课表'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('tt_widget_preview_4x2')), findsOneWidget);
+    expect(find.text('大学英语'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tt_settings_widgetShowPeriod')));
+    await settleIo(tester);
+    expect(_c.settings.widgetShowPeriod, isFalse);
 
     // 重置树回到设置页进入保活引导页
     await tester.pumpWidget(const SizedBox.shrink());
@@ -381,7 +378,7 @@ void main() {
     expect(find.text(_saveError), findsOneWidget);
     expect(_c.settings.reminderEnabled, isFalse);
 
-    // 次日提醒时间保存失败保弹窗，存储恢复后重试成功才申请权限
+    // 次日提醒时间保存失败保留原值，重新打开菜单重试成功才申请权限。
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     TimetableStore.debugDirectory = blocked;
@@ -396,30 +393,31 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final timeRow = find.byKey(const Key('tt_settings_next_day_time'));
     await tester.scrollUntilVisible(
-      find.byKey(const Key('tt_settings_next_day_time')),
+      timeRow,
       240,
       scrollable: find.byType(Scrollable).last,
     );
-    await tester.ensureVisible(
-      find.byKey(const Key('tt_settings_next_day_time')),
-    );
+    await tester.ensureVisible(timeRow);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('tt_settings_next_day_time')));
+    await tester.tap(timeRow);
     await tester.pumpAndSettle();
     await tester.tap(find.text('21:00'));
+    await tester.pumpAndSettle();
     await settleIo(tester);
+    expect(find.text(_saveError), findsOneWidget);
     expect(
-      find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.text(_saveError),
-      ),
+      find.descendant(of: timeRow, matching: find.text('22:00')),
       findsOneWidget,
     );
     expect(permissionRequests, 0);
 
     TimetableStore.debugDirectory = tmp;
+    await tester.tap(timeRow);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('21:00'));
+    await tester.pumpAndSettle();
     await settleIo(tester);
     expect(_c.settings.nextDayReminderMinute, 21 * 60);
     expect(permissionRequests, 1);

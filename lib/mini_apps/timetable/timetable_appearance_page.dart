@@ -352,6 +352,104 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                           ),
                           children: [
                             TimetableSettingsGroup(
+                              key: const Key('tt_appearance_group_week'),
+                              title: '周视图',
+                              children: [
+                                Builder(
+                                  builder: (rowContext) => TimetableSettingsRow(
+                                    key: const Key('tt_settings_week_start'),
+                                    title: '一周起始',
+                                    value: s.weekStartsOnMonday ? '周一' : '周日',
+                                    showChevron: true,
+                                    onTap: () => _pickWeekStart(rowContext),
+                                  ),
+                                ),
+                                TimetableSettingsSwitchRow(
+                                  key: const Key('tt_settings_saturday'),
+                                  title: '显示周六',
+                                  value: s.showSaturday,
+                                  onChanged: (v) => _update(
+                                    (x) => x.copyWith(showSaturday: v),
+                                  ),
+                                ),
+                                TimetableSettingsSwitchRow(
+                                  key: const Key('tt_settings_sunday'),
+                                  title: '显示周日',
+                                  value: s.showSunday,
+                                  onChanged: (v) =>
+                                      _update((x) => x.copyWith(showSunday: v)),
+                                ),
+                              ],
+                            ),
+                            TimetableSettingsGroup(
+                              key: const Key('tt_settings_group_exam'),
+                              title: '考试',
+                              children: [
+                                TimetableSettingsSwitchRow(
+                                  key: const Key('tt_settings_show_exams'),
+                                  title: '显示考试',
+                                  value: s.showExams,
+                                  onChanged: (v) =>
+                                      _update((x) => x.copyWith(showExams: v)),
+                                ),
+                                TimetableSettingsRow(
+                                  key: const Key('tt_settings_exam_color'),
+                                  title: '考试颜色',
+                                  onTap: () => _pickExamColor(context),
+                                  showChevron: true,
+                                  trailing: ExcludeSemantics(
+                                    child: Container(
+                                      key: const Key(
+                                        'tt_settings_exam_color_swatch',
+                                      ),
+                                      width: 18,
+                                      height: 18,
+                                      decoration: BoxDecoration(
+                                        color: TimetableTheme.examCellBg(
+                                          Color(s.examColor),
+                                          dark: colors.isDark,
+                                        ),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(
+                                          color: colors.divider,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            TimetableSettingsGroup(
+                              key: const Key('tt_appearance_group_cell_info'),
+                              title: '格子信息',
+                              children: [
+                                TimetableSettingsSwitchRow(
+                                  key: const Key('tt_settings_show_location'),
+                                  title: '显示地点',
+                                  value: s.showLocation,
+                                  onChanged: (v) => _update(
+                                    (x) => x.copyWith(showLocation: v),
+                                  ),
+                                ),
+                                TimetableSettingsSwitchRow(
+                                  key: const Key('tt_settings_show_teacher'),
+                                  title: '显示教师',
+                                  value: s.showTeacher,
+                                  onChanged: (v) => _update(
+                                    (x) => x.copyWith(showTeacher: v),
+                                  ),
+                                ),
+                                TimetableSettingsSwitchRow(
+                                  key: const Key('tt_settings_non_current'),
+                                  title: '显示非本周课',
+                                  value: s.showNonCurrentWeek,
+                                  onChanged: (v) => _update(
+                                    (x) => x.copyWith(showNonCurrentWeek: v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            TimetableSettingsGroup(
                               key: const Key('tt_appearance_group'),
                               title: '外观',
                               children: [
@@ -604,104 +702,6 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                                   selected: s.fontScale,
                                   onSelected: (v) =>
                                       _update((x) => x.copyWith(fontScale: v)),
-                                ),
-                              ],
-                            ),
-                            TimetableSettingsGroup(
-                              key: const Key('tt_appearance_group_week'),
-                              title: '周视图',
-                              children: [
-                                Builder(
-                                  builder: (rowContext) => TimetableSettingsRow(
-                                    key: const Key('tt_settings_week_start'),
-                                    title: '一周起始',
-                                    value: s.weekStartsOnMonday ? '周一' : '周日',
-                                    showChevron: true,
-                                    onTap: () => _pickWeekStart(rowContext),
-                                  ),
-                                ),
-                                TimetableSettingsSwitchRow(
-                                  key: const Key('tt_settings_saturday'),
-                                  title: '显示周六',
-                                  value: s.showSaturday,
-                                  onChanged: (v) => _update(
-                                    (x) => x.copyWith(showSaturday: v),
-                                  ),
-                                ),
-                                TimetableSettingsSwitchRow(
-                                  key: const Key('tt_settings_sunday'),
-                                  title: '显示周日',
-                                  value: s.showSunday,
-                                  onChanged: (v) =>
-                                      _update((x) => x.copyWith(showSunday: v)),
-                                ),
-                              ],
-                            ),
-                            TimetableSettingsGroup(
-                              key: const Key('tt_settings_group_exam'),
-                              title: '考试',
-                              children: [
-                                TimetableSettingsSwitchRow(
-                                  key: const Key('tt_settings_show_exams'),
-                                  title: '显示考试',
-                                  value: s.showExams,
-                                  onChanged: (v) =>
-                                      _update((x) => x.copyWith(showExams: v)),
-                                ),
-                                TimetableSettingsRow(
-                                  key: const Key('tt_settings_exam_color'),
-                                  title: '考试颜色',
-                                  onTap: () => _pickExamColor(context),
-                                  showChevron: true,
-                                  trailing: ExcludeSemantics(
-                                    child: Container(
-                                      key: const Key(
-                                        'tt_settings_exam_color_swatch',
-                                      ),
-                                      width: 18,
-                                      height: 18,
-                                      decoration: BoxDecoration(
-                                        color: TimetableTheme.examCellBg(
-                                          Color(s.examColor),
-                                          dark: colors.isDark,
-                                        ),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(
-                                          color: colors.divider,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            TimetableSettingsGroup(
-                              key: const Key('tt_appearance_group_cell_info'),
-                              title: '格子信息',
-                              children: [
-                                TimetableSettingsSwitchRow(
-                                  key: const Key('tt_settings_show_location'),
-                                  title: '显示地点',
-                                  value: s.showLocation,
-                                  onChanged: (v) => _update(
-                                    (x) => x.copyWith(showLocation: v),
-                                  ),
-                                ),
-                                TimetableSettingsSwitchRow(
-                                  key: const Key('tt_settings_show_teacher'),
-                                  title: '显示教师',
-                                  value: s.showTeacher,
-                                  onChanged: (v) => _update(
-                                    (x) => x.copyWith(showTeacher: v),
-                                  ),
-                                ),
-                                TimetableSettingsSwitchRow(
-                                  key: const Key('tt_settings_non_current'),
-                                  title: '显示非本周课',
-                                  value: s.showNonCurrentWeek,
-                                  onChanged: (v) => _update(
-                                    (x) => x.copyWith(showNonCurrentWeek: v),
-                                  ),
                                 ),
                               ],
                             ),
