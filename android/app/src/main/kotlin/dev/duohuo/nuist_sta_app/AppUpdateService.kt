@@ -214,7 +214,7 @@ class AppUpdateService : Service() {
                                     lastSave = now
                                 }
                                 AppUpdateStore.update(token, "downloading", count, nextEtag = etag, save = save)
-                                updateNotification(token, "正在下载")
+                                updateNotification(token, DOWNLOADING)
                                 lastEvent = now
                             }
                             if (now - lastCheck >= 30000) {
@@ -332,25 +332,39 @@ class AppUpdateService : Service() {
             createChannel(context)
             try {
                 context.getSystemService(NotificationManager::class.java)
-                    ?.notify(NOTIFICATION_ID, notification(context, "下载完成，点击安装", false))
+                    ?.notify(NOTIFICATION_ID, notification(context, "$READY，点击安装", false))
             } catch (_: SecurityException) { }
         }
 
-        private fun notification(context: Context, text: String, ongoing: Boolean): Notification {
+        private const val DOWNLOADING = "正在下载"
+        private const val READY = "下载完成"
+
+        /** 预览只提供展示进度，不连接下载任务或挂载操作。 */
+        internal fun preview(context: Context, downloading: Boolean): Notification {
+            createChannel(context)
+            return notification(context, if (downloading) DOWNLOADING else READY, downloading, preview = true)
+        }
+
+        private fun notification(context: Context, text: String, ongoing: Boolean, preview: Boolean = false): Notification {
+            val builder = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(AppIconStore.currentIconResId(context))
+                .setContentTitle("应用更新").setContentText(text)
+                .setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_PROGRESS)
+                .setOngoing(ongoing && !preview).setAutoCancel(!ongoing)
+            if (ongoing) {
+                val size = if (preview) 100L else AppUpdateStore.release?.size ?: 0L
+                val bytes = if (preview) 60L else AppUpdateStore.bytes
+                val percent = if (size > 0) ((bytes * 100) / size).toInt().coerceIn(0, 100) else 0
+                builder.setProgress(100, percent, !preview && AppUpdateStore.status != "downloading")
+            }
+            if (preview) return builder.build()
             val open = Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN, true)
                 .setAction("nuist.app_update.OPEN")
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val view = PendingIntent.getActivity(context, NOTIFICATION_ID, open,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val builder = Notification.Builder(context, CHANNEL_ID)
-            builder.setSmallIcon(AppIconStore.currentIconResId(context))
-                .setContentTitle("应用更新").setContentText(text).setContentIntent(view)
-                .setOnlyAlertOnce(true).setOngoing(ongoing).setAutoCancel(!ongoing)
-                .setCategory(Notification.CATEGORY_PROGRESS)
+            builder.setContentIntent(view)
             if (ongoing) {
-                val size = AppUpdateStore.release?.size ?: 0
-                val percent = if (size > 0) ((AppUpdateStore.bytes * 100) / size).toInt().coerceIn(0, 100) else 0
-                builder.setProgress(100, percent, AppUpdateStore.status != "downloading")
                 val cancel = Intent(context, AppUpdateActionReceiver::class.java)
                     .putExtra(EXTRA_TOKEN, AppUpdateStore.token).setAction("nuist.app_update.CANCEL")
                 val action = PendingIntent.getBroadcast(context, NOTIFICATION_ID, cancel,

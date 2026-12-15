@@ -24,6 +24,12 @@ class PuStore {
     }
   }
 
+  /// 将当前登录态写入本机，活动缓存单独维护。
+  static Future<void> saveSession(PuSession session) => _storage.write(
+    key: _key,
+    value: jsonEncode({'token': session.token, 'sid': session.schoolId}),
+  );
+
   /// 读取活动和学时缓存。
   static Future<String?> readCache() async {
     try {
@@ -41,10 +47,7 @@ class PuStore {
       final temp = File('${file.path}.tmp');
       await temp.writeAsString(payload, flush: true);
       await temp.rename(file.path);
-      await _storage.write(
-        key: _key,
-        value: jsonEncode({'token': session.token, 'sid': session.schoolId}),
-      );
+      await saveSession(session);
     } catch (_) {
       return;
     }

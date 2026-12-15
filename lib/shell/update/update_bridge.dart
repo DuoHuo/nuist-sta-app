@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../../core/debug/debug_environment.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/diagnostic_error.dart';
 import 'update_models.dart';
@@ -25,22 +26,29 @@ class AppUpdateBridge implements UpdateDownloadBridge {
     : _channel = channel ?? const MethodChannel('nuist/app_update'),
       _events = events ?? const EventChannel('nuist/app_update/events');
 
-  static final instance = AppUpdateBridge();
-  final MethodChannel _channel;
-  final EventChannel _events;
+  // 调试更新只通过 HTTP 检查版本，原生任务和通知点击均不接入。
+  AppUpdateBridge._disabled() : _channel = null, _events = null;
+
+  static final instance = DebugModule.updates.mocked
+      ? AppUpdateBridge._disabled()
+      : AppUpdateBridge();
+  final MethodChannel? _channel;
+  final EventChannel? _events;
   Stream<UpdateTask>? _states;
 
   @override
-  Stream<UpdateTask> get states => _states ??= _events
-      .receiveBroadcastStream()
-      .where((value) {
-        if (value is Map && value['type'] == 'http_diagnostic') {
-          unawaited(_recordDiagnostic(value));
-          return false;
-        }
-        return true;
-      })
-      .map(UpdateTask.fromJson);
+  Stream<UpdateTask> get states => _states ??=
+      _events
+          ?.receiveBroadcastStream()
+          .where((value) {
+            if (value is Map && value['type'] == 'http_diagnostic') {
+              unawaited(_recordDiagnostic(value));
+              return false;
+            }
+            return true;
+          })
+          .map(UpdateTask.fromJson) ??
+      const Stream.empty();
 
   Future<void> _recordDiagnostic(Map value) async {
     const scope = 'shell.update.native';
@@ -95,7 +103,9 @@ class AppUpdateBridge implements UpdateDownloadBridge {
   }
 
   Future<UpdateTask> _state(String method, [Object? args]) async =>
-      UpdateTask.fromJson(await _channel.invokeMethod<Object?>(method, args));
+      _channel == null
+      ? const UpdateTask()
+      : UpdateTask.fromJson(await _channel.invokeMethod<Object?>(method, args));
 
   @override
   Future<UpdateTask> getState() => _state('getState');
@@ -122,17 +132,17 @@ class AppUpdateBridge implements UpdateDownloadBridge {
 
   @override
   Future<void> openInstallSettings() async {
-    await _channel.invokeMethod<Object?>('openInstallSettings');
+    await _channel?.invokeMethod<Object?>('openInstallSettings');
   }
 
   @override
   Future<void> requestNotificationPermission() async {
-    await _channel.invokeMethod<Object?>('requestNotificationPermission');
+    await _channel?.invokeMethod<Object?>('requestNotificationPermission');
   }
 
   /// 通知请求打开更新详情，不携带页面地址。
   void setOpenHandler(void Function()? handler) {
-    _channel.setMethodCallHandler(
+    _channel?.setMethodCallHandler(
       handler == null
           ? null
           : (call) async {
@@ -145,5 +155,5 @@ class AppUpdateBridge implements UpdateDownloadBridge {
 
   /// 冷启动通知请求只消费一次。
   Future<bool> takeLaunchRequest() async =>
-      await _channel.invokeMethod<bool>('takeLaunchRequest') ?? false;
+      await _channel?.invokeMethod<bool>('takeLaunchRequest') ?? false;
 }

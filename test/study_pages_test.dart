@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show HttpClientAdapter;
+import 'package:nuist_sta_app/core/debug/debug_server_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -8,6 +10,7 @@ import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/app_select.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
+import 'package:nuist_sta_app/core/debug/debug_environment.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_controller.dart';
@@ -50,6 +53,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 800);
     addTearDown(tester.view.reset);
+    DebugEnvironment.configureForTesting(
+      const DebugSettings(sources: {DebugModule.pu: DebugMode.server}),
+      client: DebugServerClient.forTesting(HttpClientAdapter()..close()),
+    );
+    addTearDown(DebugEnvironment.resetForTesting);
     final controller = PuController.instance;
     controller.session.value = const PuSession('test-token', '223825283317760');
     controller.hours.value = PuHours.fromJson({

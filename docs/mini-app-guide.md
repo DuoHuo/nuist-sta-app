@@ -124,6 +124,11 @@ const demoWebManifest = AppManifest(
 
 `order` 越小越靠前（现有五张卡依次为 10、20、30、40、50），同值按 `id` 排序。卡片挂载时自行调用 Controller 的 `ensureStarted()`；下拉刷新由壳并发调用全部 `onRefresh`，单项报错不会影响其他卡片。
 
+## 网络出口
+
+- 在核心网络层登记模块与接口。校园公开接口用 `vpnDio`，门户请求用 `PortalSession`，自有服务用 `createOwnedApiDio`。其他已批准的直连业务使用专用工厂。小程序内禁止新建裸 Dio 或 HttpClient。
+- 在独立调试服务实现合成响应。真实与模拟走同一业务解析、缓存和刷新流程。验证全局选择、模块覆盖、共用缓存与错误场景。
+
 ## 使用统一门户登录态
 
 小程序用 `await PortalIdentity.isBound()` 判断绑定，用 `await PortalIdentity.studentId()` 获取学号，不直接读取 `PasskeyStore`。

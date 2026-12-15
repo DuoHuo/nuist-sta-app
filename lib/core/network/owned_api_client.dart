@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 
 import '../config/api_endpoints.dart';
+import '../debug/debug_environment.dart';
+import 'mock_transport.dart';
 import '../logging/app_log.dart';
 import '../logging/http_diagnostics.dart';
 import 'client_metadata.dart';
@@ -14,10 +16,16 @@ bool isOwnedApiUri(Uri uri) =>
     uri.port == _ownedOrigin.port &&
     uri.userInfo.isEmpty;
 
+/// 当前网络出口是否提供 WakeUp 示例口令。
+bool get providesWakeupExample =>
+    DebugModule.timetableShare.mocked &&
+    DebugEnvironment.configured &&
+    DebugEnvironment.startupError == null;
+
 /// 创建自有服务专用客户端，不复用门户会话。
 ///
 /// 调用者负责关闭所创建的客户端。统一追加元数据，不清理调用方的其他请求头。
-/// 初始请求只允许访问自有服务，重定向遵循 Dio 默认行为及调用方配置。
+/// 初始请求只允许访问自有服务。模拟模式在加载元数据与采集请求正文前接管。
 Dio createOwnedApiDio({
   BaseOptions? options,
   Future<ClientMetadata> Function()? metadataProvider,
@@ -37,11 +45,17 @@ Dio createOwnedApiDio({
         if (!isOwnedApiUri(request.uri)) {
           handler.reject(
             DioException(
-              requestOptions: request,
+              requestOptions: DebugEnvironment.enabled
+                  ? RequestOptions()
+                  : request,
               type: DioExceptionType.unknown,
               error: StateError('自有服务客户端不允许访问此地址'),
             ),
           );
+          return;
+        }
+        if (DebugEnvironment.enabled &&
+            handleDebugOwnedRequest(request, handler)) {
           return;
         }
         try {

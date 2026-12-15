@@ -15,6 +15,11 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 
+// 由具体构建类型的 Application 选择是否提供额外通道。
+internal interface ActivityChannels {
+    fun attach(activity: MainActivity, engine: FlutterEngine)
+}
+
 class MainActivity : FlutterActivity() {
     private var permissionResult: MethodChannel.Result? = null
     private var permissionRequestInFlight = false
@@ -103,6 +108,7 @@ class MainActivity : FlutterActivity() {
         // 旧版 WidgetPin 动态快捷方式覆盖安装后会残留（id=add_timetable_widget，文案「添加小组件」）。
         clearLegacyShortcuts()
         super.configureFlutterEngine(flutterEngine)
+        (application as? ActivityChannels)?.attach(this, flutterEngine)
         // 串行后台队列只接收 Dart 已清洗的摘要，避免 Logcat 切片输出占用 UI 线程。
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, "nuist/pu_site").setMethodCallHandler { call, result ->

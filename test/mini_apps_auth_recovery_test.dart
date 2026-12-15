@@ -9,6 +9,8 @@ import 'package:nuist_sta_app/core/auth/cas_session.dart';
 import 'package:nuist_sta_app/core/auth/portal_cookie_store.dart';
 import 'package:nuist_sta_app/core/auth/session_executor.dart';
 import 'package:nuist_sta_app/core/config/campus_config.dart';
+import 'package:nuist_sta_app/core/debug/debug_environment.dart';
+import 'package:nuist_sta_app/core/debug/debug_server_client.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/logging/diagnostic_error.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_api.dart';
@@ -60,7 +62,7 @@ class _Harness {
     this.firstContentType,
     this.fitnessPages = const [],
   }) {
-    dio.httpClientAdapter = _Adapter(this);
+    dio.httpClientAdapter = _Adapter(response);
     final transport = CampusTransport.authenticated(
       dio: dio,
       cookieStore: cookies,
@@ -317,14 +319,14 @@ class _Harness {
 }
 
 class _Adapter implements HttpClientAdapter {
-  _Adapter(this.harness);
-  final _Harness harness;
+  _Adapter(this.respond);
+  final FutureOr<ResponseBody> Function(RequestOptions) respond;
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
     Stream<List<int>>? requestStream,
     Future<void>? cancelFuture,
-  ) async => harness.response(options);
+  ) async => respond(options);
   @override
   void close({bool force = false}) {}
 }
@@ -458,6 +460,35 @@ void main() {
           },
         ),
       ];
+  test('清除会话取消进行中的模拟请求，不访问校园服务', () async {
+    final campus = _Harness('', 500);
+    addTearDown(() => campus.dio.close(force: true));
+    StudentInfoApi.debugExecutor = campus.executor;
+    final started = Completer<RequestOptions>();
+    final pending = Completer<ResponseBody>();
+    final adapter = _Adapter((options) {
+      started.complete(options);
+      return pending.future;
+    });
+    DebugEnvironment.configureForTesting(
+      const DebugSettings(sources: {DebugModule.studentInfo: DebugMode.server}),
+      client: DebugServerClient.forTesting(adapter),
+    );
+    addTearDown(DebugEnvironment.resetForTesting);
+    final result = expectLater(
+      StudentInfoApi.fetch(),
+      throwsA(isA<DiagnosticException>()),
+    );
+    final request = await started.future;
+    expect(request.uri.host, 'debug.test');
+    expect(request.uri.hasQuery, isFalse);
+    campus.executor.clear();
+    expect(request.cancelToken!.isCancelled, isTrue);
+    pending.complete(ResponseBody.fromString('{}', 200));
+    await result;
+    expect(campus.logins, 0);
+  });
+
   for (final scenario in cases.skip(2).take(3)) {
     test('${scenario.$1}空响应统一重登恢复', () async {
       final h = _Harness(scenario.$2, 200);

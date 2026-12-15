@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 import 'core/app_info.dart';
 import 'core/app_snack_bar.dart';
 import 'core/auth/student_academic_info.dart';
+import 'core/debug/debug_environment.dart';
 import 'core/logging/app_log.dart';
 import 'core/network/vpn_gateway.dart';
 import 'core/navigation/app_page.dart';
@@ -476,6 +477,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
       ]),
       builder: (context, _) => MaterialApp.router(
         title: kAppName,
+        debugShowCheckedModeBanner: !DebugEnvironment.enabled,
         scaffoldMessengerKey: _messengerKey,
         theme: appLightTheme(
           predictiveBack: AppPredictiveBack.instance.value,
@@ -492,7 +494,15 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
         builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: AppSystemBars.of(context),
           child: TimetableLifecycleScope(
-            child: child ?? const SizedBox.shrink(),
+            child: DebugEnvironment.enabled
+                ? Banner(
+                    message: DebugEnvironment.startupError != null
+                        ? (DebugEnvironment.mixed ? '混合·离线' : '未连接')
+                        : (DebugEnvironment.mixed ? '混合' : 'SERVER'),
+                    location: BannerLocation.topEnd,
+                    child: child ?? const SizedBox.shrink(),
+                  )
+                : child ?? const SizedBox.shrink(),
           ),
         ),
       ),

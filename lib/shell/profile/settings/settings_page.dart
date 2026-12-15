@@ -148,9 +148,22 @@ class SettingsPage extends StatelessWidget {
           ],
           const _SectionTitle('隐私'),
           const _PrivacyConsentEntry(),
+          if (kDebugMode) ...[
+            const _SectionTitle('开发者选项'),
+            _SettingsCard(
+              children: [
+                MiuixArrowPreference(
+                  title: '调试环境',
+                  summary: '数据来源、故障场景与测试通知',
+                  insideMargin: _settingsRowMargin,
+                  onClick: () => AppNavigation.push(context, '/settings/debug'),
+                ),
+              ],
+            ),
+          ],
           ValueListenableBuilder<bool>(
             valueListenable: AppLog.diagnosticsVisible,
-            builder: (context, visible, _) => visible
+            builder: (context, visible, _) => kDebugMode || visible
                 ? const _DiagnosticLogSection()
                 : const SizedBox.shrink(),
           ),

@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
 
 /** 明日课表专用本地调度，不涉及课前提醒，也不在后台访问网络或凭据。 */
 object NextDayReminder {
-    private const val CHANNEL_ID = "timetable_next_day"
+    internal const val CHANNEL_ID = "timetable_next_day"
     private const val NOTIFICATION_ID = 2200
     private const val ALARM_REQUEST = 2201
     private const val PREFS = "timetable_next_day"
@@ -115,29 +115,34 @@ object NextDayReminder {
         ).apply { description = "每晚推送次日课程安排" })
     }
 
-    private fun notifyToday(context: Context, now: Calendar, diagnostics: MutableList<Map<String, Any?>>) {
+    /** 手动选择有课或无课时只发送匹配的今日计划，不消耗晚间定时提醒。 */
+    internal fun notifyToday(
+        context: Context, now: Calendar, diagnostics: MutableList<Map<String, Any?>>,
+        requestedCourses: Boolean? = null,
+    ): Boolean {
+        val scheduled = requestedCourses == null
         val stored = prefs(context)
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(now.time)
-        if (stored.getString("lastEveNotifyDate", null) == day) return
+        if (scheduled && stored.getString("lastEveNotifyDate", null) == day) return false
         val payload = try {
             JSONObject(stored.getString("payloads", "{}") ?: "{}").optJSONObject(day)
         } catch (error: Exception) {
             diagnostics.add(notifyFailureDetails(error, "next_day.decode") + ("reason_code" to "reminder_cache_invalid_json"))
             null
-        } ?: return
+        } ?: return false
+        val courseTitle = payload.optString("title")
+        if (!scheduled) {
+            val hasCourses = !courseTitle.contains("没课") && courseTitle != "明天有 PU 活动"
+            if (hasCourses != requestedCourses) return false
+            createChannel(context)
+        }
         val manager = NotificationManagerCompat.from(context)
-        if (!manager.areNotificationsEnabled()) return
+        if (!manager.areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        ) return false
         val system = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (system.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return
-        val open = NotifyStore.launchIntent(context, "/apps/timetable?focus=tomorrow")
-        val contentIntent = PendingIntent.getActivity(
-            context, NOTIFICATION_ID, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val courseTitle = payload.optString("title")
+        if (system.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 1) }
         val weather = weatherForDate(
             context, SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(tomorrow.time),
@@ -145,7 +150,28 @@ object NextDayReminder {
         )
         val title = listOfNotNull(courseTitle, weather).joinToString(" · ")
         val body = payload.optString("body")
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = notification(context, title, body)
+        // 先持久化去重标记；进程在 notify 后被杀也不会再弹一次。
+        if (scheduled && !stored.edit().putString("lastEveNotifyDate", day).commit()) return false
+        try {
+            manager.notify(NOTIFICATION_ID, notification)
+            return true
+        } catch (error: SecurityException) {
+            diagnostics.add(notifyFailureDetails(error, "next_day.notify") + ("reason_code" to "notification_permission_revoked"))
+            // 恰在发送时撤销权限：恢复标记，重新授权后当晚仍可补推。
+            if (scheduled) stored.edit().remove("lastEveNotifyDate").commit()
+            return false
+        }
+    }
+
+    /** 单独构建通知，去重标记仍只由实际调度写入。 */
+    private fun notification(context: Context, title: String, body: String): android.app.Notification {
+        val open = NotifyStore.launchIntent(context, "/apps/timetable?focus=tomorrow")
+        val contentIntent = PendingIntent.getActivity(
+            context, NOTIFICATION_ID, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(AppIconStore.currentIconResId(context))
             .setContentTitle(title)
             .setContentText(body)
@@ -154,15 +180,6 @@ object NextDayReminder {
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
-        // 先持久化去重标记；进程在 notify 后被杀也不会再弹一次。
-        if (!stored.edit().putString("lastEveNotifyDate", day).commit()) return
-        try {
-            manager.notify(NOTIFICATION_ID, notification)
-        } catch (error: SecurityException) {
-            diagnostics.add(notifyFailureDetails(error, "next_day.notify") + ("reason_code" to "notification_permission_revoked"))
-            // 恰在发送时撤销权限：恢复标记，重新授权后当晚仍可补推。
-            stored.edit().remove("lastEveNotifyDate").commit()
-        }
     }
 
     /** 每晚读取最新的本地天气 JSON，按明天的日期匹配，超出预报范围时不拼接天气。 */

@@ -10,6 +10,7 @@ import '../../core/auth/session_executor.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/http_diagnostics.dart';
+import '../../core/network/vpn_dio.dart';
 import 'library_models.dart';
 
 /// 公开馆藏使用独立客户端，读者接口复用统一门户会话。
@@ -29,8 +30,8 @@ class LibraryApi {
   static const _opac = '/meta-local/opac';
   static const _pageSize = 20;
   static const _maxCoverBytes = 2 * 1024 * 1024;
-  static final _publicClient = Dio(
-    BaseOptions(
+  static final _publicClient = vpnDio(
+    options: BaseOptions(
       connectTimeout: const Duration(seconds: 12),
       receiveTimeout: const Duration(seconds: 15),
       sendTimeout: const Duration(seconds: 12),
@@ -38,8 +39,8 @@ class LibraryApi {
     ),
   );
   // 独立于馆藏和门户的客户端，仅读取静态封面。
-  static final _coverClient = Dio(
-    BaseOptions(
+  static final _coverClient = vpnDio(
+    options: BaseOptions(
       connectTimeout: const Duration(seconds: 5),
       receiveTimeout: const Duration(seconds: 5),
       followRedirects: false,

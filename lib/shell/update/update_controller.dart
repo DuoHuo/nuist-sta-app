@@ -58,7 +58,6 @@ class UpdateController extends ChangeNotifier {
   Future<void>? _checkingRequest;
   DateTime? _lastFailureAt;
   StreamSubscription<UpdateTask>? _subscription;
-  ClientMetadata _metadata = const ClientMetadata();
   UpdatePreferences _preferences = const UpdatePreferences();
   final Set<String> _prompted = {};
   final Set<String> _bannerShown = {};
@@ -86,7 +85,6 @@ class UpdateController extends ChangeNotifier {
       return;
     }
     try {
-      _metadata = await metadataProvider();
       try {
         _preferences = await _readPreferences();
       } catch (_) {
@@ -369,16 +367,16 @@ class UpdateController extends ChangeNotifier {
             stackTrace: stackTrace,
           );
         }
-        _metadata = await metadataProvider();
-        _acceptTask(await bridge.start(release, _metadata.headers));
+        final metadata = await metadataProvider();
+        _acceptTask(await bridge.start(release, metadata.headers));
       });
 
   Future<void> resume() => _action('download.resume_command', () async {
     final release = task.release;
     if (release == null) throw PlatformException(code: 'not_ready');
     await api.validate(release);
-    _metadata = await metadataProvider();
-    _acceptTask(await bridge.resume(_metadata.headers));
+    final metadata = await metadataProvider();
+    _acceptTask(await bridge.resume(metadata.headers));
   });
 
   Future<void> cancel() {

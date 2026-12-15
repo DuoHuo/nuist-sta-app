@@ -89,6 +89,10 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
     }
     setState(() => _refreshing = false);
     if (_detail == null) {
+      if (!CampusWebVpn.canLoad(Uri.parse(widget.bulletin.url))) {
+        setState(() => _failed = true);
+        return;
+      }
       _log.warning(
         'detail.fallback',
         fields: {
@@ -312,6 +316,13 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
           ? _buildNativeDocument(detail, palette)
           : _webViewController != null
           ? _buildWebViewFallback(palette)
+          : _failed
+          ? Center(
+              child: OutlinedButton(
+                onPressed: _refreshing ? null : _refreshDocument,
+                child: const Text('公告加载失败，点击重试'),
+              ),
+            )
           : const Center(child: CircularProgressIndicator()),
     );
   }

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../network/mock_transport.dart';
+import '../debug/debug_environment.dart';
 import '../logging/app_log.dart';
 import 'campus_transport.dart';
 import 'cas_session.dart';
@@ -319,30 +321,44 @@ class SessionExecutor {
     ServiceAuthSpec<S> spec,
     RequestBuilder buildRequest, {
     bool idempotent = true,
-  }) => _execute(spec, (entry) async {
-    final options = buildRequest();
-    options.extra[PortalCookieStore.hostRevisionsKey] =
-        Map<String, int>.unmodifiable(entry.hostRevisions);
-    options.extra[PortalCookieStore.accountGenerationKey] =
-        entry.cookieGeneration;
-    options.extra['idempotent'] = idempotent;
-    options.validateStatus = (status) =>
-        status != null && status >= 100 && status < 600;
-    final cancel = options.cancelToken ?? CancelToken();
-    options.cancelToken = cancel;
-    _requests.add(cancel);
-    try {
-      await spec.applyAuth(options, entry.session);
-      cookieStore.checkGeneration(entry.cookieGeneration);
-      return await cookieStore.runWithSession(
-        entry.hostRevisions,
-        entry.cookieGeneration,
-        () => transport.send(options),
-      );
-    } finally {
-      _requests.remove(cancel);
-    }
-  }, idempotent: idempotent);
+  }) async {
+    // 先按 Dio 请求分流，模拟模块不建立真实会话，也不等待 VPN。
+    RequestOptions? initial = DebugEnvironment.enabled ? buildRequest() : null;
+    final send = initial == null ? null : debugPortalSender(spec.id, initial);
+    return _execute(
+      spec,
+      (entry) async {
+        final options = initial ?? buildRequest();
+        initial = null;
+        options.extra['idempotent'] = idempotent;
+        options.validateStatus = (status) =>
+            status != null && status >= 100 && status < 600;
+        final cancel = options.cancelToken ?? CancelToken();
+        options.cancelToken = cancel;
+        _requests.add(cancel);
+        try {
+          if (send != null) {
+            return await transport.sendCallback(() => send(options));
+          }
+          options.extra[PortalCookieStore.hostRevisionsKey] =
+              Map<String, int>.unmodifiable(entry!.hostRevisions);
+          options.extra[PortalCookieStore.accountGenerationKey] =
+              entry.cookieGeneration;
+          await spec.applyAuth(options, entry.session);
+          cookieStore.checkGeneration(entry.cookieGeneration);
+          return await cookieStore.runWithSession(
+            entry.hostRevisions,
+            entry.cookieGeneration,
+            () => transport.send(options),
+          );
+        } finally {
+          _requests.remove(cancel);
+        }
+      },
+      idempotent: idempotent,
+      needsSession: send == null,
+    );
+  }
 
   /// 旧 PortalSession.request 门面也使用同一修订号和单飞机制。
   Future<Response<dynamic>> executeCallback<S>(
@@ -351,7 +367,7 @@ class SessionExecutor {
   ) => _execute(
     spec,
     (entry) => cookieStore.runWithSession(
-      entry.hostRevisions,
+      entry!.hostRevisions,
       entry.cookieGeneration,
       request,
     ),
@@ -360,13 +376,15 @@ class SessionExecutor {
 
   Future<Response<dynamic>> _execute<S>(
     ServiceAuthSpec<S> spec,
-    Future<Response<dynamic>> Function(SessionEntry<S>) request, {
+    Future<Response<dynamic>> Function(SessionEntry<S>?) request, {
     required bool idempotent,
+    bool needsSession = true,
   }) async {
-    var entry = await ensureSession(spec);
+    var entry = needsSession ? await ensureSession(spec) : null;
     final epoch = _epoch;
+    final generation = entry?.cookieGeneration ?? cookieStore.generation;
     for (var attempt = 0; attempt < 2; attempt++) {
-      cookieStore.checkGeneration(entry.cookieGeneration);
+      cookieStore.checkGeneration(generation);
       if (epoch != _epoch) {
         throw const PortalLoginError(
           '会话已清除，请重新发起请求',
@@ -376,10 +394,12 @@ class SessionExecutor {
       }
       late final Response<dynamic> response;
       try {
-        cookieStore.checkHostRevisions(entry.hostRevisions);
+        if (entry != null) cookieStore.checkHostRevisions(entry.hostRevisions);
         response = await request(entry);
       } on PortalLoginError catch (error, stackTrace) {
-        if (error.code != 'service_cookie_revision_changed') rethrow;
+        if (entry == null || error.code != 'service_cookie_revision_changed') {
+          rethrow;
+        }
         if (!idempotent) {
           if (_entries[spec.id]?.revision == entry.revision) {
             _entries.remove(spec.id);
@@ -397,14 +417,14 @@ class SessionExecutor {
         entry = await refreshIfNeeded(spec, failedRevision: entry.revision);
         continue;
       }
-      cookieStore.checkGeneration(entry.cookieGeneration);
+      cookieStore.checkGeneration(generation);
       final expired =
           (response.statusCode ?? 0) < 500 &&
           (isGlobalAuthExpired(response, treat403: spec.treat403AsExpired) ||
               spec.isSubsystemExpired(response));
       if (!expired) return response;
       if (!idempotent) {
-        if (_entries[spec.id]?.revision == entry.revision) {
+        if (entry != null && _entries[spec.id]?.revision == entry.revision) {
           _entries.remove(spec.id);
         }
         throw PortalLoginError(
@@ -430,7 +450,9 @@ class SessionExecutor {
           },
         );
       }
-      entry = await refreshIfNeeded(spec, failedRevision: entry.revision);
+      if (entry != null) {
+        entry = await refreshIfNeeded(spec, failedRevision: entry.revision);
+      }
     }
     throw StateError('unreachable');
   }

@@ -1,8 +1,10 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/app_manifest.dart';
 import 'core/app_registry.dart';
+import 'core/debug/debug_environment.dart';
 import 'core/navigation/app_navigation.dart';
 import 'core/navigation/app_page.dart';
 import 'mini_apps/campus_map/campus_place_detail_page.dart';
@@ -21,6 +23,7 @@ import 'shell/profile/portal_bind/portal_scan_page.dart';
 import 'shell/profile/portal_bind/portal_status_page.dart';
 import 'shell/profile/profile_page.dart';
 import 'shell/profile/settings/app_icon_page.dart';
+import 'shell/profile/settings/debug_environment_page.dart';
 import 'shell/profile/settings/settings_page.dart';
 import 'shell/root_page.dart';
 import 'shell/announcement/announcement_controller.dart';
@@ -184,6 +187,9 @@ List<GoRoute> _detailRoutes({
         if (manifest == null) {
           return page(state, _MiniAppNotFoundPage(appId: id));
         }
+        if (DebugEnvironment.enabled && id == 'campus-map') {
+          return page(state, _RealServiceNotice(manifest.label));
+        }
         final launchExtra = state.extra;
         final focusToken = launchExtra is TimetableLaunchExtra
             ? launchExtra.focusToken
@@ -217,7 +223,9 @@ List<GoRoute> _detailRoutes({
       redirect: redirect,
       pageBuilder: (_, state) => page(
         state,
-        CampusPlaceDetailPage(placeId: state.pathParameters['placeId']!),
+        DebugEnvironment.enabled
+            ? const _RealServiceNotice('校园地图')
+            : CampusPlaceDetailPage(placeId: state.pathParameters['placeId']!),
       ),
     ),
     GoRoute(
@@ -266,6 +274,12 @@ List<GoRoute> _detailRoutes({
       redirect: redirect,
       pageBuilder: (_, state) => page(state, const SettingsPage()),
       routes: [
+        if (kDebugMode)
+          GoRoute(
+            path: 'debug',
+            pageBuilder: (_, state) =>
+                page(state, const DebugEnvironmentPage()),
+          ),
         GoRoute(
           path: 'app-icon',
           pageBuilder: (_, state) => page(state, const AppIconPage()),
@@ -273,6 +287,32 @@ List<GoRoute> _detailRoutes({
       ],
     ),
   ];
+}
+
+/// 地图不提供模拟数据，避免从模拟会话使用真实网络和登录状态。
+class _RealServiceNotice extends StatelessWidget {
+  const _RealServiceNotice(this.label);
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(label)),
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('$label仅在真实环境可用。'),
+            TextButton(
+              onPressed: () => AppNavigation.push(context, '/settings/debug'),
+              child: const Text('调试环境'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 /// 访问了注册表中不存在的小程序 id 时的兜底页。

@@ -136,6 +136,15 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 
 小程序只通过 `core/auth/portal_identity.dart` 的 `PortalIdentity` 查询当前身份。仅判断绑定调用 `isBound()`，获取学号调用 `studentId()`，同时需要两者时调用 `read()`。接口复用 `PasskeyStore` 的缓存和并发读取，不维护另一份状态。凭据只在认证层使用。
 
+## 调试环境与网络 Mock
+
+Debug 包首次启动时，可切换的业务默认使用固定的 HTTPS 调试服务 `https://app-dev.duohuo.org.cn`。在「我的 → 设置 → 调试环境」选择全局来源和单个模块的覆盖来源，应用并重启后生效。来源只保存在本机。服务端管理模拟绑定、故障、延迟和各模块的合成数据。服务不可用时模拟请求报错，不切到真实接口。非 Debug 构建只访问真实业务。
+
+- 客户端沿用系统时间。调试服务返回的日期仅作为业务数据，教务当前学期在服务端单独选择。
+- 启动时只要有一个门户模块使用 Mock，就按服务端绑定状态写入或删除本地 Passkey。合成账号使用测试学号，不含有效私钥。PU 选择 Mock 时写入本地 PU 会话。登录态会覆盖原值，切换来源不会还原。混合模式下各门户模块使用同一身份，访问真实服务需要有效登录态。
+- 所有业务 HTTP 请求从核心层发出。门户接口在建立会话前选择来源，公开校园请求走 `vpnDio`，图书馆借阅经 `PortalSession` 使用同一校园传输。PU 与小公交使用 `direct_dio.dart` 中各自的工厂。首页公告等自有服务使用 `createOwnedApiDio`。校园地图沿用原有调试限制，体测、学习通保留原 WebView。
+- 模拟请求只转交必要的查询参数，调试服务按原解析器所需的 JSON 或 HTML 返回。真实与模拟共用缓存目录、键名、刷新节流和课表联动。切换来源后可能先看到上一来源的数据，成功刷新后再更新。模拟请求不携带真实账号凭据。测试通知仅由本机手动触发。
+
 ## 自有服务与隐私同意
 
 应用公告、应用更新（`kUpdateEndpoint`）、贡献者名单和课表 WakeUp 分享通过 `lib/core/network/owned_api_client.dart` 的 `createOwnedApiDio()` 访问 `api_endpoints.dart` 配置的 HTTPS 端点，不复用门户 Cookie。

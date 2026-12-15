@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
+import '../../core/network/owned_api_client.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/privacy/privacy_consent_dialog.dart';
@@ -54,12 +55,12 @@ class _TimetableExportPageState extends State<TimetableExportPage> {
   Future<void> _generate() async {
     final snapshot = _snapshot;
     if (_generating || snapshot == null) return;
-    // 课表快照会发送到社团服务器，必须先同意隐私政策。
     final agreed = await ensurePrivacyConsent(
       context,
-      reason:
-          '生成 WakeUp 口令会把课表快照（课程、教师、上课地点、备注等）发送到社团服务器，'
-          '再由其提交给 WakeUp 分享服务。需要先同意',
+      reason: providesWakeupExample
+          ? '将从调试服务器获取示例口令，不会上传课表快照。需要先同意'
+          : '生成 WakeUp 口令会把课表快照（课程、教师、上课地点、备注等）发送到社团服务器，'
+                '再由其提交给 WakeUp 分享服务。需要先同意',
     );
     if (!agreed || !mounted) return;
     setState(() {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -199,7 +200,7 @@ class _AboutPageState extends State<AboutPage> {
           const SizedBox(height: 4),
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: _onVersionTap,
+            onTap: kDebugMode ? null : _onVersionTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text(

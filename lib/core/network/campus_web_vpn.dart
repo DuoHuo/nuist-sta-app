@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../auth/portal_exceptions.dart';
+import '../config/campus_config.dart';
+import '../debug/debug_environment.dart';
 import '../logging/app_log.dart';
 import 'vpn_gateway.dart';
 import 'web_proxy_bridge.dart';
@@ -41,6 +43,11 @@ class CampusWebVpn {
   /// 当前 WebView 代理指向的本机端口；未覆盖时为 null。
   @visibleForTesting
   int? get appliedPort => _appliedPort;
+
+  /// 原生网页不会经过 Dio。调试服务接管的公告禁止绕过网络出口访问原站。
+  static bool canLoad(Uri target) =>
+      target.host != CampusHosts.bulletin.toLowerCase() ||
+      !DebugModule.bulletin.mocked;
 
   /// 登记一个 WebView 页面并压入栈顶。
   ///

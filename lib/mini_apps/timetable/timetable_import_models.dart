@@ -13,14 +13,10 @@ class TimetableImportException implements Exception, DiagnosticError {
     this.cause,
     this.causeStackTrace,
     this.code = 'import_invalid_data',
-    this.mockSupported = false,
   });
 
   final String message;
   final String code;
-
-  /// 是否属于服务端尚未部署导致失败（UI 可提示使用示例口令体验 Mock）。
-  final bool mockSupported;
 
   @override
   final Object? cause;
@@ -41,7 +37,7 @@ class TimetableImportException implements Exception, DiagnosticError {
 /// 从粘贴的 WakeUp 分享文案或纯口令中提取口令串。
 ///
 /// 优先匹配 32 位十六进制口令（如 `「a02b3a50f6a74fa49ec592597cef8162」`）；
-/// 也兼容测试/示例用的短标识（`demo` / `mock` 或 `8..64` 位字母数字串）。
+/// 也兼容由字母、数字、下划线或连接符组成的 4 到 64 位口令。
 String extractWakeupShareKey(String rawInput) {
   final text = rawInput.trim();
   if (text.isEmpty) {
@@ -101,7 +97,7 @@ class WakeupImportResult {
   final List<String> warnings;
 }
 
-/// 将服务端返回的 WakeUp 标准化 JSON（或 Mock 数据）解析为 [WakeupImportResult]。
+/// 将服务端返回的 WakeUp 标准化 JSON 解析为 [WakeupImportResult]。
 class WakeupImportParser {
   WakeupImportParser._();
 

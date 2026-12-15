@@ -47,30 +47,16 @@ object ReminderScheduler {
                 it.cancel()
             }
         }
-        val arr = try {
-            JSONArray(prefs.getString(NotifyStore.KEY_ALARMS, "[]"))
-        } catch (error: Exception) {
-            diagnostics.add(notifyFailureDetails(error, "reminder.decode") + ("reason_code" to "alarm_cache_invalid_json"))
-            JSONArray()
-        }
-        if (arr.length() > 0) ensureChannel(ctx)
+        val alarms = alarms(ctx, diagnostics)
+        if (alarms.isNotEmpty()) ensureChannel(ctx)
         val now = System.currentTimeMillis()
         val exact = NotifyStore.canExact(ctx)
-        if (!exact && arr.length() > 0) diagnostics.add(mapOf("reason_code" to "exact_alarm_permission_unavailable", "stage" to "reminder.schedule"))
+        if (!exact && alarms.isNotEmpty()) diagnostics.add(mapOf("reason_code" to "exact_alarm_permission_unavailable", "stage" to "reminder.schedule"))
         var n = 0
         try {
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val fireAt = NotifyStore.parseLocal(o.optString("fireAt")) ?: continue
-                val start = NotifyStore.parseLocal(o.optString("classStart")) ?: continue
+            for (intent in alarms) {
+                val fireAt = intent.getLongExtra("fireAt", 0L)
                 if (fireAt <= now) continue
-                val intent = Intent(ctx, ReminderReceiver::class.java).apply {
-                    action = ACTION_FIRE
-                    putExtra("title", o.optString("title"))
-                    putExtra("body", o.optString("body"))
-                    putExtra("fireAt", fireAt)
-                    putExtra("classStart", start)
-                }
                 val pi = pending(ctx, n, intent, PendingIntent.FLAG_UPDATE_CURRENT) ?: continue
                 try {
                     if (exact) {
@@ -97,6 +83,28 @@ object ReminderScheduler {
         return mapOf("scheduled_count" to n, "exact" to exact, "diagnostics" to diagnostics)
     }
 
+    /** 手动触发和系统排程读取同一份已按时间排序、合并的提醒。 */
+    internal fun alarms(ctx: Context, diagnostics: MutableList<Map<String, Any?>>): List<Intent> {
+        val arr = try {
+            JSONArray(NotifyStore.prefs(ctx).getString(NotifyStore.KEY_ALARMS, "[]"))
+        } catch (error: Exception) {
+            diagnostics.add(notifyFailureDetails(error, "reminder.decode") + ("reason_code" to "alarm_cache_invalid_json"))
+            return emptyList()
+        }
+        return (0 until arr.length()).mapNotNull { index ->
+            val item = arr.optJSONObject(index) ?: return@mapNotNull null
+            val fire = NotifyStore.parseLocal(item.optString("fireAt")) ?: return@mapNotNull null
+            val start = NotifyStore.parseLocal(item.optString("classStart")) ?: return@mapNotNull null
+            Intent(ctx, ReminderReceiver::class.java).apply {
+                action = ACTION_FIRE
+                putExtra("title", item.optString("title"))
+                putExtra("body", item.optString("body"))
+                putExtra("fireAt", fire)
+                putExtra("classStart", start)
+            }
+        }
+    }
+
     private fun pending(ctx: Context, index: Int, intent: Intent?, flag: Int): PendingIntent? {
         val i = intent ?: Intent(ctx, ReminderReceiver::class.java).apply { action = ACTION_FIRE }
         return PendingIntent.getBroadcast(
@@ -114,12 +122,12 @@ object ReminderScheduler {
         )
     }
 
-    fun show(ctx: Context, intent: Intent, diagnostics: MutableList<Map<String, Any?>> = mutableListOf()) {
+    fun show(ctx: Context, intent: Intent, diagnostics: MutableList<Map<String, Any?>> = mutableListOf()): Boolean {
         val now = System.currentTimeMillis()
         val fireAt = intent.getLongExtra("fireAt", 0L)
         val start = intent.getLongExtra("classStart", 0L)
         // 不补发：迟到太多或课已开始。
-        if (now - fireAt > LATE_TOLERANCE_MS || now >= start) return
+        if (now - fireAt > LATE_TOLERANCE_MS || now >= start) return false
         ensureChannel(ctx)
         val nm = ctx.getSystemService(NotificationManager::class.java)
         val postDenied = Build.VERSION.SDK_INT >= 33 &&
@@ -127,16 +135,28 @@ object ReminderScheduler {
         val channelBlocked = nm?.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
         if (postDenied || nm == null || !nm.areNotificationsEnabled() || channelBlocked) {
             diagnostics.add(mapOf("reason_code" to "notification_permission_denied", "stage" to "reminder.notify"))
-            return
+            return false
         }
+        val n = notification(
+            ctx, start, intent.getStringExtra("title") ?: "即将上课", intent.getStringExtra("body").orEmpty(),
+        )
+        try {
+            nm.notify((start / 60000L).toInt(), n)
+            return true
+        } catch (error: SecurityException) {
+            diagnostics.add(notifyFailureDetails(error, "reminder.notify") + ("reason_code" to "notification_permission_denied"))
+            return false
+        }
+    }
+    /** 生成课前通知，不写入闹钟队列。 */
+    private fun notification(ctx: Context, start: Long, title: String, body: String): Notification {
         val tap = PendingIntent.getActivity(
             ctx, (start / 60000L).toInt(), NotifyStore.launchIntent(ctx),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val b = Notification.Builder(ctx, CHANNEL_ID)
-        val body = intent.getStringExtra("body") ?: ""
-        val n = b.setSmallIcon(AppIconStore.currentIconResId(ctx))
-            .setContentTitle(intent.getStringExtra("title") ?: "即将上课")
+        return b.setSmallIcon(AppIconStore.currentIconResId(ctx))
+            .setContentTitle(title)
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setCategory(Notification.CATEGORY_REMINDER)
@@ -145,12 +165,6 @@ object ReminderScheduler {
             .setAutoCancel(true)
             .setContentIntent(tap)
             .build()
-        try {
-            nm.notify((start / 60000L).toInt(), n)
-        } catch (error: SecurityException) {
-            diagnostics.add(notifyFailureDetails(error, "reminder.notify") + ("reason_code" to "notification_permission_denied"))
-            // 未授予通知权限。
-        }
     }
 }
 

@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
+import 'mock_transport.dart';
 import '../logging/http_diagnostics.dart';
 import 'vpn_gateway.dart';
 import 'vpn_http_adapter.dart';
@@ -40,6 +42,7 @@ Dio vpnDio({
           ..badCertificateCallback = onBadCertificate,
   );
   dio.httpClientAdapter = adapter;
+  if (kDebugMode) dio.interceptors.insert(0, const DebugCampusInterceptor());
   dio.interceptors.add(VpnIdempotentRetryInterceptor(dio, adapter));
   installHttpDiagnostics(dio);
   return dio;

@@ -311,6 +311,14 @@ _HttpExchange _exchangeFor(RequestOptions options) {
   return exchange;
 }
 
+const _targetKey = 'nuist.http.diagnosticTarget';
+
+/// 代理请求按原业务主机与路径分类和脱敏。仅保存在 Dio 本机上下文，
+/// 不复制原查询参数、凭据或正文，诊断详情仍采集实际传输的地址。
+Map<String, Object> httpDiagnosticTarget(String host, String path) => {
+  _targetKey: Uri(host: host, path: path),
+};
+
 /// 在最终适配器上安装正文采集，重复调用不会重复包装或重复输出。
 ///
 /// 采集位置在 Dio 的 JSON 转换之前；只旁路复制消费者实际读取的字节，
@@ -420,13 +428,14 @@ class _HttpExchange {
   final int requestId;
   final AppLogSpan span;
   final Stopwatch watch = Stopwatch()..start();
+  late final _target = options.extra[_targetKey] as Uri? ?? options.uri;
   late final _librarySearch =
-      options.uri.host == CampusHosts.library &&
+      _target.host == CampusHosts.library &&
       options.method == 'POST' &&
-      options.uri.path == '/meta-local/opac/search/';
+      _target.path == '/meta-local/opac/search/';
   late final _libraryReader =
-      options.uri.host == CampusHosts.library &&
-      options.uri.path.startsWith('/meta-local/opac/users/');
+      _target.host == CampusHosts.library &&
+      _target.path.startsWith('/meta-local/opac/users/');
   late final requestBytes = _BodyCapture(
     privateBufferLimit: _librarySearch ? _BodyCapture.inlineLimit : null,
   );
@@ -527,8 +536,10 @@ class _HttpExchange {
       },
       onCancel: () async {
         cancelled = true;
+        // 上游已发出 done 时无需再取消订阅，避免下游等待已结束的流。
+        if (ended) return;
         await subscription?.cancel();
-        if (!ended && !request) {
+        if (!request) {
           // 下一微任务给 Dio 错误回调保留机会；cancel 完成前已收到的正文须入队持久化。
           await Future<void>.value();
           enqueueFinish(
@@ -556,7 +567,7 @@ class _HttpExchange {
   ) => <String, Object?>{
     'request_id': requestId,
     'method': options.method,
-    'service': AppLog.serviceForHost(options.uri.host),
+    'service': AppLog.serviceForHost(_target.host),
     'status_code': status,
     'duration_ms': watch.elapsedMilliseconds,
     'capture_source': adapterReached

@@ -1,15 +1,19 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
 import 'core/auth/portal_http.dart';
 import 'core/config/campus_config.dart';
+import 'core/debug/debug_environment.dart';
 import 'core/logging/app_log.dart';
 import 'core/predictive_back_setting.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
+import 'mini_apps/pu/pu_models.dart';
+import 'mini_apps/pu/pu_store.dart';
 import 'shell/profile/about/native_licenses.dart';
 
 /// 首帧前并行预加载手动明暗设置、预测性返回开关与转场速度、隐私政策选择与系统栏全面屏配置，
@@ -50,6 +54,12 @@ Future<void> main() async {
   portalEventLogger = (event, fields) =>
       AppLog.logger('core.auth.portal').debug(event, fields: fields);
   AppLog.installErrorHandlers();
+  if (kDebugMode) {
+    await DebugEnvironment.initialize();
+    await DebugEnvironment.applyLocalIdentity(
+      savePuSession: () => PuStore.saveSession(const PuSession('debug', '1')),
+    );
+  }
   registerNativeLicenses();
   // 配置解码异常会让所有校内地址拼成非法 URL，开发期直接断言拦下。
   assert(kCampusRootDomain.isNotEmpty, '校园根域配置为空');

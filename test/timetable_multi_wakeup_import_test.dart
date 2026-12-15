@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/config/api_endpoints.dart';
+import 'package:nuist_sta_app/core/debug/debug_environment.dart';
+import 'package:nuist_sta_app/core/network/owned_api_client.dart';
 import 'package:nuist_sta_app/core/privacy/privacy_consent.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_colors.dart';
@@ -50,6 +52,26 @@ ResponseBody _jsonResponse(Object data, {int statusCode = 200}) =>
         Headers.contentTypeHeader: ['application/json; charset=utf-8'],
       },
     );
+
+const _sharedSchedule = {
+  'name': '调试分享课表',
+  'startDate': '2026-08-31',
+  'maxWeeks': 20,
+  'courses': [
+    {
+      'name': '数据结构与算法',
+      'slots': [
+        {'day': 1, 'startNode': 1, 'endNode': 2, 'startWeek': 1, 'endWeek': 20},
+      ],
+    },
+    {
+      'name': '操作系统',
+      'slots': [
+        {'day': 2, 'startNode': 5, 'endNode': 6, 'startWeek': 1, 'endWeek': 20},
+      ],
+    },
+  ],
+};
 
 Course _jwxtCourse(String id, String name) => Course(
   id: id,
@@ -213,7 +235,7 @@ void main() {
       expect(res.userColors[course.id], 0xFF3B82F6);
     });
 
-    test('API 支持内置 Mock 口令、真实 getv2 接口格式与 404 错误区分', () async {
+    test('真实模式拒绝示例口令，普通口令区分失效和接口不可用', () async {
       RequestOptions? captured;
       final dio = Dio()
         ..httpClientAdapter = _StubAdapter((options) async {
@@ -262,13 +284,23 @@ void main() {
           return _jsonResponse({'detail': 'Not Found'}, statusCode: 404);
         });
       final api = TimetableImportApi(dio: dio);
+      addTearDown(() => dio.close(force: true));
 
-      final mockRes = await api.fetchByShareText(
-        TimetableImportApi.demoShareText,
+      await expectLater(
+        api.fetchByShareText(TimetableImportApi.demoShareText),
+        throwsA(isA<TimetableImportException>()),
       );
-      expect(mockRes.isMock, isTrue);
-      expect(mockRes.courseCount, greaterThan(0));
       expect(captured, isNull);
+      await expectLater(
+        api.fetchByShareText('cccccccccccccccccccccccccccccccc'),
+        throwsA(
+          isA<TimetableImportException>().having(
+            (e) => e.code,
+            'code',
+            'import_endpoint_not_implemented',
+          ),
+        ),
+      );
 
       final remoteRes = await api.fetchByShareText(
         'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
@@ -290,19 +322,10 @@ void main() {
       await expectLater(
         () => api.fetchByShareText('dddddddddddddddddddddddddddddddd'),
         throwsA(
-          isA<TimetableImportException>()
-              .having((e) => e.message, 'message', '口令无效或已过期，请让朋友重新分享')
-              .having((e) => e.mockSupported, 'mockSupported', isFalse),
-        ),
-      );
-
-      await expectLater(
-        () => api.fetchByShareText('cccccccccccccccccccccccccccccccc'),
-        throwsA(
           isA<TimetableImportException>().having(
-            (e) => e.mockSupported,
-            'mockSupported',
-            isTrue,
+            (e) => e.message,
+            'message',
+            '口令无效或已过期，请让朋友重新分享',
           ),
         ),
       );
@@ -331,11 +354,7 @@ void main() {
       expect(c.viewingScheduleId, kDefaultScheduleId);
 
       // 导入他人 WakeUp 课表，可自定义命名，且默认不覆盖主课表。
-      final api = TimetableImportApi();
-      final wakeupRes = await api.fetchByShareText(
-        TimetableImportApi.demoShareText,
-      );
-      api.close();
+      final wakeupRes = WakeupImportParser.parsePayload(_sharedSchedule);
 
       final importedMeta = await c.importWakeupSchedule(
         wakeupRes,
@@ -447,9 +466,7 @@ void main() {
       expect(c.scheduleMetaOf(springId)?.name, '大一下');
 
       // 导入课表在退出登录时保留，教务当前及往年课表清理。
-      final api = TimetableImportApi();
-      final wk = await api.fetchByShareText(TimetableImportApi.demoShareText);
-      api.close();
+      final wk = WakeupImportParser.parsePayload(_sharedSchedule);
       final wkMeta = await c.importWakeupSchedule(wk, name: '好友课表');
 
       await c.handleLogout(clearJwxt: true);
@@ -840,6 +857,21 @@ void main() {
     }
 
     testWidgets('WakeUp 口令导入、顶栏周数与课表切换、设为主课表及导出指定课表', (tester) async {
+      final adapter = _StubAdapter((options) async {
+        expect(options.uri.origin, DebugEnvironment.origin);
+        expect(options.data, isEmpty);
+        return _jsonResponse({'code': 0, 'data': _sharedSchedule});
+      });
+      DebugEnvironment.configureForTesting(
+        const DebugSettings(mode: DebugMode.server),
+      );
+      addTearDown(DebugEnvironment.resetForTesting);
+      PrivacyConsent.instance.value = PrivacyDecision.accepted;
+      addTearDown(
+        () => PrivacyConsent.instance.value = PrivacyDecision.undecided,
+      );
+      final dio = createOwnedApiDio()..httpClientAdapter = adapter;
+      addTearDown(() => dio.close(force: true));
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(tester.view.reset);
@@ -862,7 +894,10 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: appDarkTheme(),
-          home: TimetableImportPage(controller: c),
+          home: TimetableImportPage(
+            controller: c,
+            api: TimetableImportApi(dio: dio),
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -872,6 +907,7 @@ void main() {
       await tester.tap(find.byKey(const Key('tt_import_parse_btn')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tt_import_preview')), findsOneWidget);
+      expect(find.text('调试服务器'), findsOneWidget);
       await tester.enterText(
         find.byKey(const Key('tt_import_name_input')),
         '学霸同学课表',
@@ -1097,13 +1133,12 @@ void main() {
 
     tearDown(() => PrivacyConsent.instance.value = PrivacyDecision.undecided);
 
-    Future<TimetableImportApi> openImport(
+    Future<_CountingImportApi> openImport(
       WidgetTester tester,
-      PrivacyDecision decision, {
-      TimetableImportApi? real,
-    }) async {
+      PrivacyDecision decision,
+    ) async {
       PrivacyConsent.instance.value = decision;
-      final api = real ?? _CountingImportApi();
+      final api = _CountingImportApi();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
         MaterialApp(
@@ -1123,7 +1158,7 @@ void main() {
         PrivacyDecision.undecided,
         PrivacyDecision.declined,
       ]) {
-        final api = await openImport(tester, decision) as _CountingImportApi;
+        final api = await openImport(tester, decision);
         await tester.enterText(
           find.byKey(const Key('tt_import_input')),
           realKey,
@@ -1137,10 +1172,7 @@ void main() {
         expect(PrivacyConsent.instance.value, decision);
       }
 
-      final agreeApi = await openImport(
-        tester,
-        PrivacyDecision.declined,
-      ) as _CountingImportApi;
+      final agreeApi = await openImport(tester, PrivacyDecision.declined);
       await tester.enterText(find.byKey(const Key('tt_import_input')), realKey);
       await tester.tap(find.byKey(const Key('tt_import_parse_btn')));
       await tester.pumpAndSettle();
@@ -1153,10 +1185,7 @@ void main() {
       expect(PrivacyConsent.instance.accepted, isTrue);
       expect(agreeApi.calls, 1);
 
-      final directApi = await openImport(
-        tester,
-        PrivacyDecision.accepted,
-      ) as _CountingImportApi;
+      final directApi = await openImport(tester, PrivacyDecision.accepted);
       await tester.enterText(find.byKey(const Key('tt_import_input')), realKey);
       await tester.tap(find.byKey(const Key('tt_import_parse_btn')));
       await tester.pumpAndSettle();
@@ -1164,19 +1193,18 @@ void main() {
       expect(directApi.calls, 1);
     });
 
-    testWidgets('内置演示口令只在本地解析，不要求同意', (tester) async {
-      final real = TimetableImportApi();
-      addTearDown(real.close);
-      await openImport(tester, PrivacyDecision.undecided, real: real);
+    testWidgets('调试服务器示例口令联网前也需要隐私确认', (tester) async {
+      DebugEnvironment.configureForTesting(
+        const DebugSettings(mode: DebugMode.server),
+      );
+      addTearDown(DebugEnvironment.resetForTesting);
+      final api = await openImport(tester, PrivacyDecision.undecided);
       await tester.tap(find.byKey(const Key('tt_import_demo_chip')));
       await tester.pump();
       await tester.tap(find.byKey(const Key('tt_import_parse_btn')));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
-      );
       await tester.pumpAndSettle();
-      expect(find.text('需要同意隐私政策'), findsNothing);
-      expect(find.byKey(const Key('tt_import_preview')), findsOneWidget);
+      expect(find.text('需要同意隐私政策'), findsOneWidget);
+      expect(api.calls, 0);
     });
   });
 }

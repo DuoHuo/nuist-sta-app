@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 
 import '../config/campus_config.dart';
+import '../network/mock_transport.dart';
 import '../logging/http_diagnostics.dart';
 import '../logging/diagnostic_error.dart';
 import '../network/vpn_dio.dart';
@@ -311,6 +313,12 @@ class CampusTransport {
           onBadCertificate: this.trust.onBadCertificate,
         );
     if (installInterceptors) {
+      if (kDebugMode &&
+          stateless &&
+          dio != null &&
+          !dio.interceptors.any((i) => i is DebugCampusInterceptor)) {
+        dio.interceptors.insert(0, const DebugCampusInterceptor());
+      }
       final retry = this.dio.interceptors
           .whereType<VpnIdempotentRetryInterceptor>()
           .firstOrNull;

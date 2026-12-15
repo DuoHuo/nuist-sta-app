@@ -33,7 +33,6 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
 
   WakeupImportResult? _preview;
   String? _error;
-  bool _mockPrompt = false;
   bool _parsing = false;
   bool _saving = false;
   bool _setAsPrimary = false;
@@ -73,7 +72,6 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
       setState(() {
         _inputController.text = text;
         _error = null;
-        _mockPrompt = false;
       });
     } catch (_) {}
   }
@@ -82,36 +80,30 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
     setState(() {
       _inputController.text = TimetableImportApi.demoShareText;
       _error = null;
-      _mockPrompt = false;
     });
   }
 
   Future<void> _parse() async {
     if (_parsing) return;
     FocusScope.of(context).unfocus();
-    // 真实口令要发到社团服务器解析，必须先同意隐私政策；内置演示口令只在本地解析，不拦截。
-    if (!TimetableImportApi.isMockShareKey(
-      extractWakeupShareKey(_inputController.text),
-    )) {
+    final input = _inputController.text;
+    try {
+      TimetableImportApi.validateShareText(input);
       final agreed = await ensurePrivacyConsent(
         context,
-        reason: '导入课表会把口令发送到社团服务器，再由其向 WakeUp 分享服务解析。需要先同意',
+        reason: TimetableImportApi.canUseExample
+            ? '导入课表会从调试服务器获取示例数据，输入的口令不会发送。需要先同意'
+            : '导入课表会把口令发送到社团服务器，再由其向 WakeUp 分享服务解析。需要先同意',
       );
       if (!agreed || !mounted) return;
-    }
-    setState(() {
-      _parsing = true;
-      _error = null;
-      _mockPrompt = false;
-    });
-    try {
+      setState(() {
+        _parsing = true;
+        _error = null;
+      });
       final result = await _log.operation(
         'parse',
-        () => _api.fetchByShareText(
-          _inputController.text,
-          cancelToken: _cancelToken,
-        ),
-        fields: {'input_length': _inputController.text.trim().length},
+        () => _api.fetchByShareText(input, cancelToken: _cancelToken),
+        fields: {'input_length': input.trim().length},
         resultFields: (r) => {
           'course_count': r.courseCount,
           'slot_count': r.slotCount,
@@ -128,7 +120,6 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
       if (!mounted) return;
       setState(() {
         _error = error.message;
-        _mockPrompt = error.mockSupported;
         _preview = null;
       });
     } on DioException {
@@ -221,7 +212,6 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
                     if (_error != null) {
                       setState(() {
                         _error = null;
-                        _mockPrompt = false;
                       });
                     }
                   },
@@ -239,12 +229,13 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
                           ? null
                           : _pasteFromClipboard,
                     ),
-                    ActionChip(
-                      key: const Key('tt_import_demo_chip'),
-                      avatar: const Icon(Icons.science_outlined, size: 16),
-                      label: const Text('填入示例口令 (Mock)'),
-                      onPressed: _parsing || _saving ? null : _fillDemoToken,
-                    ),
+                    if (TimetableImportApi.canUseExample)
+                      ActionChip(
+                        key: const Key('tt_import_demo_chip'),
+                        avatar: const Icon(Icons.science_outlined, size: 16),
+                        label: const Text('填入示例口令'),
+                        onPressed: _parsing || _saving ? null : _fillDemoToken,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -267,22 +258,6 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
                     key: const Key('tt_import_error'),
                     style: TextStyle(color: palette.danger, fontSize: 13),
                   ),
-                  if (_mockPrompt) ...[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton(
-                        key: const Key('tt_import_try_mock_btn'),
-                        onPressed: _parsing
-                            ? null
-                            : () {
-                                _fillDemoToken();
-                                _parse();
-                              },
-                        child: const Text('使用示例口令体验 Mock 导入'),
-                      ),
-                    ),
-                  ],
                 ],
                 if (preview != null) ...[
                   const SizedBox(height: 24),
@@ -310,7 +285,8 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
                                   ),
                                 ),
                               ),
-                              if (preview.isMock)
+                              if (TimetableImportApi.canUseExample &&
+                                  preview.isMock)
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 8,
@@ -323,7 +299,7 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    'Mock 示例',
+                                    '调试服务器',
                                     style: TextStyle(
                                       fontSize: 11,
                                       color: palette.accent,

@@ -61,6 +61,47 @@ void main() {
     await PuController.instance.ensureStarted();
   });
 
+  testWidgets('调试页支持手动触发上课提醒和预测返回', (tester) async {
+    await _openSettings(tester);
+    await tester.ensureVisible(find.text('调试环境'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('调试环境'));
+    await tester.pumpAndSettle();
+    expect(find.text('数据来源'), findsOneWidget);
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 0.6);
+    await _backGesture(tester, 'cancelBackGesture');
+    await tester.pumpAndSettle();
+    final original = AppThemeMode.instance.value;
+    addTearDown(() => AppThemeMode.instance.value = original);
+    AppThemeMode.instance.value = ThemeMode.dark;
+    tester.view.physicalSize = const Size(320, 720);
+    await tester.pumpAndSettle();
+    const channel = MethodChannel('nuist/debug');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var sent = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'canNotify') return true;
+      sent =
+          call.method == 'notify' && call.arguments['type'] == 'classReminder';
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final button = find.text('在本机发送');
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(sent, isTrue);
+    expect(tester.takeException(), isNull);
+    expect(await _backGesture(tester, 'startBackGesture'), isTrue);
+    await _backGesture(tester, 'updateBackGestureProgress', progress: 1);
+    await _backGesture(tester, 'commitBackGesture');
+    await tester.pumpAndSettle();
+    expect(find.text('数据来源'), findsNothing);
+    expect(find.text('诊断与日志'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('详情覆盖底栏时主页面位置保持不变，取消和完成后底栏可用', (tester) async {
     await _pumpPhone(tester);
     await tester.tap(find.text('我的'));

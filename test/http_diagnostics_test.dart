@@ -6,11 +6,14 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:nuist_sta_app/core/config/campus_config.dart';
+import 'package:nuist_sta_app/core/debug/debug_environment.dart';
+import 'package:nuist_sta_app/core/debug/debug_server_client.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/logging/diagnostic_error.dart';
 import 'package:nuist_sta_app/core/logging/diagnostic_redactor.dart';
 import 'package:nuist_sta_app/core/logging/diagnostic_worker.dart';
 import 'package:nuist_sta_app/core/logging/http_diagnostics.dart';
+import 'package:nuist_sta_app/core/network/direct_dio.dart';
 import 'package:nuist_sta_app/core/network/vpn_native.dart';
 
 void main() {
@@ -46,6 +49,38 @@ void main() {
 
   List<Object?> evidenceOf(Map<String, Object?> record) =>
       ((record['attrs'] as Map)['details'] as Map)['evidence'] as List<Object?>;
+
+  test('模拟 PU 503 保留 Dio 状态异常和单条失败日志', () async {
+    final adapter = _Adapter((options, _) async {
+      expect(options.headers.containsKey('Authorization'), isFalse);
+      expect(options.uri.host, 'debug.test');
+      return ResponseBody.fromString('服务暂不可用', 503);
+    });
+    DebugEnvironment.configureForTesting(
+      const DebugSettings(mode: DebugMode.server),
+      client: DebugServerClient.forTesting(adapter),
+    );
+    addTearDown(DebugEnvironment.resetForTesting);
+    final dio = createPuDio();
+    addTearDown(() => dio.close(force: true));
+    final request = dio.get(
+      'https://apis.pocketuni.net/apis/credit/index',
+      options: Options(headers: {'Authorization': 'Bearer synthetic-secret'}),
+    );
+    await expectLater(
+      request,
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.type,
+          'type',
+          DioExceptionType.badResponse,
+        ),
+      ),
+    );
+    expect(exchange()['service'], 'pu');
+    expect(exchange()['status_code'], 503);
+    expect(records.map((r) => r['event']), contains('http.exchange_failed'));
+  });
 
   test('HTTP 成功后业务解析失败，失败记录直接携带完整响应且不改变实际交流', () async {
     const requestBody =

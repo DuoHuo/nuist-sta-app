@@ -1,11 +1,15 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- The INTERNET permission is required for development. Specifically,
          the Flutter tool needs it to communicate with the running application
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- 抓包用：debug 构建信任用户安装的 CA，见 res/xml/network_security_config.xml。 -->
-    <application android:networkSecurityConfig="@xml/network_security_config">
+    <application
+        android:name=".DebugApplication"
+        tools:replace="android:name"
+        android:networkSecurityConfig="@xml/network_security_config">
         <!-- 云测截图用的独立测量入口，仅随 debug APK 提供。 -->
         <receiver
             android:name=".widget.WidgetMeasure2x2Receiver"

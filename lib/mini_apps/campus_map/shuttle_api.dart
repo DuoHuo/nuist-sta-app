@@ -6,6 +6,7 @@ import '../../core/config/campus_config.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/diagnostic_error.dart';
 import '../../core/logging/http_diagnostics.dart';
+import '../../core/network/direct_dio.dart';
 import 'shuttle_models.dart';
 
 /// 公交协议错误保留格式异常语义，并携带可追踪的阶段和底层原因。
@@ -55,14 +56,7 @@ class ShuttleApi implements ShuttleSource {
   ].join(',');
 
   ShuttleApi({Dio? dio})
-    : _dio =
-          dio ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 10),
-              receiveTimeout: const Duration(seconds: 12),
-            ),
-          ),
+    : _dio = dio ?? createShuttleDio(),
       _ownsDio = dio == null {
     installHttpDiagnostics(_dio);
   }
