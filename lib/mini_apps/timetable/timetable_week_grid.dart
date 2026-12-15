@@ -439,6 +439,7 @@ class _WeekGridState extends State<WeekGrid> {
                                     ),
                               swapped: controller.isSwappedDate(date),
                               weatherSkycon: weatherDay?.skycon,
+                              weatherIconWeight: settings.weatherIconWeight,
                             );
                             if (!widget.previewMode && unplaced.isNotEmpty) {
                               final baseLabel = scheduleUnplacedSemantics(
@@ -2144,6 +2145,7 @@ class _DayHeader extends StatelessWidget {
     this.dotColor,
     this.swapped = false,
     this.weatherSkycon,
+    required this.weatherIconWeight,
   });
 
   /// 这一天参与了整天调课：星期旁显示「调」（第 8 条）。
@@ -2164,6 +2166,7 @@ class _DayHeader extends StatelessWidget {
 
   /// 非空：当天有完整逐日天气预报且课表天气开关开启，在角落叠极简线性底纹。
   final String? weatherSkycon;
+  final WeatherIconWeight weatherIconWeight;
 
   @override
   Widget build(BuildContext context) {
@@ -2264,25 +2267,28 @@ class _DayHeader extends StatelessWidget {
         : isPast
         ? 0.16
         : 0.24;
+    const watermarkScale = 0.7;
+    const baseSize = 18.0;
+    const watermarkSize = baseSize * watermarkScale;
+    // 补回缩放减少的内部留白，固定图案的右下角。
+    const insetDelta = (baseSize - watermarkSize) * WeatherIcon.insetFraction;
     final Widget content = weatherSkycon == null
         ? child
         : ClipRect(
             child: Stack(
               fit: StackFit.expand,
               children: [
-                IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: Align(
-                      alignment: Alignment.bottomRight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 2, bottom: 1),
-                        child: WeatherIcon(
-                          key: const Key('day_header_weather_watermark'),
-                          skycon: weatherSkycon!,
-                          size: 18,
-                          strokeWidth: 1.35,
-                          color: labelColor.withValues(alpha: weatherAlpha),
-                        ),
+                Positioned(
+                  right: 2 + insetDelta,
+                  bottom: 1 + insetDelta,
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: WeatherIcon(
+                        key: const Key('day_header_weather_watermark'),
+                        skycon: weatherSkycon!,
+                        size: watermarkSize,
+                        strokeWidth: weatherIconWeight.strokeWidth,
+                        color: labelColor.withValues(alpha: weatherAlpha),
                       ),
                     ),
                   ),

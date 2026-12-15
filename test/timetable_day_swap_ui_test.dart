@@ -182,7 +182,10 @@ void main() {
 
     // 3. 从设置 -> 课程管理 -> 调课记录查看空态、新增后一句话展示并恢复
     await pumpHost(tester, TimetableSettingsPage(controller: c));
-    await tester.tap(find.byKey(const Key('tt_settings_management_entry')));
+    final management = find.byKey(const Key('tt_settings_management_entry'));
+    await tester.scrollUntilVisible(management, 200);
+    await tester.pumpAndSettle();
+    await tester.tap(management);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('tt_settings_day_swaps')),

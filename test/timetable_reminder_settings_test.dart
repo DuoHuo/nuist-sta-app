@@ -187,6 +187,32 @@ void main() {
     );
   });
 
+  testWidgets('日期天气底纹控制线条菜单显隐，重新开启后保留选择', (tester) async {
+    await pump(tester, _FakeActions(_perm()));
+    final toggle = find.byKey(const Key('tt_settings_show_weather'));
+    final weight = find.byKey(const Key('tt_settings_weather_icon_weight'));
+    expect(find.text('天气图标线条'), findsOneWidget);
+    await tester.tap(weight);
+    await tester.pumpAndSettle();
+    expect(find.text('细'), findsOneWidget);
+    await tester.tap(find.text('粗').last);
+    await settleIo(tester);
+    await tester.pumpAndSettle();
+    expect(_c.settings.weatherIconWeight, WeatherIconWeight.thick);
+    final stored = await tester.runAsync(TimetableStore.readSettings);
+    expect(stored?.weatherIconWeight, WeatherIconWeight.thick);
+
+    await tester.tap(toggle);
+    await settleIo(tester);
+    expect(weight, findsNothing);
+    await tester.tap(toggle);
+    await settleIo(tester);
+    expect(
+      find.descendant(of: weight, matching: find.text('粗')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('明日天气选项控制温度行显示并保存设置', (tester) async {
     await pump(tester, _FakeActions(_perm()));
     final weatherRow = find.byKey(const Key('tt_settings_next_day_weather'));

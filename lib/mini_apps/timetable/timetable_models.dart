@@ -563,6 +563,18 @@ enum NextDayWeatherMode {
   final String label;
 }
 
+/// 周课表日期栏天气底纹的线条粗细。
+enum WeatherIconWeight {
+  thick('粗', 1.35),
+  standard('标准', 1.25),
+  thin('细', 1.05);
+
+  const WeatherIconWeight(this.label, this.strokeWidth);
+
+  final String label;
+  final double strokeWidth;
+}
+
 /// 外观与学期设置（本地）。
 class TimetableSettings {
   const TimetableSettings({
@@ -601,6 +613,7 @@ class TimetableSettings {
     this.headerTextSize = kDefaultHeaderTextSize,
     this.showPeriodTimes = true,
     this.showWeather = true,
+    this.weatherIconWeight = WeatherIconWeight.standard,
     this.widgetShowTeacher = true,
     this.widgetShowLocation = true,
     this.widgetShowCount = true,
@@ -711,6 +724,9 @@ class TimetableSettings {
   /// 日期横排是否叠加天气图标底纹并允许点按查看预报（默认开）。
   final bool showWeather;
 
+  /// 关闭天气底纹时仍保留已选档位。
+  final WeatherIconWeight weatherIconWeight;
+
   /// 小组件主块显示教师；默认开。
   final bool widgetShowTeacher;
 
@@ -811,6 +827,7 @@ class TimetableSettings {
     double? headerTextSize,
     bool? showPeriodTimes,
     bool? showWeather,
+    WeatherIconWeight? weatherIconWeight,
     bool? widgetShowTeacher,
     bool? widgetShowLocation,
     bool? widgetShowCount,
@@ -869,6 +886,7 @@ class TimetableSettings {
     headerTextSize: headerTextSize ?? this.headerTextSize,
     showPeriodTimes: showPeriodTimes ?? this.showPeriodTimes,
     showWeather: showWeather ?? this.showWeather,
+    weatherIconWeight: weatherIconWeight ?? this.weatherIconWeight,
     widgetShowTeacher: widgetShowTeacher ?? this.widgetShowTeacher,
     widgetShowLocation: widgetShowLocation ?? this.widgetShowLocation,
     widgetShowCount: widgetShowCount ?? this.widgetShowCount,
@@ -917,6 +935,7 @@ class TimetableSettings {
     headerTextSize: o.headerTextSize,
     showPeriodTimes: o.showPeriodTimes,
     showWeather: o.showWeather,
+    weatherIconWeight: o.weatherIconWeight,
     widgetShowTeacher: o.widgetShowTeacher,
     widgetShowLocation: o.widgetShowLocation,
     widgetShowCount: o.widgetShowCount,
@@ -967,6 +986,7 @@ class TimetableSettings {
     'headerTextSize': headerTextSize,
     'showPeriodTimes': showPeriodTimes,
     'showWeather': showWeather,
+    'weatherIconWeight': weatherIconWeight.name,
     'widgetShowTeacher': widgetShowTeacher,
     'widgetShowLocation': widgetShowLocation,
     'widgetShowCount': widgetShowCount,
@@ -1099,6 +1119,10 @@ class TimetableSettings {
     headerTextSize: sanitizeHeaderTextSize(json['headerTextSize']),
     showPeriodTimes: _bool(json['showPeriodTimes'], true),
     showWeather: _bool(json['showWeather'], true),
+    weatherIconWeight: WeatherIconWeight.values.firstWhere(
+      (weight) => weight.name == json['weatherIconWeight'],
+      orElse: () => WeatherIconWeight.standard,
+    ),
     widgetShowTeacher: _bool(json['widgetShowTeacher'], true),
     widgetShowLocation: _bool(json['widgetShowLocation'], true),
     widgetShowCount: _bool(json['widgetShowCount'], true),

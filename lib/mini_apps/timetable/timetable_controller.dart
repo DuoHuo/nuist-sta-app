@@ -1783,6 +1783,7 @@ class TimetableController extends ChangeNotifier {
     'homeMaxExams',
     'headerTextSize',
     'showPeriodTimes',
+    'weatherIconWeight',
   };
 
   /// 影响桌面小组件的显示偏好键：只写 settings.json（不重写 snapshot.json），仍需通知小组件同步。

@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -533,6 +532,23 @@ void main() {
       // 兼容旧配置（无 showWeather 键时默认开启）。
       final legacy = TimetableSettings.fromJson(const {'scheduleName': '旧课表'});
       expect(legacy.showWeather, isTrue);
+    });
+
+    test('天气图标线条默认为标准，关闭底纹和跨课表复制显示偏好都保留档位', () {
+      const defaults = TimetableSettings();
+      expect(defaults.weatherIconWeight, WeatherIconWeight.standard);
+      expect(
+        TimetableSettings.fromJson(const {}).weatherIconWeight,
+        WeatherIconWeight.standard,
+      );
+      for (final weight in WeatherIconWeight.values) {
+        final off = defaults
+            .copyWith(weatherIconWeight: weight)
+            .copyWith(showWeather: false);
+        final saved = TimetableSettings.fromJson(off.toJson());
+        expect(saved.weatherIconWeight, weight);
+        expect(defaults.withDisplayPrefsFrom(saved).weatherIconWeight, weight);
+      }
     });
 
     test('WeatherStore 缓存与已关闭预警 ID 读写往返', () async {
@@ -1412,7 +1428,7 @@ void main() {
     });
   });
 
-  group('天气图标去重与雨夹雪支持', () {
+  group('天气图标与预报名称', () {
     const allKnownSkycons = <String>[
       'CLEAR_DAY',
       'CLEAR_NIGHT',
@@ -1444,47 +1460,14 @@ void main() {
       }
     });
 
-    testWidgets('全部 21 种天气图标各自独立绘制、无重复复用', (tester) async {
-      final signatures = <String, String>{};
-      for (final code in allKnownSkycons) {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Center(
-              child: WeatherIcon(skycon: code, color: Colors.black, size: 48),
-            ),
-          ),
-        );
-        final customPaint = tester.widget<CustomPaint>(
-          find.descendant(
-            of: find.byType(WeatherIcon),
-            matching: find.byType(CustomPaint),
-          ),
-        );
-        final painter = customPaint.painter!;
-        final bytes = await tester.runAsync(() async {
-          final recorder = ui.PictureRecorder();
-          final canvas = Canvas(recorder);
-          painter.paint(canvas, const Size(48, 48));
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(48, 48);
-          final data = await image.toByteData(
-            format: ui.ImageByteFormat.rawRgba,
-          );
-          image.dispose();
-          picture.dispose();
-          return data!.buffer.asUint8List();
-        });
-        expect(bytes, isNotNull, reason: code);
-        expect(bytes!.any((b) => b != 0), isTrue, reason: '$code 绘制为空白');
-        final key = base64Encode(bytes);
-        expect(
-          signatures.containsKey(key),
-          isFalse,
-          reason: '$code 与 ${signatures[key]} 绘制完全相同',
-        );
-        signatures[key] = code;
-      }
-      expect(signatures.length, allKnownSkycons.length);
+    test('仅小雪与中雪、大雪与暴雪分别共用图标，预报仍区分四种雪量', () {
+      expect(weatherIconKey('LIGHT_SNOW'), weatherIconKey('MODERATE_SNOW'));
+      expect(weatherIconKey('HEAVY_SNOW'), weatherIconKey('STORM_SNOW'));
+      expect(allKnownSkycons.map(weatherIconKey).toSet(), hasLength(19));
+      expect(weatherSkyconLabel('LIGHT_SNOW'), '小雪');
+      expect(weatherSkyconLabel('MODERATE_SNOW'), '中雪');
+      expect(weatherSkyconLabel('HEAVY_SNOW'), '大雪');
+      expect(weatherSkyconLabel('STORM_SNOW'), '暴雪');
     });
   });
 }

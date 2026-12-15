@@ -261,6 +261,20 @@ class TimetableSettingsPage extends StatelessWidget {
                           onChanged: (v) =>
                               update((x) => x.copyWith(showWeather: v)),
                         ),
+                        if (s.showWeather)
+                          TimetableSettingsChoiceRow<WeatherIconWeight>(
+                            key: const Key('tt_settings_weather_icon_weight'),
+                            title: '天气图标线条',
+                            showInlineOptions: false,
+                            options: {
+                              for (final weight in WeatherIconWeight.values)
+                                weight: weight.label,
+                            },
+                            selected: s.weatherIconWeight,
+                            onSelected: (weight) => update(
+                              (x) => x.copyWith(weatherIconWeight: weight),
+                            ),
+                          ),
                       ],
                     ),
                     TimetableSettingsGroup(
