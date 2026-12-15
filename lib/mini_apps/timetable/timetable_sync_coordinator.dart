@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../core/auth/portal_exceptions.dart';
+import '../../core/refresh/silent_refresh.dart';
 import 'timetable_api.dart';
 
 /// 教务同步状态。
@@ -80,10 +81,13 @@ class TimetableSyncOutcome {
     required this.automatic,
     this.failure = TimetableSyncFailure.none,
     this.offline = false,
+    this.exams = RefreshStatus.skipped,
   });
 
-  const TimetableSyncOutcome.success({required bool automatic})
-    : this._(success: true, automatic: automatic);
+  const TimetableSyncOutcome.success({
+    required bool automatic,
+    required RefreshStatus exams,
+  }) : this._(success: true, automatic: automatic, exams: exams);
 
   const TimetableSyncOutcome.failure({
     required bool automatic,
@@ -97,6 +101,9 @@ class TimetableSyncOutcome {
        );
 
   final bool success;
+
+  /// 考试失败保留旧数据，不改变课程的同步时间和重试策略。
+  final RefreshStatus exams;
 
   /// 是否自动触发（冷启动 / 网络恢复 / 打开课表页 / 回前台超 6 小时的静默补同步）。
   /// 手动同步图标、登录成功后的同步为 false；回前台的本地刷新本身不产生同步结果。
@@ -128,7 +135,7 @@ class TimetableSyncCoordinator {
   bool lastFailureOffline = false;
   bool offlineRetryPending = false;
   bool triggerBusy = false;
-  Future<void>? syncInFlight;
+  Future<TimetableSyncOutcome?>? syncInFlight;
   int portalBindingRevision = 0;
   Future<void> portalBindingChange = Future.value();
   bool nextSyncAuto = false;

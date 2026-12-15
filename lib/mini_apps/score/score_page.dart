@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/app_select.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
@@ -80,14 +81,19 @@ class _ScorePageState extends State<ScorePage> {
                 title: c.loading ? '正在获取成绩…' : '暂无成绩数据',
                 subtitle: c.error ?? '数据来自教务系统。',
                 isError: !c.loading && c.error != null,
-                onTap: c.loading ? null : c.refresh,
+                onTap: c.loading
+                    ? null
+                    : () => refreshWithFeedback(context, c.refresh),
               ),
             );
           } else {
             content = _CourseSection(records: report.recordsFor(term));
           }
           return RefreshIndicator(
-            onRefresh: showFitness ? c.refreshFitness : c.refresh,
+            onRefresh: () => refreshWithFeedback(
+              context,
+              showFitness ? c.refreshFitness : c.refresh,
+            ),
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -193,7 +199,8 @@ class _OverviewCard extends StatelessWidget {
                           iconSize: 18,
                           color: kScoreColor,
                           icon: const Icon(Icons.refresh),
-                          onPressed: controller.refresh,
+                          onPressed: () =>
+                              refreshWithFeedback(context, controller.refresh),
                         ),
                 ),
               ],
@@ -290,7 +297,7 @@ class _FitnessSection extends StatelessWidget {
         subtitle: Text(error.needsBinding ? '前往绑定' : '点击重试'),
         onTap: error.needsBinding
             ? () => AppNavigation.push(context, '/portal-bind')
-            : controller.refreshFitness,
+            : () => refreshWithFeedback(context, controller.refreshFitness),
       );
     } else if (batches.isEmpty && controller.fitnessLoading) {
       status = const SizedBox(
@@ -311,7 +318,9 @@ class _FitnessSection extends StatelessWidget {
           results == null ? '查询体测成绩' : '暂无体测成绩',
           style: TextStyle(fontSize: 13, color: palette.labelText),
         ),
-        onTap: results == null ? controller.refreshFitness : null,
+        onTap: results == null
+            ? () => refreshWithFeedback(context, controller.refreshFitness)
+            : null,
       );
     } else {
       status = null;

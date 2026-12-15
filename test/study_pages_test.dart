@@ -12,7 +12,9 @@ import 'package:nuist_sta_app/core/app_select.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
 import 'package:nuist_sta_app/core/debug/debug_environment.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
+import 'package:nuist_sta_app/core/refresh/silent_refresh.dart';
 import 'package:nuist_sta_app/core/theme.dart';
+import 'package:nuist_sta_app/shell/study/study_page.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_controller.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_models.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_summary_card.dart';
@@ -47,6 +49,98 @@ import 'package:nuist_sta_app/shell/deferred_while_hidden.dart';
 void main() {
   setUpAll(() async {
     await PuController.instance.ensureStarted();
+  });
+
+  testWidgets('学习页下拉等待错峰完成的卡片，只展示一次批次反馈', (tester) async {
+    final gate = Completer<void>();
+    var calls = 0;
+    final registry = AppRegistry([
+      for (final id in ['first', 'last'])
+        AppManifest.cardOnly(
+          id: id,
+          label: id,
+          studyCard: StudyCardContribution(
+            order: 1,
+            builder: (_) => Text(id),
+            onRefresh: () => SilentRefresh.run(
+              'test.study',
+              userInitiated: true,
+              action: () async {
+                calls++;
+                if (id == 'last') await gate.future;
+              },
+            ),
+          ),
+        ),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appLightTheme(),
+        home: StudyPage(registry: registry),
+      ),
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls, 2);
+    expect(find.text('已更新'), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('已更新'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('已更新'), findsNothing);
+  });
+
+  testWidgets('学习页部分失败时单项点名、多项只报数量，全部失败可整页重试', (tester) async {
+    final failures = {'第二课堂 PU'};
+    var requests = 0;
+    final registry = AppRegistry([
+      for (final label in ['学业概览', '成绩查询', '第二课堂 PU'])
+        AppManifest.cardOnly(
+          id: label,
+          label: label,
+          studyCard: StudyCardContribution(
+            order: 1,
+            builder: (_) => Text(label),
+            onRefresh: () async {
+              requests++;
+              if (failures.contains(label)) SilentRefresh.failCurrent();
+            },
+          ),
+        ),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appLightTheme(),
+        home: StudyPage(registry: registry),
+      ),
+    );
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.text('第二课堂 PU 更新失败'), findsOneWidget);
+    expect(find.textContaining('已更新'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    failures.add('成绩查询');
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.text('有 2 项数据更新失败'), findsOneWidget);
+    expect(find.text('查看详情'), findsNothing);
+    expect(find.text('重试'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    failures.add('学业概览');
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.text('更新失败，请稍后再试'), findsOneWidget);
+    failures.clear();
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(requests, 12);
+    expect(find.text('已更新'), findsOneWidget);
   });
 
   testWidgets('学习页 PU 大卡片窄屏显示学时并可整卡进入明细', (tester) async {

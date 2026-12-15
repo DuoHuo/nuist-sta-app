@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/navigation/app_navigation.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/weather/weather_alert_banner.dart';
 import '../../core/weather/weather_controller.dart';
@@ -64,7 +65,6 @@ class _TimetablePageState extends State<TimetablePage> {
       widget.weather ?? WeatherController.instance;
   TimetableController get _controller => _host.viewingController;
   TimetableController? _attachedViewing;
-  StreamSubscription<TimetableSyncOutcome>? _viewingOutcomeSub;
   PageController? _pageController;
   bool _ready = false;
   Object? _weekPagerInputs;
@@ -79,9 +79,6 @@ class _TimetablePageState extends State<TimetablePage> {
   ScheduleEvent? _focusedEvent;
   bool _eventFocusRevealed = false;
   String? _focusUnavailableMessage;
-
-  /// 每次同步结束的结果（成功 / 失败、是否自动），决定弹哪种 SnackBar。
-  StreamSubscription<TimetableSyncOutcome>? _outcomeSub;
 
   /// 同一次登录过期在本进程内只提示一次：弹过后置 true，
   /// [TimetableController.portalSessionExpired] 清掉后复位（见 [_watchSessionExpiry]）。
@@ -103,6 +100,8 @@ class _TimetablePageState extends State<TimetablePage> {
       resolveController: () => _controller,
       canPresent: () =>
           _ready &&
+          !_host.manualSyncing &&
+          !_controller.manualSyncing &&
           !_viewingWeekCleared &&
           !_openingEntryDetail &&
           !_pushingWidgetSettings &&
@@ -110,7 +109,6 @@ class _TimetablePageState extends State<TimetablePage> {
     );
     _host.addListener(_onHostChanged);
     _host.addListener(_maybeShowSessionExpired);
-    _outcomeSub = _host.syncOutcomes.listen(_onSyncOutcome);
     _syncViewingListener();
     _watchSessionExpiry(_host);
     unawaited(_host.refreshNextDayReminderWeather(_weather));
@@ -152,13 +150,10 @@ class _TimetablePageState extends State<TimetablePage> {
     if (!identical(_attachedViewing, _host)) {
       _attachedViewing?.removeListener(_syncPageToViewingWeek);
     }
-    _viewingOutcomeSub?.cancel();
-    _viewingOutcomeSub = null;
     _attachedViewing = current;
     current.viewingWeekListenable.addListener(_syncPageToViewingWeek);
     if (!identical(current, _host)) {
       current.addListener(_syncPageToViewingWeek);
-      _viewingOutcomeSub = current.syncOutcomes.listen(_onSyncOutcome);
     }
   }
 
@@ -388,8 +383,34 @@ class _TimetablePageState extends State<TimetablePage> {
   /// 顶栏同步图标：[TimetableController.manualSync]（不受节流）；未绑定门户时直接去登录，
   /// 不发请求也不弹网络失败。导入课表不支持教务同步。
   Future<void> _manualSync() async {
-    final started = await _controller.manualSync();
-    if (!mounted || started) return;
+    final controller = _controller;
+    if (controller.manualSyncing) return;
+    final result = await controller.manualSync();
+    if (!mounted ||
+        controller != _controller ||
+        !AppNavigation.isVisibleOf(context) ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    if (!result.batch.isEmpty) {
+      final outcome = result.jwxt;
+      if (outcome?.failure == TimetableSyncFailure.sessionExpired) {
+        _maybeShowSessionExpired();
+        return;
+      }
+      if (controller.pendingChangeAlerts.isNotEmpty) {
+        _queuePendingChangeAlert();
+        return;
+      }
+      showRefreshBatch(
+        context,
+        result.batch,
+        key: const Key('timetable_sync_snackbar'),
+        retryKey: const Key('timetable_sync_retry'),
+        onRetry: _manualSync,
+      );
+      return;
+    }
     if (_controller.isImportedSchedule) {
       ScaffoldMessenger.of(context).showSnackBar(
         AppSnackBar(
@@ -424,7 +445,7 @@ class _TimetablePageState extends State<TimetablePage> {
   /// 只在 [TimetableController.portalSessionExpired] 变为 true 后提示一次；页面打开时
   /// 已过期也提示一次。自动失败的圆点照常显示。
   void _maybeShowSessionExpired() {
-    if (!mounted || !_ready) return;
+    if (!mounted || !_ready || _host.manualSyncing) return;
     if (!_host.portalSessionExpired || _sessionExpiryNotified) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
@@ -455,82 +476,9 @@ class _TimetablePageState extends State<TimetablePage> {
     );
   }
 
-  /// 同步结束（[TimetableController.syncOutcomes]）后的浮动 SnackBar（不占布局）。
-  /// - 成功（手动 / 自动，是否在本周都一样）：只弹 2 秒「已同步」，无操作，浏览周不动
-  ///   （产品 10/18，SW01 / SW03）。
-  /// - 失败：登录过期见 [_maybeShowSessionExpired]；自动同步失败不弹（AS-1，只画圆点）；
-  ///   手动同步失败 4 秒，按失败类型给出文案与操作。
-  void _onSyncOutcome(TimetableSyncOutcome outcome) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    if (outcome.success) {
-      messenger.hideCurrentSnackBar();
-      // 有未通知变动时弹摘要 sheet，不再叠「已同步」SnackBar。
-      if (_controller.pendingChangeAlerts.isNotEmpty) {
-        _queuePendingChangeAlert();
-        return;
-      }
-      messenger.showSnackBar(
-        AppSnackBar(
-          key: Key('timetable_sync_snackbar'),
-          tone: AppSnackBarTone.success,
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-          persist: false,
-          content: Text('已同步'),
-        ),
-      );
-      return;
-    }
-    if (outcome.failure == TimetableSyncFailure.sessionExpired) return;
-    if (outcome.automatic) return;
-    final String text;
-    SnackBarAction? action;
-    switch (outcome.failure) {
-      case TimetableSyncFailure.network:
-      case TimetableSyncFailure.server:
-        // 断网 →「请检查网络」；超时类（network 但非断网）与服务端错误 →「同步超时」。
-        text =
-            outcome.failure == TimetableSyncFailure.network && outcome.offline
-            ? '同步失败，请检查网络'
-            : '同步超时，请稍后再试';
-        var fired = false;
-        action = SnackBarAction(
-          key: const Key('timetable_sync_retry'),
-          label: '重试',
-          onPressed: () {
-            if (fired) return;
-            fired = true;
-            messenger.hideCurrentSnackBar();
-            _manualSync();
-          },
-        );
-      case TimetableSyncFailure.sessionExpired:
-      case TimetableSyncFailure.unknown:
-      case TimetableSyncFailure.none:
-        text = '同步失败，请稍后再试';
-    }
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      AppSnackBar(
-        key: const Key('timetable_sync_snackbar'),
-        tone: AppSnackBarTone.error,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 4),
-        // 「重试」等操作不让它常驻：4 秒到时自动关闭。
-        persist: false,
-        content: Text(text),
-        action: action,
-      ),
-    );
-  }
-
   @override
   void dispose() {
     _changeAlertCoordinator.dispose();
-    _outcomeSub?.cancel();
-    _viewingOutcomeSub?.cancel();
     _attachedViewing?.viewingWeekListenable.removeListener(
       _syncPageToViewingWeek,
     );
@@ -711,6 +659,8 @@ class _TimetablePageState extends State<TimetablePage> {
                                         ),
                                     onSync: _manualSync,
                                     syncing:
+                                        active.manualSyncing ||
+                                        _host.manualSyncing ||
                                         active.syncStatus ==
                                             TimetableSyncStatus.syncing ||
                                         (_host.isViewingPrimary &&

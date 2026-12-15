@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/colors.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/navigation/app_navigation.dart';
@@ -186,10 +187,11 @@ class _PuPageState extends State<PuPage> {
         userInitiated: manual,
         rethrowNonNetwork: false,
       );
-      if (!ok && manual && mounted && id == revision) {
+      if (!mounted || id != revision) return;
+      if (ok && manual) showRefreshSuccess(context);
+      if (!ok && manual) {
         setState(() => message = '获取 PU 数据失败，请重试');
       }
-      if (!mounted || id != revision) return;
       setState(() {
         rows = personalRows;
         rowStatuses = {

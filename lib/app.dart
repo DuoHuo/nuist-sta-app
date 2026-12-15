@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/app_info.dart';
-import 'core/app_snack_bar.dart';
 import 'core/auth/student_academic_info.dart';
 import 'core/debug/debug_environment.dart';
 import 'core/logging/app_log.dart';
@@ -20,7 +19,6 @@ import 'core/navigation/app_page.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/privacy/privacy_consent_dialog.dart';
 import 'core/navigation/app_navigation.dart';
-import 'core/refresh/silent_refresh.dart';
 import 'core/schedule/weekly_classes.dart';
 import 'core/predictive_back_setting.dart';
 import 'core/theme.dart';
@@ -94,11 +92,6 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
           Platform.isAndroid &&
           !Platform.environment.containsKey('FLUTTER_TEST'));
 
-  /// 全局 SnackBar 入口：用户主动刷新成功后在这里弹一次「已更新」。
-  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
-
-  /// 上一次「已更新」提示的时间：下拉会并发刷新多个模块，同批成功只弹一次。
-  DateTime? _lastUpdatedAt;
   StreamSubscription<List<ConnectivityResult>>? _networkSubscription;
   String? _network;
   Timer? _networkDebounce;
@@ -195,7 +188,6 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
       }
     }
     WidgetsBinding.instance.addObserver(this);
-    SilentRefresh.updated.addListener(_onRefreshUpdated);
     if (widget.networkChanges != null ||
         (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST'))) {
       try {
@@ -404,33 +396,6 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     }
   }
 
-  /// 用户主动刷新成功后的统一轻提示。
-  ///
-  /// issue #31 的口径是「不展示更新过程、不展示失败，只展示更新成功」：失败与
-  /// 网络重试只写诊断日志，成功才给这一次反馈。
-  void _onRefreshUpdated() {
-    final messenger = _messengerKey.currentState;
-    if (messenger == null) return;
-    // 一次下拉会并发刷新多张卡，逐个成功都会通知；400ms 内的连续通知只弹一次。
-    final now = DateTime.now();
-    final last = _lastUpdatedAt;
-    if (last != null &&
-        now.difference(last) < const Duration(milliseconds: 400)) {
-      return;
-    }
-    _lastUpdatedAt = now;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        AppSnackBar(
-          // 上游 0.2.6 起底部提示统一用 AppSnackBar（成功用对勾图标）。
-          tone: AppSnackBarTone.success,
-          content: const Text('已更新'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-  }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _log.debug('state.changed', fields: {'state': state.name});
@@ -448,7 +413,6 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    SilentRefresh.updated.removeListener(_onRefreshUpdated);
     WidgetsBinding.instance.removeObserver(this);
     _networkSubscription?.cancel();
     _networkDebounce?.cancel();
@@ -478,7 +442,6 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
       builder: (context, _) => MaterialApp.router(
         title: kAppName,
         debugShowCheckedModeBanner: !DebugEnvironment.enabled,
-        scaffoldMessengerKey: _messengerKey,
         theme: appLightTheme(
           predictiveBack: AppPredictiveBack.instance.value,
           transitionDuration: AppBackAnimationSpeed.instance.value.duration,

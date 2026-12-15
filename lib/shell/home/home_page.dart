@@ -37,16 +37,19 @@ class HomePage extends StatelessWidget {
   final AppRegistry? registry;
   final WeatherController? weather;
 
-  /// 并发刷新所有提供了 [AppManifest.onHomeRefresh] 的首页卡片。
-  ///
-  /// 走 [SilentRefresh.runAll]：单个模块失败自动重试且只写诊断日志，不打断其他
-  /// 卡片，界面上也不出现「更新中 / 更新失败」的动画与文案（issue #31）。
-  Future<void> _refreshAll() => SilentRefresh.runAll('shell.home', {
-    'weather': () =>
-        (weather ?? WeatherController.instance).refresh(force: true),
-    for (final app in (registry ?? appRegistry).apps)
-      app.id: ?app.onHomeRefresh,
-  });
+  /// 天气与首页卡片并行刷新，所有来源结束后再反馈一次。
+  Future<RefreshBatch> _refreshAll() {
+    final apps = (registry ?? appRegistry).apps;
+    return SilentRefresh.runAll(
+      'shell.home',
+      {
+        'weather': () =>
+            (weather ?? WeatherController.instance).refresh(force: true),
+        for (final app in apps) app.id: ?app.onHomeRefresh,
+      },
+      labels: {'weather': '天气', for (final app in apps) app.id: app.label},
+    );
+  }
 
   /// 构造单个首页宫格入口。
   Widget _buildGridItem(BuildContext context, AppManifest app) => AppGridItem(
@@ -108,7 +111,7 @@ class HomePage extends StatelessWidget {
               : WeatherAlertBanner(controller: weatherController),
           child: child!,
         ),
-        child: PullToRefresh(
+        child: PullToRefresh.batch(
           onRefresh: _refreshAll,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),

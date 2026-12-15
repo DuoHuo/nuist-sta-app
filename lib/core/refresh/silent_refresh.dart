@@ -2,20 +2,29 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
 
 import '../auth/portal_exceptions.dart';
 import '../logging/app_log.dart';
 import '../logging/diagnostic_error.dart';
 
-/// 静默刷新的统一口径（issue #31「数据更新无感化、失败自动处理」）。
-///
-/// 约定：
-/// - 界面不出现「更新中」动画，也不展示网络类失败的文案，失败只写诊断日志；
-/// - 网络类失败按 [retryDelays] 自动重试，其他失败不重试；
-/// - 网络类失败重试耗尽后不向上抛，避免各页面各写一套失败 UI；
-/// - 凭据类失败（[PortalCredentialError]）仍向上抛：这类失败必须让用户重新绑定，
-///   静默处理会让用户永远不知道该重新绑。
+/// 一次刷新中各个数据来源的最终状态。
+enum RefreshStatus { success, degraded, failure, skipped }
+
+/// 同一操作的刷新结果，按任务声明顺序保留展示名称。
+class RefreshBatch {
+  RefreshBatch(Map<String, RefreshStatus> parts)
+    : parts = Map.unmodifiable(parts);
+
+  final Map<String, RefreshStatus> parts;
+
+  bool get hasUpdated => parts.values.any(
+    (s) => s == RefreshStatus.success || s == RefreshStatus.degraded,
+  );
+  bool get hasFailure => parts.containsValue(RefreshStatus.failure);
+  bool get isEmpty => !hasUpdated && !hasFailure;
+}
+
+/// 负责执行刷新、重试和收集结果。只有发起操作的界面决定如何反馈。
 class SilentRefresh {
   const SilentRefresh._();
 
@@ -84,14 +93,27 @@ class SilentRefresh {
     Duration(seconds: 3),
   ];
 
-  /// 「用户主动刷新成功」的计数，壳层监听后弹一次「已更新」轻提示。
-  ///
-  /// 只有用户主动触发的刷新（点卡片刷新、下拉刷新）才会加一；自动刷新（首次
-  /// 进入、门户绑定变化、回到前台）全程静默，不加计数。
-  static final ValueNotifier<int> updated = ValueNotifier<int>(0);
+  /// 复合任务将实际数据来源交给外层批次，避免把多个来源算作一张卡片。
+  static void reportParts(RefreshBatch batch) {
+    final execution = Zone.current[_executionKey] as _RefreshExecution?;
+    if (execution == null) return;
+    execution.parts = batch.parts;
+    execution.outcome = batch.isEmpty
+        ? 'skipped'
+        : !batch.hasUpdated
+        ? 'failure'
+        : batch.hasFailure || batch.parts.containsValue(RefreshStatus.degraded)
+        ? 'degraded'
+        : 'success';
+  }
 
-  /// 记一次用户主动刷新的成功，供壳层提示。
-  static void notifyUpdated() => updated.value++;
+  /// 单独的手动刷新也要等待控制器返回真实结果，包括合流中的请求。
+  static Future<bool> runSingle(Future<void> Function() action) async {
+    final task = track(action);
+    await task;
+    final outcome = _trackedResults[task]!.outcome;
+    return outcome == 'success' || outcome == 'degraded';
+  }
 
   /// 判断失败是否属于「可安全重试」的网络层失败：超时、连不上、连接被重置。
   ///
@@ -176,10 +198,7 @@ class SilentRefresh {
         } else {
           log.info('refresh.completed', fields: resultFields);
         }
-        // 成功必须让用户看到（issue #31：不展示过程、不展示失败，只展示成功）。
-        final succeeded = outcome == 'success' || outcome == 'degraded';
-        if (userInitiated && succeeded) notifyUpdated();
-        return succeeded;
+        return outcome == 'success' || outcome == 'degraded';
       } catch (error, stackTrace) {
         watch.stop();
         final network = isNetworkFailure(error);
@@ -223,15 +242,12 @@ class SilentRefresh {
     }
   });
 
-  /// 并发跑一批刷新任务，各自静默、互不影响，返回是否有任一模块成功。
-  ///
-  /// 用于首页与学习页的下拉刷新：壳只负责并发调度与日志，不感知各模块的
-  /// 业务状态；「已更新」提示由各模块自己的 [run] 在成功时发出。
-  /// [tasks] 的键是模块 id，进日志字段便于定位失败来源。
-  static Future<bool> runAll(
+  /// 等待所有任务（含重试）结束，日志沿用模块 id，界面使用模块名称。
+  static Future<RefreshBatch> runAll(
     String scope,
-    Map<String, Future<void> Function()> tasks,
-  ) => AppLog.logger(scope).startSpan().run(() async {
+    Map<String, Future<void> Function()> tasks, {
+    Map<String, String> labels = const {},
+  }) => AppLog.logger(scope).startSpan().run(() async {
     final log = AppLog.logger(scope);
     final watch = Stopwatch()..start();
     final results = await Future.wait([
@@ -286,18 +302,26 @@ class SilentRefresh {
               break;
             }
           }
-          return execution.outcome;
+          return (id: entry.key, execution: execution);
         }),
     ]);
-    final successCount = results.where((value) => value == 'success').length;
-    final degradedCount = results.where((value) => value == 'degraded').length;
-    final failureCount = results.where((value) => value == 'failure').length;
+    final successCount = results
+        .where((value) => value.execution.outcome == 'success')
+        .length;
+    final degradedCount = results
+        .where((value) => value.execution.outcome == 'degraded')
+        .length;
+    final failureCount = results
+        .where((value) => value.execution.outcome == 'failure')
+        .length;
     final fields = {
       'count': tasks.length,
       'success_count': successCount,
       'failure_count': failureCount,
       'partial_failure_count': degradedCount,
-      'skipped_count': results.where((value) => value == 'skipped').length,
+      'skipped_count': results
+          .where((value) => value.execution.outcome == 'skipped')
+          .length,
       'duration_ms': watch.elapsedMilliseconds,
       'outcome': failureCount == tasks.length && failureCount > 0
           ? 'failure'
@@ -312,13 +336,20 @@ class SilentRefresh {
     } else {
       log.info('refresh.batch_completed', fields: fields);
     }
-    // 成功提示由 [run] 在每次真正成功时发出：批量并发时「有任一成功」不代表
-    // 其他模块也成功，这里不能再统一提示，否则会把失败的刷新也报成「已更新」。
-    return successCount + degradedCount > 0;
+    return RefreshBatch({
+      for (final result in results)
+        if (result.execution.parts case final parts?)
+          ...parts
+        else
+          labels[result.id] ?? result.id: RefreshStatus.values.byName(
+            result.execution.outcome,
+          ),
+    });
   });
 }
 
 class _RefreshExecution {
+  Map<String, RefreshStatus>? parts;
   String outcome = 'success';
   String? reason;
 

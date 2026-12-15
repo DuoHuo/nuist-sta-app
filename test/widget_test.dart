@@ -12,6 +12,8 @@ import 'package:nuist_sta_app/core/predictive_back_setting.dart';
 import 'package:nuist_sta_app/core/navigation/app_page.dart';
 import 'package:nuist_sta_app/shell/profile/settings/app_icon_page.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_sheet.dart';
 import 'package:nuist_sta_app/shell/home/app_grid_item.dart';
@@ -738,6 +740,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('统一门户'), findsOneWidget);
     expect(find.text('深色模式'), findsNothing);
+  });
+
+  testWidgets('从首页进入课表后，底部提示使用已隐藏的页签区域并避开系统手势', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.padding = const FakeViewPadding(top: 43, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 43, bottom: 24);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+    final controller = TimetableController.instance;
+    controller.debugSetSnapshot(TimetableSnapshot(syncedAt: DateTime.now()));
+    addTearDown(controller.debugReset);
+    final tabTop = tester.getTopLeft(find.text('首页')).dy;
+    await tester.ensureVisible(find.text('课表'));
+    await tester.tap(find.text('课表'));
+    await tester.pumpAndSettle();
+    final sync = find.byTooltip('同步');
+    expect(sync, findsOneWidget);
+    ScaffoldMessenger.of(tester.element(sync))
+        .showSnackBar(const SnackBar(content: Text('已更新')));
+    await tester.pumpAndSettle();
+    final bottom = tester.getBottomLeft(find.byType(SnackBar)).dy;
+    expect(bottom, greaterThan(tabTop));
+    expect(bottom, lessThanOrEqualTo(844 - 24));
   });
 
   testWidgets('全面屏底栏避让系统安全区且全局 SnackBar 不遮挡页签', (tester) async {

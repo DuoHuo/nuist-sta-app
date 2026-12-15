@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
@@ -61,7 +62,7 @@ class _ScoreCardState extends State<ScoreCard> {
           body = _Placeholder(
             text: c.loading ? '正在获取成绩…' : (c.error ?? '暂无成绩数据'),
             action: c.loading ? null : '重试',
-            onTap: c.refresh,
+            onTap: () => refreshWithFeedback(context, c.refresh),
             isError: !c.loading && c.error != null,
           );
         } else {

@@ -18,7 +18,7 @@ lib/
 │   ├── navigation/          # 固定分支导航器、所属栏跳转与预测性返回协调
 │   ├── network/             # 社团自有接口客户端、校园 VPN 状态机与 Rust FFI 封装
 │   ├── privacy/             # 隐私政策同意状态、匿名标识与同意/撤回弹窗
-│   ├── refresh/             # silent_refresh.dart：静默自动刷新、失败重试与防重提示
+│   ├── refresh/             # 刷新执行、网络重试、结果汇总与界面提示
 │   ├── schedule/            # WeeklyClasses：跨小程序「本周课程」接口（课表提供，地图读取）
 │   ├── ui/                  # miuix_dialog.dart（Miuix 弹窗）、app_bottom_sheet.dart（统一底部弹层）
 │   ├── app_manifest.dart    # AppManifest 与 StudyCardContribution 定义
@@ -106,7 +106,26 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 
 一个小程序可以接入四个 UI 位置：首页宫格图标、首页常驻卡片、学习页常驻卡片和 `/apps/<id>` 全屏详情页，都只需要改自己的 manifest 和 `registry.dart`，不用动壳。首页和学习页的卡片外层包了 `DeferredWhileHidden`：前台可见时直接构建，不可见时（如后台预加载的学习页、从小组件直达课表时压在底下的首页）延后分批构建，避免和首帧抢主线程。
 
-首页与学习页的刷新走 `lib/core/refresh/silent_refresh.dart`：后台自动刷新不转圈、失败也不弹窗，只记 `WARNING` 日志；手动下拉保留转圈，失败显示友好提示，只有真正刷新成功才提示「已更新」（400ms 去重）。网络超时和断连自动重试 2 次（1s、3s），但凭据失效不会静默吞掉，必须上抛提示用户重绑。
+## 刷新与结果提示
+
+`lib/core/refresh/silent_refresh.dart` 负责执行任务、重试和汇总结果。网络超时或断连默认最多重试两次，分别等待 1 秒和 3 秒。凭据失效不做网络重试，交由业务层处理。后台自动刷新（包括 PU）不弹刷新结果提示。
+
+手动刷新时，发起操作的页面等本批任务和重试全部结束，再通过 `lib/core/refresh/refresh_feedback.dart` 的 `showRefreshBatch` 展示一次结果。页面已退出或不可见时不提示。提示靠近屏幕底部安全区，仅在有可见底栏时为底栏留出空间。
+
+- 首页和学习页用 `PullToRefresh.batch` 接收 `SilentRefresh.runAll` 返回的 `RefreshBatch`。首页并行刷新天气和首页卡片，学习页并行刷新已注册回调的学习卡片。单项失败不打断其他任务。
+- 课表页的 `manualSync` 先同步课程再拉取考试安排，PU 与这两个步骤并行。三项分别计入结果，考试失败不改变课程的同步结果。首页由考试卡片上报这三项，课表卡片成功重读本地数据不算一次远程更新。
+
+汇总时忽略跳过项（`skipped`）。成功（`success`）和数据仍可用的降级结果（`degraded`）都算已更新。
+
+| 本批结果 | 页面提示 |
+| --- | --- |
+| 全部跳过或没有任务 | 不提示 |
+| 有更新且没有失败 | 已更新 |
+| 有更新，仅一项失败 | 只显示失败项，如「第二课堂 PU 更新失败」 |
+| 有更新，两项或以上失败 | 只显示失败数量，如「有 2 项数据更新失败」 |
+| 所有参与更新的项都失败 | 「更新失败，请稍后再试」，点「重试」重新执行原操作 |
+
+部分失败时不列出成功项，也不提供「查看详情」。课表页优先处理登录过期，其次展示待通知的课表变动摘要，两种情况都不再叠加刷新结果提示。
 
 ## 依赖方向
 

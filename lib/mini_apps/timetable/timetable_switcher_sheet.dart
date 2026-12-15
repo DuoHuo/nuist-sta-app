@@ -7,6 +7,7 @@ import 'package:flutter_miuix/miuix.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_controller.dart';
@@ -476,15 +477,17 @@ class _TimetableSwitcherContentState extends State<TimetableSwitcherContent> {
     }
     setState(() => _resyncingOwn = true);
     try {
-      await widget.controller.manualSync();
+      final result = await widget.controller.manualSync();
       await widget.controller.discoverHistoricalTerms(forceRescan: true);
       if (!mounted) return;
-      messenger.showSnackBar(
-        AppSnackBar(
-          tone: AppSnackBarTone.success,
-          content: const Text('已重新拉取我的课表'),
-        ),
-      );
+      if (result.jwxt?.failure != TimetableSyncFailure.sessionExpired) {
+        showRefreshBatch(
+          context,
+          result.batch,
+          onRetry: _resyncAllOwn,
+          successMessage: '已重新拉取我的课表',
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(
@@ -677,7 +680,17 @@ class _ScheduleItemTile extends StatelessWidget {
           (meta.termCode.isNotEmpty &&
               meta.termCode == controller.currentTermCode);
       if (isCurrent) {
-        await controller.manualSync();
+        final result = await controller.manualSync();
+        if (context.mounted &&
+            result.jwxt?.failure != TimetableSyncFailure.sessionExpired) {
+          showRefreshBatch(
+            context,
+            result.batch,
+            onRetry: () => _resyncOne(context),
+            successMessage: '已重新拉取「${meta.name}」',
+          );
+        }
+        return;
       } else if (meta.termCode.isNotEmpty) {
         await controller.syncHistoricalTerm(meta.termCode);
       }

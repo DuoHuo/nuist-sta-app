@@ -191,16 +191,13 @@ void main() {
       }
 
       final h = harness();
-      final updated = SilentRefresh.updated.value;
       await h.controller.ensureStarted();
       expect(h.queries, 0);
       expect(h.controller.portalBound, isTrue);
-      await h.controller.refresh();
+      expect(await SilentRefresh.runSingle(h.controller.refresh), isTrue);
       expect(h.queries, 1);
-      expect(SilentRefresh.updated.value, updated + 1);
       await h.controller.onPortalBindingChanged(true);
       expect(h.queries, 2);
-      expect(SilentRefresh.updated.value, updated + 1);
 
       clock = clock.add(const Duration(minutes: 1));
       final expired = harness();
@@ -658,19 +655,16 @@ void _registerStudyCases<T>(
       await controller.ensureStarted();
       expect(dependencies.requests, 1);
 
-      // 3) 空缓存首次自动刷新不发手动成功提示，手动刷新立即执行并累加提示。
+      // 3) 空缓存首次自动刷新后，手动刷新仍能立即执行。
       controller.debugReset();
       dependencies.cached = null;
-      final updated = SilentRefresh.updated.value;
       await controller.ensureCacheLoaded();
       expect(dependencies.requests, 1);
       expect(controller.data(), isNull);
       await controller.ensureStarted();
       expect(dependencies.requests, 2);
-      expect(SilentRefresh.updated.value, updated);
-      await controller.refresh();
+      expect(await SilentRefresh.runSingle(controller.refresh), isTrue);
       expect(dependencies.requests, 3);
-      expect(SilentRefresh.updated.value, updated + 1);
 
       // 4) 未绑定：ensureCacheLoaded 与 ensureStarted 均不发请求。
       controller.debugReset();

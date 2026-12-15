@@ -34,7 +34,7 @@ void main() {
       final succeeded = await SilentRefresh.runAll('test.batch', {
         'shared': () => SilentRefresh.join(shared),
       });
-      expect(succeeded, isTrue);
+      expect(succeeded.hasUpdated, isTrue);
       final completed = records.singleWhere(
         (record) => record['event'] == 'refresh.batch_completed',
       );
@@ -58,7 +58,7 @@ void main() {
           'shared': () => SilentRefresh.join(shared),
         });
         gate.complete();
-        expect(await batch, outcome == 'degraded');
+        expect((await batch).hasUpdated, outcome == 'degraded');
         final completed = records.singleWhere(
           (record) => record['event'] == 'refresh.batch_completed',
         );
@@ -114,7 +114,7 @@ void main() {
           );
         },
       });
-      expect(succeeded, isFalse);
+      expect(succeeded.hasUpdated, isFalse);
       final batch = records.singleWhere(
         (r) => r['event'] == 'refresh.batch_completed',
       );
@@ -130,7 +130,6 @@ void main() {
     });
 
     test('失效结果不记成功，不发已更新提示', () async {
-      final before = SilentRefresh.updated.value;
       final succeeded = await SilentRefresh.run(
         'test.stale',
         action: () async {
@@ -139,7 +138,6 @@ void main() {
         userInitiated: true,
       );
       expect(succeeded, isFalse);
-      expect(SilentRefresh.updated.value, before);
       expect(records.where((r) => r['event'] == 'refresh.completed'), isEmpty);
       expect(records.last['event'], 'refresh.skipped');
     });
@@ -212,8 +210,7 @@ void main() {
   });
 
   group('静默刷新', () {
-    test('成功时按用户主动刷新触发一次「已更新」', () async {
-      final before = SilentRefresh.updated.value;
+    test('手动刷新只执行一次并返回成功', () async {
       var calls = 0;
       final ok = await SilentRefresh.run(
         'test.silent_refresh',
@@ -222,17 +219,14 @@ void main() {
       );
       expect(ok, isTrue);
       expect(calls, 1);
-      expect(SilentRefresh.updated.value, before + 1);
     });
 
-    test('自动刷新成功不触发提示计数', () async {
-      final before = SilentRefresh.updated.value;
+    test('自动刷新返回成功', () async {
       final ok = await SilentRefresh.run(
         'test.silent_refresh',
         action: () async {},
       );
       expect(ok, isTrue);
-      expect(SilentRefresh.updated.value, before);
     });
 
     test('网络类失败重试耗尽后返回 false 且不抛出', () async {
@@ -280,44 +274,56 @@ void main() {
     });
 
     test('批量刷新不因单个模块抛错中断，且批量层不再统一提示', () async {
-      final before = SilentRefresh.updated.value;
       var second = 0;
       final ok = await SilentRefresh.runAll('test.silent_refresh', {
         'broken': () async => throw StateError('合成刷新失败'),
         'healthy': () async => second++,
       });
-      expect(ok, isTrue);
+      expect(ok.hasUpdated, isTrue);
+      expect(ok.hasFailure, isTrue);
       expect(second, 1);
-      // 批量层「有任一成功」不代表其他模块成功，不能据此提示「已更新」，
-      // 否则失败的刷新也会被报成成功。
-      expect(SilentRefresh.updated.value, before);
     });
 
-    test('批量里各模块自己成功时各发一次提示（界面侧做去重）', () async {
-      final before = SilentRefresh.updated.value;
-      final ok = await SilentRefresh.runAll('test.silent_refresh', {
-        'a': () => SilentRefresh.run(
-          'test.silent_refresh',
-          action: () async {},
-          userInitiated: true,
-        ),
-        'b': () => SilentRefresh.run(
-          'test.silent_refresh',
-          action: () async {},
-          userInitiated: true,
-        ),
+    test('批次等待最后一个任务，并按来源保留复合同步的部分失败和跳过', () async {
+      final gate = Completer<void>();
+      var finished = false;
+      final batch = SilentRefresh.runAll(
+        'test.silent_refresh',
+        {
+          'a': () => SilentRefresh.run(
+            'test.a',
+            action: () async {},
+            userInitiated: true,
+          ),
+          'b': () async {
+            await gate.future;
+            SilentRefresh.reportParts(
+              RefreshBatch({
+                '课表': RefreshStatus.success,
+                '考试安排': RefreshStatus.failure,
+                'PU': RefreshStatus.skipped,
+              }),
+            );
+          },
+        },
+        labels: {'a': '学业概览'},
+      ).whenComplete(() => finished = true);
+      await pumpEventQueue();
+      expect(finished, isFalse);
+      gate.complete();
+      expect((await batch).parts, {
+        '学业概览': RefreshStatus.success,
+        '课表': RefreshStatus.success,
+        '考试安排': RefreshStatus.failure,
+        'PU': RefreshStatus.skipped,
       });
-      expect(ok, isTrue);
-      expect(SilentRefresh.updated.value, before + 2);
     });
 
-    test('批量刷新全部失败时返回 false 且不提示', () async {
-      final before = SilentRefresh.updated.value;
+    test('批量刷新全部失败不记为更新成功', () async {
       final ok = await SilentRefresh.runAll('test.silent_refresh', {
         'broken': () async => throw StateError('合成刷新失败'),
       });
-      expect(ok, isFalse);
-      expect(SilentRefresh.updated.value, before);
+      expect(ok.hasUpdated, isFalse);
     });
   });
 }

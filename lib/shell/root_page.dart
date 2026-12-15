@@ -230,9 +230,13 @@ class _RootPageState extends State<RootPage> {
                     ),
                 ],
               ),
-              // 固定底栏几何为全局提示保留空间；真实底栏属于各分支根页，
-              // 详情路由覆盖根页，导航器始终占满面板。
-              bottomNavigationBar: SizedBox(height: barSlotHeight),
+              // 全局提示只避让仍有底栏可见的面板，详情退场期间沿用详情布局。
+              bottomNavigationBar:
+                  safeRects.keys.any(
+                    (index) => !navigation.hasVisibleDetails(index),
+                  )
+                  ? SizedBox(height: barSlotHeight)
+                  : null,
             );
             // 面板切换只改变可见性，也要通知根路由更新系统返回登记。
             // 仅有可见详情、内部保护或弹层时接管，耗尽后立即恢复系统退出。

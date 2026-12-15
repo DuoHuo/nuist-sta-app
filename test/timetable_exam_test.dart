@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nuist_sta_app/core/auth/portal_http.dart';
+import 'package:nuist_sta_app/core/refresh/silent_refresh.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -607,7 +608,7 @@ void main() {
       expect(jwxtExams(), hasLength(2));
 
       t = t.add(const Duration(minutes: 1));
-      expect(await _c.manualSync(), isTrue);
+      expect((await _c.manualSync()).jwxt, isNotNull);
       expect(examCalls, 3);
     });
 
@@ -616,7 +617,10 @@ void main() {
       expect(await _c.onAppStart(), isTrue);
       expect(examCalls, 1);
       exams = (_) async => throw TimeoutException('t');
-      await _c.manualSync();
+      final result = await _c.manualSync();
+      expect(result.batch.parts['课表'], RefreshStatus.success);
+      expect(result.batch.parts['考试安排'], RefreshStatus.failure);
+      expect(result.batch.parts['PU'], RefreshStatus.skipped);
       expect(examCalls, 2, reason: 'one request per sync, no retry loop');
       await pumpEventQueue();
       expect(examCalls, 2);

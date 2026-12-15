@@ -146,9 +146,7 @@ class AppManifest {
 
   /// 可选：首页下拉刷新时调用，用来刷新 [homeCard] 的数据。
   ///
-  /// 壳会并发调用所有小程序的这个回调，等全部完成后收起；失败由静默刷新
-  /// （`core/refresh/silent_refresh.dart`）统一重试并写诊断日志，界面不出现
-  /// 「更新中 / 更新失败」的动画与文案，模块自己也不要弹提示（issue #31）。
+  /// 壳并发执行各模块回调，等待全部完成后统一展示结果。模块只上报结果。
   final Future<void> Function()? onHomeRefresh;
 
   /// 是否在首页宫格展示入口；不影响首页卡片或全屏路由。
@@ -207,7 +205,7 @@ class StudyCardContribution {
 
   /// 可选的下拉刷新操作。
   ///
-  /// 壳并发调用所有回调并等待完成，失败统一重试并写日志、不在界面提示；
+  /// 壳并发调用所有回调并等待完成，汇总结果后统一展示一次提示。
   /// 静态卡片可以不提供刷新操作。
   final Future<void> Function()? onRefresh;
 }

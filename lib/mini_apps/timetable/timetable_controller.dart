@@ -253,8 +253,9 @@ class TimetableController extends ChangeNotifier {
   TimetableSyncFailure _syncFailure = TimetableSyncFailure.none;
   late final TimetableSyncCoordinator _syncCoordinator =
       TimetableSyncCoordinator(clock: () => syncClock());
-  Future<void>? get _syncInFlight => _syncCoordinator.syncInFlight;
-  set _syncInFlight(Future<void>? value) =>
+  Future<TimetableSyncOutcome?>? get _syncInFlight =>
+      _syncCoordinator.syncInFlight;
+  set _syncInFlight(Future<TimetableSyncOutcome?>? value) =>
       _syncCoordinator.syncInFlight = value;
   int get _portalBindingRevision => _syncCoordinator.portalBindingRevision;
 
@@ -802,8 +803,8 @@ class TimetableController extends ChangeNotifier {
   final StreamController<TimetableSyncOutcome> _syncOutcomes =
       StreamController<TimetableSyncOutcome>.broadcast();
 
-  /// 每次同步（任意来源）结束时触发一次：成功或失败（含失败分类、是否自动）。
-  /// UI 用它决定是否弹「已同步」/「回到本周」或失败轻提示。
+  /// 广播教务同步结果，供课表提醒服务重新安排通知。
+  /// 手动刷新提示由发起页等 [manualSync] 返回整批结果后统一展示。
   Stream<TimetableSyncOutcome> get syncOutcomes => _syncOutcomes.stream;
 
   TimetableSyncOutcome? _lastSyncOutcome;
@@ -2244,7 +2245,7 @@ class TimetableController extends ChangeNotifier {
 
   /// 从教务 wdkb 同步课表（复用门户会话）。失败保留缓存并在同步条提示。
   /// 进行中再次调用返回同一个 Future（不重复请求）。
-  Future<void> syncFromJwxt() {
+  Future<TimetableSyncOutcome?> syncFromJwxt() {
     if (_manager != null && activeStorageId != kDefaultScheduleId) {
       if (isImportedSchedule) {
         _statusMessage = '导入的课表不支持从教务同步';
@@ -2264,7 +2265,7 @@ class TimetableController extends ChangeNotifier {
     }
     final automatic = _nextSyncAuto;
     _nextSyncAuto = false;
-    late final Future<void> f;
+    late final Future<TimetableSyncOutcome?> f;
     f = SilentRefresh.track(
       () => _doSync(automatic: automatic).whenComplete(() {
         if (identical(_syncInFlight, f)) _syncInFlight = null;
@@ -2274,34 +2275,34 @@ class TimetableController extends ChangeNotifier {
     return SilentRefresh.join(f);
   }
 
-  Future<void> _syncDefaultFromHost() async {
+  Future<TimetableSyncOutcome?> _syncDefaultFromHost() async {
     final automatic = _nextSyncAuto;
     _nextSyncAuto = false;
     final scoped = await _ensureScopedController(kDefaultScheduleId);
     scoped._portalBound = _portalBound;
     scoped._nextSyncAuto = automatic;
-    await scoped.syncFromJwxt();
+    final outcome = await scoped.syncFromJwxt();
+    if (outcome == null) return null;
     _syncStatus = scoped._syncStatus;
     _syncFailure = scoped._syncFailure;
     _lastAutoSyncFailed = scoped._lastAutoSyncFailed;
-    _lastSyncOutcome = scoped._lastSyncOutcome;
+    _lastSyncOutcome = outcome;
     _portalSessionExpired = scoped._portalSessionExpired;
     if (_primaryScheduleId == kDefaultScheduleId) {
       await _reloadPendingChanges(replace: true);
     }
     notifyListeners();
-    if (scoped._lastSyncOutcome case final outcome?) {
-      _syncOutcomes.add(outcome);
-    }
+    _syncOutcomes.add(outcome);
+    return outcome;
   }
 
-  Future<void> _syncHistoricalScoped() {
+  Future<TimetableSyncOutcome?> _syncHistoricalScoped() {
     final inFlight = _syncInFlight;
     if (inFlight != null) return SilentRefresh.join(inFlight);
     if (_loading) return Future.value();
     final term = settings.termCode.trim();
     if (term.isEmpty) return Future.value();
-    late final Future<void> f;
+    late final Future<TimetableSyncOutcome?> f;
     f = _doSyncHistorical(term).whenComplete(() {
       if (identical(_syncInFlight, f)) _syncInFlight = null;
     });
@@ -2309,7 +2310,7 @@ class TimetableController extends ChangeNotifier {
     return f;
   }
 
-  Future<void> _doSyncHistorical(String term) async {
+  Future<TimetableSyncOutcome?> _doSyncHistorical(String term) async {
     final host = _manager ?? this;
     final bindingRevision = host._portalBindingRevision;
     TimetableSyncOutcome? outcome;
@@ -2329,7 +2330,7 @@ class TimetableController extends ChangeNotifier {
         term,
         baseSettings: previous.copyWith(clearTermStart: true),
       );
-      if (bindingRevision != host._portalBindingRevision) return;
+      if (bindingRevision != host._portalBindingRevision) return null;
       if (snapshot.periods.isEmpty) {
         snapshot = snapshot.copyWith(
           periods: _snapshot.periods.isEmpty
@@ -2371,7 +2372,7 @@ class TimetableController extends ChangeNotifier {
               detectedAt: snapshot.syncedAt,
             ),
           );
-          if (bindingRevision != host._portalBindingRevision) return;
+          if (bindingRevision != host._portalBindingRevision) return null;
           if (courseDiff.allWritten.isNotEmpty ||
               courseDiff.toNotify.isNotEmpty) {
             lastSyncDiff = courseDiff;
@@ -2403,11 +2404,11 @@ class TimetableController extends ChangeNotifier {
         for (final e in _scheduleEvents)
           if (e.isFromJwxt && e.isExam) e,
       ];
-      final syncedExams = await _syncExams(
+      final (syncedExams, examStatus) = await _syncExams(
         term,
         bindingRevision: bindingRevision,
       );
-      if (bindingRevision != host._portalBindingRevision) return;
+      if (bindingRevision != host._portalBindingRevision) return null;
       if (syncedExams != null) {
         try {
           final examDiff = await _inScope(
@@ -2419,7 +2420,7 @@ class TimetableController extends ChangeNotifier {
               detectedAt: snapshot.syncedAt,
             ),
           );
-          if (bindingRevision != host._portalBindingRevision) return;
+          if (bindingRevision != host._portalBindingRevision) return null;
           if (examDiff.allWritten.isNotEmpty || examDiff.toNotify.isNotEmpty) {
             lastSyncDiff = _mergeSyncDiff(lastSyncDiff, examDiff);
             _mergePendingChanges(examDiff.toNotify);
@@ -2459,10 +2460,13 @@ class TimetableController extends ChangeNotifier {
       _statusMessage = '已同步 ${_snapshot.courses.length} 门课程';
       _syncStatus = TimetableSyncStatus.success;
       _syncFailure = TimetableSyncFailure.none;
-      outcome = const TimetableSyncOutcome.success(automatic: false);
+      outcome = TimetableSyncOutcome.success(
+        automatic: false,
+        exams: examStatus,
+      );
       _fireScheduleChanged(ScheduleChangeReason.sync);
     } catch (e) {
-      if (bindingRevision != host._portalBindingRevision) return;
+      if (bindingRevision != host._portalBindingRevision) return null;
       _syncFailure = classifySyncError(e);
       outcome = TimetableSyncOutcome.failure(
         automatic: false,
@@ -2480,12 +2484,13 @@ class TimetableController extends ChangeNotifier {
       notifyListeners();
       if (outcome case final completed?) _syncOutcomes.add(completed);
     }
+    return outcome;
   }
 
   /// [syncFromJwxt] 的别名：从教务远程拉取全量课表，行为与 [syncFromJwxt] 完全等同。
   Future<void> syncFromRemote() => syncFromJwxt();
 
-  Future<void> _doSync({bool automatic = false}) async {
+  Future<TimetableSyncOutcome?> _doSync({bool automatic = false}) async {
     final bindingRevision = _portalBindingRevision;
     TimetableSyncOutcome? outcome;
     _loading = true;
@@ -2743,7 +2748,7 @@ class TimetableController extends ChangeNotifier {
             for (final e in _scheduleEvents)
               if (e.isFromJwxt && e.isExam) e,
           ];
-          final syncedExams = await _syncExams(
+          final (syncedExams, examStatus) = await _syncExams(
             effectiveTerm,
             bindingRevision: bindingRevision,
           );
@@ -2832,7 +2837,10 @@ class TimetableController extends ChangeNotifier {
           _syncStatus = TimetableSyncStatus.success;
           _syncFailure = TimetableSyncFailure.none;
           _lastAutoSyncFailed = false;
-          outcome = TimetableSyncOutcome.success(automatic: automatic);
+          outcome = TimetableSyncOutcome.success(
+            automatic: automatic,
+            exams: examStatus,
+          );
           _fireScheduleChanged(ScheduleChangeReason.sync);
           if (_isPrimaryHost) {
             unawaited(
@@ -2849,7 +2857,7 @@ class TimetableController extends ChangeNotifier {
       );
     } catch (e) {
       final host = _manager ?? this;
-      if (bindingRevision != host._portalBindingRevision) return;
+      if (bindingRevision != host._portalBindingRevision) return null;
       SilentRefresh.failCurrent();
       _lastFailureOffline = TimetableSyncCoordinator.isOffline(e);
       _syncFailure = classifySyncError(e);
@@ -2874,6 +2882,7 @@ class TimetableController extends ChangeNotifier {
       notifyListeners();
       if (outcome case final completed?) _syncOutcomes.add(completed);
     }
+    return outcome;
   }
 
   /// 测试用：跳过磁盘，直接注入快照（[manualCourses] 不传则保持不变）。
@@ -5565,8 +5574,8 @@ class TimetableController extends ChangeNotifier {
 
   /// 课表同步成功后拉教务考试并整批替换（覆盖层由 [replaceJwxtExams] 按 examKey
   /// 保留 / 清理），同时顺序拉取暂未安排考务的课程列表（失败时降级保留本地缓存）。
-  /// 任何失败只记一条通用日志，已有考试不动。
-  Future<List<ScheduleEvent>?> _syncExams(
+  /// 单独返回考试更新状态。拉取失败时保留对应缓存，不改变课程同步结果。
+  Future<(List<ScheduleEvent>?, RefreshStatus)> _syncExams(
     String term, {
     required int bindingRevision,
   }) async {
@@ -5575,7 +5584,9 @@ class TimetableController extends ChangeNotifier {
     try {
       fetched = await _fetchExamResult(term);
     } catch (error, stackTrace) {
-      if (bindingRevision != host._portalBindingRevision) return null;
+      if (bindingRevision != host._portalBindingRevision) {
+        return (null, RefreshStatus.skipped);
+      }
       AppLog.reportOutcome('degraded', reason: 'exams_fetch_failed');
       _log.warning(
         'exams.fetch_failed_using_existing',
@@ -5583,10 +5594,10 @@ class TimetableController extends ChangeNotifier {
         error: error,
         stackTrace: stackTrace,
       );
-      return null;
+      return (null, RefreshStatus.failure);
     }
     if (bindingRevision != host._portalBindingRevision || fetched == null) {
-      return null;
+      return (null, RefreshStatus.skipped);
     }
     final exams = fetched.exams;
     final scopedExams =
@@ -5597,7 +5608,9 @@ class TimetableController extends ChangeNotifier {
     try {
       await replaceJwxtExams(scopedExams);
     } catch (error, stackTrace) {
-      if (bindingRevision != host._portalBindingRevision) return null;
+      if (bindingRevision != host._portalBindingRevision) {
+        return (null, RefreshStatus.skipped);
+      }
       AppLog.reportOutcome('degraded', reason: 'exams_save_failed');
       _log.warning(
         'exams.save_failed_using_existing',
@@ -5605,16 +5618,22 @@ class TimetableController extends ChangeNotifier {
         error: error,
         stackTrace: stackTrace,
       );
-      return null;
+      return (null, RefreshStatus.failure);
     }
-    if (bindingRevision != host._portalBindingRevision) return null;
+    if (bindingRevision != host._portalBindingRevision) {
+      return (null, RefreshStatus.skipped);
+    }
 
     // 顺序拉取暂未安排考务课程（复用 _examApp 会话）；失败时降级保留缓存。
+    var status = RefreshStatus.success;
     List<UnscheduledExamCourse>? fetchedUnscheduled;
     try {
       fetchedUnscheduled = await fetchUnscheduledExams(term);
     } catch (error, stackTrace) {
-      if (bindingRevision != host._portalBindingRevision) return null;
+      if (bindingRevision != host._portalBindingRevision) {
+        return (null, RefreshStatus.skipped);
+      }
+      status = RefreshStatus.failure;
       AppLog.reportOutcome(
         'degraded',
         reason: 'unscheduled_exams_fetch_failed',
@@ -5629,7 +5648,9 @@ class TimetableController extends ChangeNotifier {
         stackTrace: stackTrace,
       );
     }
-    if (bindingRevision != host._portalBindingRevision) return null;
+    if (bindingRevision != host._portalBindingRevision) {
+      return (null, RefreshStatus.skipped);
+    }
 
     final scopedKeys = {for (final e in scopedExams) ?e.jwxtKey};
     final scopedDetails = <String, ExamDisplayMeta>{
@@ -5659,7 +5680,10 @@ class TimetableController extends ChangeNotifier {
         _examMeta = nextMeta;
         notifyListeners();
       } catch (error, stackTrace) {
-        if (bindingRevision != host._portalBindingRevision) return null;
+        if (bindingRevision != host._portalBindingRevision) {
+          return (null, RefreshStatus.skipped);
+        }
+        status = RefreshStatus.failure;
         AppLog.reportOutcome('degraded', reason: 'exam_meta_save_failed');
         _log.warning(
           'exams.meta_save_failed',
@@ -5670,10 +5694,13 @@ class TimetableController extends ChangeNotifier {
       }
     }
 
-    return [
-      for (final e in _scheduleEvents)
-        if (e.isFromJwxt && e.isExam) e,
-    ];
+    return (
+      [
+        for (final e in _scheduleEvents)
+          if (e.isFromJwxt && e.isExam) e,
+      ],
+      status,
+    );
   }
 
   /// 跨日活动分日投影在周视图中，不写入用户手动日程。
@@ -6614,13 +6641,17 @@ class TimetableController extends ChangeNotifier {
     bool armOfflineRetry = true,
     bool automatic = false,
     bool automaticBackoff = true,
+    void Function(TimetableSyncOutcome?)? onResult,
   }) => _syncCoordinator.trigger(
     ensureStarted: ensureStarted,
     isLoading: () => _loading,
     refreshPortalBound: refreshPortalBound,
     isPortalBound: () => _portalBound,
     recordAttempt: _recordAutomaticAttempt,
-    syncFromJwxt: syncFromJwxt,
+    syncFromJwxt: () async {
+      final outcome = await syncFromJwxt();
+      onResult?.call(outcome);
+    },
     getSyncStatus: () => _syncStatus,
     due: due,
     armOfflineRetry: armOfflineRetry,
@@ -6722,26 +6753,61 @@ class TimetableController extends ChangeNotifier {
     ),
   );
 
-  /// 远程手动同步（周课表顶栏用，不受节流限制）。未绑定返回 false（页面跳转登录）。
-  Future<bool> manualSync() async {
+  bool _manualSyncing = false;
+
+  /// 覆盖课程、考试、PU 的整个手动刷新周期。
+  bool get manualSyncing => _manualSyncing;
+
+  /// 课程和考试保持串行，PU 并行。只返回本次结果，失效任务不复用上次状态。
+  Future<({RefreshBatch batch, TimetableSyncOutcome? jwxt})>
+  manualSync() async {
+    if (_manualSyncing) return (batch: RefreshBatch({}), jwxt: null);
+    _manualSyncing = true;
+    notifyListeners();
+    try {
+      TimetableSyncOutcome? jwxt;
+      final (_, pu) = await (
+        isImportedSchedule
+            ? Future.value(false)
+            : _trigger(
+                armOfflineRetry: false,
+                onResult: (result) => jwxt = result,
+              ),
+        _refreshPu(),
+      ).wait;
+      final batch = RefreshBatch({
+        if (jwxt case final result?) ...{
+          '课表': result.success ? RefreshStatus.success : RefreshStatus.failure,
+          '考试安排': result.exams,
+        },
+        'PU': pu,
+      });
+      return (batch: batch, jwxt: jwxt);
+    } finally {
+      _manualSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<RefreshStatus> _refreshPu() async {
     final fetch = fetchPuCalendarEntries;
-    final (started, puUpdated) = await (
-      isImportedSchedule
-          ? Future.value(false)
-          : _trigger(armOfflineRetry: false),
-      fetch != null && _isPrimaryHost
-          ? SilentRefresh.run(
-              'pu.timetable',
-              action: () async {
-                final entries = await fetch(automatic: false);
-                if (entries != null) await replacePuEvents(entries);
-              },
-              userInitiated: true,
-              rethrowNonNetwork: false,
-            )
-          : Future.value(false),
-    ).wait;
-    return started || puUpdated;
+    if (!_isPrimaryHost || fetch == null) return RefreshStatus.skipped;
+    var status = RefreshStatus.failure;
+    await SilentRefresh.run(
+      'pu.timetable',
+      action: () async {
+        final entries = await fetch(automatic: false);
+        if (entries == null) {
+          status = RefreshStatus.skipped;
+          return;
+        }
+        await replacePuEvents(entries);
+        status = RefreshStatus.success;
+      },
+      userInitiated: true,
+      rethrowNonNetwork: false,
+    );
+    return status;
   }
 
   Future<void> _setOverrides(

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/refresh/silent_refresh.dart';
+import 'package:nuist_sta_app/core/schedule/pu_calendar.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_change_format.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -75,6 +76,41 @@ void main() {
 
   void advance(Duration d) => now = now.add(d);
 
+  test('首页汇总远程课程、考试、PU，单纯重读本地数据不算更新', () async {
+    final oldPu = fetchPuCalendarEntries;
+    final oldExams = TimetableController.fetchExams;
+    addTearDown(() {
+      fetchPuCalendarEntries = oldPu;
+      TimetableController.fetchExams = oldExams;
+    });
+    TimetableController.fetchExams = (_) async => [];
+    fetchPuCalendarEntries = ({bool automatic = false}) async =>
+        throw StateError('合成活动失败');
+    final result = await SilentRefresh.runAll(
+      'shell.home',
+      {
+        'timetable': timetableManifest.onHomeRefresh!,
+        'exam-schedule': examScheduleManifest.onHomeRefresh!,
+      },
+      labels: {'timetable': '课表', 'exam-schedule': '考试安排'},
+    );
+    expect(result.parts, {
+      '课表': RefreshStatus.success,
+      '考试安排': RefreshStatus.success,
+      'PU': RefreshStatus.failure,
+    });
+    expect(fetches, 1);
+
+    TimetableController.bindingCheck = () async => false;
+    fetchPuCalendarEntries = ({bool automatic = false}) async => null;
+    final skipped = await SilentRefresh.runAll('shell.home', {
+      'timetable': timetableManifest.onHomeRefresh!,
+      'exam-schedule': examScheduleManifest.onHomeRefresh!,
+    });
+    expect(skipped.isEmpty, isTrue);
+    expect(fetches, 1);
+  });
+
   test('AS26: first install (no timestamp) syncs on start', () async {
     expect(await c.onAppStart(), isTrue);
     expect(fetches, 1);
@@ -96,7 +132,7 @@ void main() {
     expect(await c.onAppStart(), isTrue);
     expect(fetches, 2);
     failWith = null;
-    expect(await c.manualSync(), isTrue);
+    expect((await c.manualSync()).jwxt, isNotNull);
     expect(fetches, 3);
     expect(await c.onLoginSucceeded(), isTrue);
     expect(fetches, 4);
@@ -219,7 +255,7 @@ void main() {
     advance(const Duration(minutes: 1));
     expect(await c.onLoginSucceeded(), isTrue);
     advance(const Duration(minutes: 1));
-    expect(await c.manualSync(), isTrue);
+    expect((await c.manualSync()).jwxt, isNotNull);
     expect(fetches, 3);
   });
 
@@ -343,7 +379,7 @@ void main() {
 
   test('AS07: unbound cold start / manual / autoSync 发送 0 请求且无失败态', () async {
     TimetableController.bindingCheck = () async => false;
-    expect(await c.manualSync(), isFalse);
+    expect((await c.manualSync()).jwxt, isNull);
     expect(await c.onAppStart(), isFalse);
     await c.autoSyncIfNeeded();
     expect(fetches, 0);
@@ -359,11 +395,11 @@ void main() {
     await pumpEventQueue();
     expect(fetches, 1);
     expect(await c.onLoginSucceeded(), isFalse);
-    expect(await c.manualSync(), isFalse);
+    expect((await c.manualSync()).jwxt, isNull);
     expect(await c.onAppResumed(), isTrue);
     expect(fetches, 1);
     gate!.complete();
-    expect(await first, isTrue);
+    expect((await first).jwxt, isNotNull);
     expect(fetches, 1);
 
     // 自动同步在途时手动点击同步同样被忽略
@@ -372,7 +408,7 @@ void main() {
     final auto = c.onAppStart();
     await pumpEventQueue();
     expect(fetches, 2);
-    expect(await c.manualSync(), isFalse);
+    expect((await c.manualSync()).jwxt, isNull);
     gate!.complete();
     expect(await auto, isTrue);
     expect(fetches, 2, reason: 'not queued, not repeated');
@@ -551,7 +587,7 @@ void main() {
 
       // 手动成功清除标记
       failWith = null;
-      expect(await c.manualSync(), isTrue);
+      expect((await c.manualSync()).jwxt, isNotNull);
       await pumpEventQueue();
       expect(c.lastAutoSyncFailed, isFalse);
       expect(c.lastSyncOutcome?.success, isTrue);
@@ -560,7 +596,7 @@ void main() {
 
       // 手动失败不算自动失败
       failWith = TimeoutException('t');
-      expect(await c.manualSync(), isTrue);
+      expect((await c.manualSync()).jwxt, isNotNull);
       expect(c.syncStatus, TimetableSyncStatus.failure);
       expect(c.lastAutoSyncFailed, isFalse);
       expect(c.lastSyncOutcome?.automatic, isFalse);
@@ -637,7 +673,7 @@ void main() {
       expect(c.portalSessionExpired, isTrue);
       expect(c.lastAutoSyncFailed, isFalse);
       failWith = null;
-      expect(await c.manualSync(), isTrue);
+      expect((await c.manualSync()).jwxt, isNotNull);
       expect(c.portalSessionExpired, isFalse);
       await restart();
       expect(c.portalSessionExpired, isFalse);
@@ -735,7 +771,7 @@ void main() {
             settings: const TimetableSettings(termCode: '2026-2027-1'),
           );
         };
-        expect(await c.manualSync(), isTrue);
+        expect((await c.manualSync()).jwxt, isNotNull);
         expect(c.lastSyncDiff, isNotNull);
         await c.syncFromRemote();
         expect(c.jwxtCourses.single.slots.single.location, '测试楼 B202');
@@ -822,7 +858,7 @@ void main() {
       });
       response.complete();
       await automatic;
-      expect(await batch, isTrue);
+      expect((await batch).hasUpdated, isTrue);
       expect(c.syncStatus, TimetableSyncStatus.success);
       final completed = records.singleWhere(
         (r) => r['event'] == 'sync.completed',
@@ -936,7 +972,7 @@ void main() {
       await pumpEventQueue();
       c.setViewingWeek(9);
       reqGate.complete();
-      expect(await future, isTrue);
+      expect((await future).jwxt, isNotNull);
       await pumpEventQueue();
       expect(c.viewingWeek, 9);
       expect(outcomes.single.success, isTrue);

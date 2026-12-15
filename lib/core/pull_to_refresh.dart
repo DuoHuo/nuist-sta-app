@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'colors.dart';
+import 'refresh/refresh_feedback.dart';
+import 'refresh/silent_refresh.dart';
 
 /// 可取消的下拉刷新。
 ///
@@ -17,11 +19,20 @@ import 'colors.dart';
 class PullToRefresh extends StatefulWidget {
   const PullToRefresh({
     super.key,
-    required this.onRefresh,
+    required RefreshCallback this._onRefresh,
     required this.child,
-  });
+  }) : _onBatch = null;
 
-  final RefreshCallback onRefresh;
+  /// 整页刷新结束后统一提示，重试与下拉共用指示器和进行中的任务。
+  const PullToRefresh.batch({
+    super.key,
+    required Future<RefreshBatch> Function() onRefresh,
+    required this.child,
+  }) : _onBatch = onRefresh,
+       _onRefresh = null;
+
+  final RefreshCallback? _onRefresh;
+  final Future<RefreshBatch> Function()? _onBatch;
   final Widget child;
 
   @override
@@ -129,7 +140,18 @@ class _PullToRefreshState extends State<PullToRefresh> {
   Future<void> _refresh() async {
     _refreshing = true;
     try {
-      await widget.onRefresh();
+      if (widget._onBatch case final refresh?) {
+        final batch = await refresh();
+        if (mounted) {
+          showRefreshBatch(
+            context,
+            batch,
+            onRetry: () => _indicatorKey.currentState?.show(),
+          );
+        }
+      } else {
+        await widget._onRefresh!();
+      }
     } finally {
       _refreshing = false;
     }

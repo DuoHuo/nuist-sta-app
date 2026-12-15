@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
+import '../../core/refresh/silent_refresh.dart';
 import 'timetable_controller.dart';
 import 'timetable_exams_card.dart';
 import 'timetable_exams_page.dart';
@@ -26,7 +27,10 @@ Widget _entry(BuildContext context) => const TimetableExamsPage();
 Widget _homeCard(BuildContext context) => const TimetableExamsCard();
 
 /// 首页下拉等同课表手动同步（考试随课表一起拉取）；未绑定门户时不发请求。
-Future<void> _homeRefresh() => TimetableController.instance.manualSync();
+Future<void> _homeRefresh() async {
+  final result = await TimetableController.instance.manualSync();
+  SilentRefresh.reportParts(result.batch);
+}
 
 /// 绑定变更由课表模块统一处理；考试共享其状态，不重复同步或清理。
 Future<void> _portalBindingChanged(bool bound) async {}

@@ -122,7 +122,14 @@ const demoWebManifest = AppManifest(
 - 有详情页时（如 `lib/mini_apps/score/score_manifest.dart`）用普通 `AppManifest`，不想出现在首页宫格就设 `showInHomeGrid: false`。卡片内用 `AppNavigation.push(context, '/apps/scores')` 进详情。
 - 只有卡片、没有详情页时（如 `student_info`、`academic`）用 `AppManifest.cardOnly(...)`，不用补占位页。
 
-`order` 越小越靠前（现有五张卡依次为 10、20、30、40、50），同值按 `id` 排序。卡片挂载时自行调用 Controller 的 `ensureStarted()`；下拉刷新由壳并发调用全部 `onRefresh`，单项报错不会影响其他卡片。
+`order` 越小越靠前，同值按 `id` 排序。卡片挂载时自行调用 Controller 的 `ensureStarted()`。
+
+### 接入刷新
+
+- 首页卡片注册 `AppManifest.onHomeRefresh`，学习页卡片注册 `StudyCardContribution.onRefresh`。回调要等实际刷新结束，卡片和 Controller 都不要在回调里弹提示。壳并发执行各回调，整批结束后由发起页按[刷新与结果提示](architecture.md#刷新与结果提示)统一反馈。单项失败时会用 manifest 的 `label`，例如「第二课堂 PU 更新失败」。
+- 如果 Controller 已在内部处理异常，用 `SilentRefresh.failCurrent()` 报告失败。任务失效或无需刷新时用 `skipCurrent()`，数据可用但缓存写入等步骤失败时用 `degradeCurrent()`。复用进行中的请求时，用 `SilentRefresh.track` 记录原任务的结果，用 `SilentRefresh.join` 把结果传给等待者。
+- 一个回调刷新多个来源时，用 `SilentRefresh.reportParts` 上报各来源的名称和状态，参考 `timetable_exams_manifest.dart`。各来源名称在同一批次内应当唯一。
+- 单独点击卡片刷新或在详情页手动刷新时，可在操作入口用 `refreshWithFeedback` 展示成功提示，失败沿用页面已有的处理。自动刷新直接调用 Controller，保持静默。
 
 ## 网络出口
 

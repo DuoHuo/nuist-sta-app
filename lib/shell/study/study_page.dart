@@ -15,17 +15,20 @@ class StudyPage extends StatelessWidget {
   /// 可覆盖注册表；未指定时使用应用的全量注册信息。
   final AppRegistry? registry;
 
-  static Future<void> _refreshAll(List<AppManifest> apps) =>
-      SilentRefresh.runAll('shell.study', {
-        for (final app in apps) app.id: ?app.studyCard?.onRefresh,
-      });
+  static Future<RefreshBatch> _refreshAll(List<AppManifest> apps) {
+    return SilentRefresh.runAll(
+      'shell.study',
+      {for (final app in apps) app.id: ?app.studyCard?.onRefresh},
+      labels: {for (final app in apps) app.id: app.label},
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final apps = (registry ?? appRegistry).studyApps;
     return Scaffold(
       appBar: AppBar(title: const Text('学习')),
-      body: PullToRefresh(
+      body: PullToRefresh.batch(
         onRefresh: () => _refreshAll(apps),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),

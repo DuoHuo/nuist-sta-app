@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/time_format.dart';
@@ -71,7 +72,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
           body = _Placeholder(
             text: c.loading ? '正在获取校历…' : (error ?? '暂无数据'),
             action: c.loading ? null : '重试',
-            onTap: c.refresh,
+            onTap: () => refreshWithFeedback(context, c.refresh),
             isError: !c.loading && error != null,
           );
         } else {

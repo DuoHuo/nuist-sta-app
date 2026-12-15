@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
@@ -62,7 +63,7 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
           body = _Placeholder(
             text: c.loading ? '正在获取学业数据…' : (error ?? '暂无数据'),
             action: c.loading ? null : '重试',
-            onTap: c.refresh,
+            onTap: () => refreshWithFeedback(context, c.refresh),
             isError: !c.loading && error != null,
           );
         } else {

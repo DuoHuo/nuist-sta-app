@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:nuist_sta_app/core/schedule/pu_calendar.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -156,7 +157,60 @@ void main() {
     expect(find.byKey(const Key('tt_settings_account')), findsNothing);
   });
 
-  testWidgets('手动同步进度条与成功反馈保留第 9 周；网络/超时失败重试与未知错误区分', (tester) async {
+  testWidgets('自动同步静默，手动同步等 PU 完成才反馈一次并指出失败来源', (tester) async {
+    _load(manual: [_course('a', '测试课甲')]);
+    await bind(tester, true);
+    final oldPu = fetchPuCalendarEntries;
+    final oldExams = TimetableController.fetchExams;
+    addTearDown(() {
+      fetchPuCalendarEntries = oldPu;
+      TimetableController.fetchExams = oldExams;
+    });
+    TimetableController.fetchSnapshot = (term, {baseSettings}) async =>
+        TimetableSnapshot(
+          courses: [_course('K1|01', '测试课乙', source: CourseSource.jwxt)],
+          periods: TimetableController.defaultPeriods(),
+          settings: TimetableSettings(
+            termStartDate: _termStart,
+            termStartFromJwxt: true,
+          ),
+        );
+    TimetableController.fetchExams = (_) async => [];
+    final pending = Completer<List<PuCalendarEntry>?>();
+    fetchPuCalendarEntries = ({bool automatic = false}) =>
+        automatic ? Future.value([]) : pending.future;
+    await pumpPage(tester);
+    await _settleIo(tester);
+    expect(_c.lastSyncOutcome?.automatic, isTrue);
+    await _c.onAppStart();
+    await _settleIo(tester);
+    expect(find.byType(SnackBar), findsNothing);
+    final finished = _c.syncOutcomes.first;
+    await tester.tap(find.byTooltip('同步'));
+    await tester.pump();
+    for (var i = 0; i < 100 && _c.loading; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect((await finished).success, isTrue);
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      find.byKey(const Key('timetable_syncing_indicator')),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
+    pending.completeError(StateError('合成活动失败'));
+    await tester.pumpAndSettle();
+    expect(find.text('PU 更新失败'), findsOneWidget);
+    expect(find.byKey(const Key('timetable_syncing_indicator')), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('手动同步保留第 9 周，全部失败可重试，连点只发起一次请求', (tester) async {
     _load(manual: [_course('a', '测试课甲')], syncedAt: DateTime.now(), week: 9);
     await bind(tester, true);
     final pending = Completer<TimetableSnapshot>();
@@ -168,7 +222,7 @@ void main() {
     await pumpPage(tester);
     await _settleIo(tester);
 
-    unawaited(_c.syncFromJwxt());
+    await tester.tap(find.byTooltip('同步'));
     await tester.pump();
     expect(
       find.byKey(const Key('timetable_syncing_indicator')),
@@ -187,7 +241,7 @@ void main() {
     await _settleIo(tester);
     expect(_c.syncStatus, TimetableSyncStatus.success);
     expect(_c.viewingWeek, 9);
-    expect(find.text('已同步'), findsOneWidget);
+    expect(find.text('已更新'), findsOneWidget);
     ScaffoldMessenger.of(tester.element(find.byType(TimetablePage)))
         .hideCurrentSnackBar();
     await tester.pumpAndSettle();
@@ -200,7 +254,7 @@ void main() {
     await tester.tap(find.byTooltip('同步'));
     await _settleIo(tester);
     expect(_c.syncFailure, TimetableSyncFailure.network);
-    expect(find.text('同步失败，请检查网络'), findsOneWidget);
+    expect(find.text('更新失败，请稍后再试'), findsOneWidget);
     expect(find.byKey(const Key('timetable_sync_error_dot')), findsNothing);
     expect(find.byKey(const Key('timetable_sync_retry')), findsOneWidget);
 
@@ -219,13 +273,8 @@ void main() {
     expect(calls - callsBeforeRetry, 1);
     retryPending.completeError(StateError('boom'));
     await _settleIo(tester);
-    expect(find.text('同步失败，请稍后再试'), findsOneWidget);
-    expect(
-      tester
-          .widget<SnackBar>(find.byKey(const Key('timetable_sync_snackbar')))
-          .action,
-      isNull,
-    );
+    expect(find.text('更新失败，请稍后再试'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
   });
 
   testWidgets('自动同步失败保留缓存与失败指示灯但不弹窗，手动成功后清除指示', (tester) async {

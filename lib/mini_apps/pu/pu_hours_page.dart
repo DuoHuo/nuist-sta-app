@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/colors.dart';
 import 'pu_controller.dart';
 import 'pu_models.dart';
@@ -74,6 +75,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
       },
     );
     if (!mounted) return;
+    if (manual && ok) showRefreshSuccess(context);
     setState(() {
       _manualRefreshing = false;
       if (!ok) _error = '刷新失败，请稍后再试';

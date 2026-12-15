@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/time_format.dart';
@@ -89,7 +90,7 @@ class _StatusHeader extends StatelessWidget {
         title: c.loading ? '正在获取劳动积分…' : '暂无数据',
         subtitle: c.error ?? '数据来自劳动教育平台。',
         isError: !c.loading && c.error != null,
-        onTap: c.loading ? null : c.refresh,
+        onTap: c.loading ? null : () => refreshWithFeedback(context, c.refresh),
       );
     }
 
@@ -189,7 +190,7 @@ class _StatusHeader extends StatelessWidget {
                   : IconButton(
                       icon: const Icon(Icons.refresh),
                       color: palette.accent,
-                      onPressed: c.refresh,
+                      onPressed: () => refreshWithFeedback(context, c.refresh),
                     ),
             ),
           ],

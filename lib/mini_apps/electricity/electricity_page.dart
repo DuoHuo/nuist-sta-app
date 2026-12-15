@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import 'electricity_controller.dart';
@@ -47,7 +48,7 @@ class _ElectricityPageState extends State<ElectricityPage> {
   }
 
   Future<void> _saveRoom(ElecRoom room) async {
-    await _controller.bindRoom(room);
+    await refreshWithFeedback(context, () => _controller.bindRoom(room));
     if (!mounted) return;
     setState(() => _pickerOpen = false);
   }
@@ -284,7 +285,7 @@ class _StatusHeader extends StatelessWidget {
                   : IconButton(
                       icon: const Icon(Icons.refresh),
                       color: palette.accent,
-                      onPressed: c.refresh,
+                      onPressed: () => refreshWithFeedback(context, c.refresh),
                     ),
             ),
           ],
