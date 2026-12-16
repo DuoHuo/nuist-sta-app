@@ -24,6 +24,7 @@ internal object TimetableWidgetUpdates {
     )
 
     fun refresh(context: Context, force: Boolean = false) {
+        TimetableWidgetData.invalidate(context)
         val manager = AppWidgetManager.getInstance(context)
         for (receiver in receivers) {
             val component = ComponentName(context, receiver)

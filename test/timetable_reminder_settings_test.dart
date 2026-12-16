@@ -315,8 +315,12 @@ void main() {
     await tester.tap(find.byKey(const Key('tt_settings_widget_entry')));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('tt_widget_preview_2x2')), findsOneWidget);
+    expect(find.byKey(const Key('tt_widget_preview_4x2')), findsOneWidget);
     expect(find.text('大学英语'), findsOneWidget);
+
+    await tester.tap(find.text('2×2 日课表'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('tt_widget_preview_2x2')), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('tt_settings_widget_pin')));
     await tester.pumpAndSettle();
@@ -328,9 +332,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('tt_widget_preview_4x2')), findsOneWidget);
     expect(find.text('大学英语'), findsOneWidget);
+    expect(_c.settings.widgetShowPeriod, isTrue);
+    final secondClockValue = find.byKey(
+      const Key('tt_widget_preview_clock_value_1'),
+    );
+    expect(tester.widget<Opacity>(secondClockValue).opacity, 1);
+    expect(find.textContaining('20:30–21:20'), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const Key('tt_settings_widgetShowClassTime')),
+    );
+    expect(find.text(TtSettingsText.showClassTime), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tt_settings_widgetShowClassTime')));
+    await settleIo(tester);
+    expect(_c.settings.widgetShowClassTime, isFalse);
+    expect(_c.settings.widgetShowPeriod, isTrue);
+    expect(tester.widget<Opacity>(secondClockValue).opacity, 0);
+    expect(find.textContaining('20:30–21:20'), findsOneWidget);
+
     await tester.tap(find.byKey(const Key('tt_settings_widgetShowPeriod')));
     await settleIo(tester);
     expect(_c.settings.widgetShowPeriod, isFalse);
+    expect(find.textContaining('20:30–21:20'), findsOneWidget);
 
     // 重置树回到设置页进入保活引导页
     await tester.pumpWidget(const SizedBox.shrink());

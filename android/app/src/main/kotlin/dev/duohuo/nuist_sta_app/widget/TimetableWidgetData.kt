@@ -1,7 +1,15 @@
 package dev.duohuo.nuist_sta_app.widget
 
 import android.content.Context
+import android.content.SharedPreferences
 import dev.duohuo.nuist_sta_app.NotifyStore
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -94,12 +102,13 @@ internal data class WidgetTheme(
 internal data class WidgetPreferences(
     val courseCount: Int = 2,
     val showCount: Boolean = true,
+    val showClassTime: Boolean = true,
     val showLocation: Boolean = true,
     val showTeacher: Boolean = true,
     val showPeriod: Boolean = true,
 )
 
-/** 一次渲染的不可变快照，确保课表、倒计时和日期使用同一个时刻。 */
+/** 一次渲染的不可变快照，确保课表、时刻和日期使用同一个时刻。 */
 internal data class WidgetSnapshot(
     val now: Long,
     val preferences: WidgetPreferences = WidgetPreferences(),
@@ -134,10 +143,38 @@ internal data class WidgetSnapshot(
     }
 }
 
+/** 课程右侧时刻列的展示状态。左侧节次和时间区间不受此开关影响。 */
+internal data class WidgetCourseTimeDisplay(
+    val showRightTime: Boolean,
+    val ongoing: Boolean,
+    val label: String,
+    val clock: String,
+)
+
+/** 集中派生右侧时刻列，左侧节次和时间区间始终由课程数据展示。 */
+internal fun WidgetCourse.timeDisplay(
+    data: WidgetSnapshot,
+    square: Boolean,
+    main: Boolean,
+    tomorrow: Boolean = false,
+): WidgetCourseTimeDisplay {
+    val ongoing = main && start <= data.now
+    val target = if (ongoing) end else start
+    val showRightTime = square || kind != WidgetItemKind.COURSE || data.preferences.showClassTime
+    return WidgetCourseTimeDisplay(
+        showRightTime = showRightTime,
+        ongoing = ongoing,
+        label = if (tomorrow) "明天" else if (ongoing) endLabel else startLabel,
+        clock = widgetTime(target),
+    )
+}
+
 internal fun widgetTime(time: Long): String = SimpleDateFormat("HH:mm", Locale.US).format(time)
 
-/** 只读取现有桥接存储，为每次直接组合提供不可变快照。 */
+/** 只读取现有桥接存储。Glance 会话存活时也能收到同步、时钟和配置变化。 */
 internal object TimetableWidgetData {
+    private const val REVISION = "widget_render_revision"
+
     fun read(context: Context, now: Long = System.currentTimeMillis()): WidgetSnapshot = try {
         parse(NotifyStore.prefs(context).getString(NotifyStore.KEY_WIDGET, null), now)
     } catch (_: Exception) {
@@ -153,6 +190,10 @@ internal object TimetableWidgetData {
             val preferences = WidgetPreferences(
                 courseCount = p.optInt("courseCount", 2).takeIf { it in 1..3 } ?: 2,
                 showCount = p.optBoolean("showCount", true),
+                showClassTime = p.optBoolean(
+                    "showClassTime",
+                    p.optBoolean("showEndTime", p.optBoolean("showCountdown", true)),
+                ),
                 showLocation = p.optBoolean("showLocation", true),
                 showTeacher = p.optBoolean("showTeacher", true),
                 showPeriod = p.optBoolean("showPeriod", true),
@@ -223,4 +264,24 @@ internal object TimetableWidgetData {
         }
     }
 
+    fun observe(context: Context): Flow<WidgetSnapshot> = callbackFlow<Unit> {
+        val preferences = try { NotifyStore.prefs(context) } catch (_: Exception) { null }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == NotifyStore.KEY_WIDGET || key == REVISION || key == null) {
+                // SharedPreferences listener 在主线程回调，仅发送失效信号。
+                trySend(Unit)
+            }
+        }
+        preferences?.registerOnSharedPreferenceChangeListener(listener)
+        trySend(Unit)
+        awaitClose { preferences?.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate().map { read(context) }.flowOn(Dispatchers.IO)
+
+    fun invalidate(context: Context) {
+        try {
+            NotifyStore.prefs(context).edit().putLong(REVISION, System.nanoTime()).apply()
+        } catch (_: Exception) {
+            // 存储不可用时，新 Glance 会话仍会提供需要更新的空状态。
+        }
+    }
 }

@@ -67,6 +67,7 @@ class ReminderActions {
     return switch (o) {
       WidgetDisplayOption.teacher => s.widgetShowTeacher,
       WidgetDisplayOption.location => s.widgetShowLocation,
+      WidgetDisplayOption.classTime => s.widgetShowClassTime,
       WidgetDisplayOption.count => s.widgetShowCount,
       WidgetDisplayOption.period => s.widgetShowPeriod,
     };
@@ -78,6 +79,7 @@ class ReminderActions {
       return switch (o) {
         WidgetDisplayOption.teacher => _svc.setWidgetShowTeacher(v),
         WidgetDisplayOption.location => _svc.setWidgetShowLocation(v),
+        WidgetDisplayOption.classTime => _svc.setWidgetShowClassTime(v),
         WidgetDisplayOption.count => _svc.setWidgetShowCount(v),
         WidgetDisplayOption.period => _svc.setWidgetShowPeriod(v),
       };
@@ -87,6 +89,7 @@ class ReminderActions {
     await c.updateSettings(switch (o) {
       WidgetDisplayOption.teacher => s.copyWith(widgetShowTeacher: v),
       WidgetDisplayOption.location => s.copyWith(widgetShowLocation: v),
+      WidgetDisplayOption.classTime => s.copyWith(widgetShowClassTime: v),
       WidgetDisplayOption.count => s.copyWith(widgetShowCount: v),
       WidgetDisplayOption.period => s.copyWith(widgetShowPeriod: v),
     });
@@ -142,6 +145,7 @@ class ReminderActions {
 enum WidgetDisplayOption {
   teacher('widgetShowTeacher', TtSettingsText.showTeacher),
   location('widgetShowLocation', TtSettingsText.showLocation),
+  classTime('widgetShowClassTime', TtSettingsText.showClassTime),
   period('widgetShowPeriod', TtSettingsText.showPeriod),
   count('widgetShowCount', TtSettingsText.showCount);
 

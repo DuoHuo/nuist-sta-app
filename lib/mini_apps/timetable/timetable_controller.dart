@@ -1794,6 +1794,7 @@ class TimetableController extends ChangeNotifier {
     'showExams',
     'widgetShowTeacher',
     'widgetShowLocation',
+    'widgetShowClassTime',
     'widgetShowCount',
     'widgetShowPeriod',
     'widgetCourseCount',

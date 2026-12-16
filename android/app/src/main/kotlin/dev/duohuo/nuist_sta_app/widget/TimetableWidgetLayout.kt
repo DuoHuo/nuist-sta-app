@@ -18,6 +18,7 @@ internal data class CourseBlock(
     val timeSize: Float,
     val clockLabel: String,
     val clock: String,
+    val showRightTime: Boolean,
     val clockWidth: Float,
     val clockSize: Float,
     val contentHeight: Float,
@@ -92,7 +93,7 @@ internal object TimetableWidgetLayout {
         }
         val pending = data.pending
         var details = true
-        val multiline = square
+        var multiline = true
         var count = minOf(pending.size, if (square) 2 else data.preferences.courseCount)
         fun blocks() = pending.take(count).mapIndexed { index, course ->
             block(measure, course, data, square, index, innerWidth, details, multiline)
@@ -104,6 +105,7 @@ internal object TimetableWidgetLayout {
             } else blocks.sumOf { it.height.toDouble() }.toFloat()
             return courses + (blocks.size - 1).coerceAtLeast(0) * 5
         }
+        if (needed() > body) { multiline = false; blocks = blocks() }
         if (needed() > body) { details = false; blocks = blocks() }
         while (needed() > body && count > 1) { count--; blocks = blocks() }
         if (needed() > body) {
@@ -147,9 +149,10 @@ internal object TimetableWidgetLayout {
         val compact = !square && index == 2
         val main = index == 0
         val nameSize = if (square) { if (main) 16f else 12f } else if (compact) 13f else 14f
-        val ongoing = main && course.start <= data.now
-        val target = if (ongoing) course.end else course.start
-        var clock = widgetTime(target)
+        val times = course.timeDisplay(data, square, main, tomorrow)
+        val ongoing = times.ongoing
+        var clock = times.clock
+        val showRightTime = times.showRightTime
         val clockSize = if (main) 17f else if (compact) 12f else 15f
         var clockWidth = if (square) 0f else maxOf(if (main) 68f else 64f, measure.width(clock, clockSize, true))
         val padding = if (square) 12f else 28f
@@ -203,20 +206,19 @@ internal object TimetableWidgetLayout {
                 listOf(course.nodes.takeIf { !square && details }.orEmpty(), course.timeRange)
                     .filter { it.isNotBlank() }.joinToString(" · "),
                 course.timeRange,
-                "${widgetTime(target)} ${if (ongoing) course.endLabel else course.startLabel}",
-                widgetTime(target)),
+                "${times.clock} ${times.label}",
+                times.clock),
                 timeSize, textWidth)
         }
         val textHeight = measure.height(course.displayName, nameSize, textWidth, nameLines, true) +
             (if (detail.isNotEmpty()) 2 + measure.height(detail, 11f, textWidth) else 0f) +
             (if (time.isNotEmpty()) 2 + measure.height(time, timeSize, textWidth) else 0f)
-        val clockLabel = if (compact) "" else if (tomorrow) "明天"
-            else if (ongoing) course.endLabel else course.startLabel
+        val clockLabel = if (compact) "" else times.label
         val clockHeight = if (clockWidth == 0f) 0f else measure.height(clock, clockSize, clockWidth, medium = true) +
             (if (clockLabel.isNotEmpty()) measure.height(clockLabel, 10f, clockWidth) else 0f)
         val natural = maxOf(textHeight, clockHeight) + if (square || compact) 0 else 4
         return CourseBlock(course, nameSize, nameLines, detail, time, timeSize,
-            clockLabel, clock, clockWidth, clockSize, maxOf(textHeight, clockHeight),
+            clockLabel, clock, showRightTime, clockWidth, clockSize, maxOf(textHeight, clockHeight),
             maxOf(natural, if (square && !main) 42f else if (compact) 24f else 0f), compact)
     }
 }

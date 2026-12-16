@@ -29,6 +29,7 @@ abstract final class TtSettingsText {
   static const widgetCard = '桌面小组件';
   static const showTeacher = '显示教师';
   static const showLocation = '显示地点';
+  static const showClassTime = '显示上课、下课时刻';
   static const showCount = '显示剩余节数';
   static const showPeriod = '显示节次';
   static const courseCount = '最多显示课程数量';

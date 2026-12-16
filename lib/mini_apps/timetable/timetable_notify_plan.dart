@@ -206,6 +206,7 @@ class WidgetPrefs {
   const WidgetPrefs({
     this.showTeacher = true,
     this.showLocation = true,
+    this.showClassTime = true,
     this.showCount = true,
     this.showPeriod = true,
     this.courseCount = 2,
@@ -216,6 +217,9 @@ class WidgetPrefs {
 
   /// 显示地点；关时 payload 中 location=''。
   final bool showLocation;
+
+  /// 4×2 小组件显示课前上课时刻和课中下课时刻。
+  final bool showClassTime;
 
   /// 表头「+N」表示未展示的课程数量。
   final bool showCount;
@@ -236,6 +240,7 @@ class WidgetPrefs {
   Map<String, Object> toJson() => {
     'showTeacher': showTeacher,
     'showLocation': showLocation,
+    'showClassTime': showClassTime,
     'showCount': showCount,
     'showPeriod': showPeriod,
     'courseCount': courseCount,
@@ -247,6 +252,7 @@ class WidgetPrefs {
       other is WidgetPrefs &&
       other.showTeacher == showTeacher &&
       other.showLocation == showLocation &&
+      other.showClassTime == showClassTime &&
       other.showCount == showCount &&
       other.showPeriod == showPeriod &&
       other.courseCount == courseCount;
@@ -255,6 +261,7 @@ class WidgetPrefs {
   int get hashCode => Object.hash(
     showTeacher,
     showLocation,
+    showClassTime,
     showCount,
     showPeriod,
     courseCount,
@@ -305,7 +312,7 @@ Map<String, Object?> buildWidgetPayload({
         ? c.teachers.first
         : '',
     'periodTime': prefs.showPeriod ? c.periodTime : c.timeRange,
-    // 倒计时关闭时右列的两行静态文字：课前「上课 / 10:10」，上课中「下课 / 11:50」。
+    // 右列根据当前阶段显示上课或下课时刻。
     'style': style?.name,
     'staticBefore': {
       'label': c.kind == WidgetItemKind.course ? '上课' : '开始',
@@ -381,7 +388,7 @@ const int kWidgetMinimalCourseDp = 42;
 
 /// 小组件标准尺寸下的内容选择；原生按实际字体测量后可以减少后续行。
 ///
-/// - [main]：当前或下一节（今天已无未结束的课为 null），带倒计时。
+/// - [main]：当前或下一节（今天已无未结束的课为 null），显示对应的上课或下课时刻。
 /// - [rows]：主块之后显示的课，样式见 [styles]（与 rows 等长）。
 /// - [more]：保留旧接口字段，新布局恒为 0。
 /// - [badge]：头部「+N」的 N（0 = 不显示）。
@@ -420,7 +427,7 @@ selectWidgetRows(
 }
 
 /// 2×2 新版布局：主课与之后课程均携带竖条色；无课程时固定文案且无竖条。
-/// 不使用剩余数量、倒计时或课程数量偏好；明天首节只读注入值。
+/// 不使用剩余数量、时刻显示或课程数量偏好；明天首节只读注入值。
 ({
   NotifyClass? main,
   NotifyClass? after,

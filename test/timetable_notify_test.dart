@@ -630,6 +630,7 @@ void main() {
         prefs: const WidgetPrefs(
           showTeacher: false,
           showLocation: false,
+          showClassTime: false,
           showCount: false,
           courseCount: 1,
         ),
@@ -649,6 +650,7 @@ void main() {
       expect(json['prefs'], {
         'showTeacher': false,
         'showLocation': false,
+        'showClassTime': false,
         'showCount': false,
         'showPeriod': true,
         'courseCount': 1,
@@ -943,15 +945,18 @@ void main() {
       final b = _FakeBridge();
       final s = svc(b);
       expect(s.widgetPrefs(), const WidgetPrefs());
+      expect(s.widgetShowClassTime, isTrue);
+      await s.setWidgetShowClassTime(false);
       await s.setWidgetShowTeacher(false);
       await s.setWidgetShowLocation(false);
       await s.setWidgetShowCount(false);
       await s.setWidgetShowPeriod(false);
       await s.setWidgetCourseCount(3);
-      expect(b.widgets, hasLength(5));
+      expect(b.widgets, hasLength(6));
       expect(b.widgets.last['prefs'], {
         'showTeacher': false,
         'showLocation': false,
+        'showClassTime': false,
         'showCount': false,
         'showPeriod': false,
         'courseCount': 3,
@@ -969,13 +974,30 @@ void main() {
       expect(c.settings.widgetShowCount, isFalse);
       final json = c.settings.toJson();
       expect(json.containsKey('widgetShowUpcoming'), isFalse);
+      expect(json['widgetShowClassTime'], isFalse);
       expect(json.containsKey('widgetShowCountdown'), isFalse);
-      final legacy = TimetableSettings.fromJson({
-        ...json,
-        'widgetShowCountdown': true,
-      });
+      final legacyJson = Map<String, dynamic>.from(json)
+        ..remove('widgetShowClassTime')
+        ..['widgetShowCountdown'] = false;
+      final legacy = TimetableSettings.fromJson(legacyJson);
       expect(legacy.widgetShowTeacher, isFalse);
+      expect(legacy.widgetShowClassTime, isFalse);
+      expect(legacy.toJson()['widgetShowClassTime'], isFalse);
       expect(legacy.toJson().containsKey('widgetShowCountdown'), isFalse);
+
+      final previousFieldJson = Map<String, dynamic>.from(json)
+        ..remove('widgetShowClassTime')
+        ..['widgetShowEndTime'] = false;
+      expect(
+        TimetableSettings.fromJson(previousFieldJson).widgetShowClassTime,
+        isFalse,
+      );
+
+      expect(
+        TimetableSettings.fromJson({...legacyJson, 'widgetShowClassTime': true})
+            .widgetShowClassTime,
+        isTrue,
+      );
     });
 
     test('4×6 周末 payload 只在未单独设置时跟随外观', () async {

@@ -124,6 +124,7 @@ class TimetableNotifyService {
 
   bool get widgetShowTeacher => _ctl.settings.widgetShowTeacher;
   bool get widgetShowLocation => _ctl.settings.widgetShowLocation;
+  bool get widgetShowClassTime => _ctl.settings.widgetShowClassTime;
   bool get widgetShowCount => _ctl.settings.widgetShowCount;
   bool get widgetShowPeriod => _ctl.settings.widgetShowPeriod;
   int get widgetCourseCount => _ctl.settings.widgetCourseCount;
@@ -134,6 +135,7 @@ class TimetableNotifyService {
     return WidgetPrefs(
       showTeacher: s.widgetShowTeacher,
       showLocation: s.widgetShowLocation,
+      showClassTime: s.widgetShowClassTime,
       showCount: s.widgetShowCount,
       showPeriod: s.widgetShowPeriod,
       courseCount: s.widgetCourseCount,
@@ -150,6 +152,8 @@ class TimetableNotifyService {
       _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowTeacher: v));
   Future<void> setWidgetShowLocation(bool v) =>
       _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowLocation: v));
+  Future<void> setWidgetShowClassTime(bool v) =>
+      _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowClassTime: v));
   Future<void> setWidgetShowCount(bool v) =>
       _setWidgetPref(_ctl.settingsForEditing.copyWith(widgetShowCount: v));
   Future<void> setWidgetShowPeriod(bool v) =>
@@ -507,6 +511,7 @@ class TimetableNotifyService {
       s.maxWeeks,
       s.widgetShowTeacher,
       s.widgetShowLocation,
+      s.widgetShowClassTime,
       s.widgetShowCount,
       s.widgetShowPeriod,
       s.widgetCourseCount,

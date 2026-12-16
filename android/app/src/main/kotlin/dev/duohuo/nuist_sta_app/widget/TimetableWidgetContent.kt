@@ -138,9 +138,8 @@ private fun HostMeasuredCard(data: WidgetSnapshot, square: Boolean, surface: Gla
                 }
             }
             courses.isEmpty() -> Column(GlanceModifier.fillMaxWidth().defaultWeight().semantics {
-                contentDescription = listOf(data.statusTitle, data.tomorrow?.let {
-                    "明天 ${widgetTime(it.start)} ${it.displayName}"
-                } ?: "明天没有安排").joinToString("，")
+                contentDescription = listOf(data.statusTitle,
+                    tomorrowDescription(data, square) ?: "明天没有安排").joinToString("，")
             }) {
                 Box(GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
                     Label(data.statusTitle, 12f, R.color.wg_t3, lines = 2, align = TextAlign.Center)
@@ -193,10 +192,11 @@ private fun HostMeasuredCourse(
     val largeHonorText = LocalContext.current.resources.configuration.fontScale > 1f &&
         TimetableWidgetGeometry.isHonorHome(LocalContext.current)
     val compactRows = singleLine || (!square && largeHonorText && count > 1)
-    val ongoing = main && course.start <= data.now
-    val target = if (ongoing) course.end else course.start
-    val clock = widgetTime(target)
-    val clockLabel = if (tomorrow) "明天" else if (ongoing) course.endLabel else course.startLabel
+    val times = course.timeDisplay(data, square, main, tomorrow)
+    val ongoing = times.ongoing
+    val clock = times.clock
+    val hideRightTime = !times.showRightTime
+    val clockLabel = times.label
     val detail = listOf(course.location, course.teacher).filter { it.isNotBlank() }.joinToString(" · ")
     val time = if (square && !main) {
         listOf("${if (tomorrow) "明天" else "之后"} ${widgetTime(course.start)}", course.location)
@@ -212,7 +212,8 @@ private fun HostMeasuredCourse(
     Box(surface.padding(horizontal = if (square) 0.dp else 8.dp,
         vertical = if (square || compact) 0.dp else 2.dp).semantics {
         contentDescription = listOf(course.displayName, course.location, course.teacher, course.nodes,
-            course.timeRange, clockLabel, clock).filter { it.isNotBlank() }.joinToString("，")
+            course.timeRange, clockLabel.takeUnless { hideRightTime }.orEmpty(),
+            clock.takeUnless { hideRightTime }.orEmpty()).filter { it.isNotBlank() }.joinToString("，")
     }, contentAlignment = Alignment.CenterStart) {
         // 色条由原生相对布局贴齐文字容器，不用 fillMaxHeight 反向撑高自然高度行。
         AndroidRemoteViews(courseContentViews(LocalContext.current, course), R.id.wg_course_content,
@@ -220,10 +221,10 @@ private fun HostMeasuredCourse(
             Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
                     if (honorSquare) {
-                        AdaptiveCourseTitle(course.displayName, main, if (main) 2 else 1)
+                        AdaptiveCourseTitle(course.displayName, main, if (main && count == 1) 2 else 1)
                     } else {
                         Label(course.displayName, if (square) { if (main) 16f else 12f } else if (singleLine) 13f else 14f,
-                            R.color.wg_t1, medium = true, lines = if (square && main) 2 else 1)
+                            R.color.wg_t1, medium = true, lines = if (main && count == 1) 2 else 1)
                     }
                     if (!compactRows) {
                         if (detail.isNotBlank() && !dense && !largeHonorText && (!square || main)) {
@@ -231,7 +232,11 @@ private fun HostMeasuredCourse(
                             Label(detail, 11f, R.color.wg_t3)
                         }
                         Spacer(GlanceModifier.height(2.dp))
-                        Label(time, if (square) 11f else 10f, R.color.wg_t3)
+                        if (square) {
+                            Label(time, 11f, R.color.wg_t3)
+                        } else {
+                            Label(time, 10f, R.color.wg_t3)
+                        }
                     }
                 }
                 if (!square) {
@@ -239,9 +244,9 @@ private fun HostMeasuredCourse(
                     Column(horizontalAlignment = Alignment.End, verticalAlignment = Alignment.CenterVertically) {
                         val color = if (main) { if (ongoing) R.color.wg_acc else R.color.wg_brk_text } else R.color.wg_t1
                         if (!compactRows) {
-                            Label(clockLabel, 10f, if (main) color else R.color.wg_t3)
+                            Label(clockLabel, 10f, if (main) color else R.color.wg_t3, hidden = hideRightTime)
                         }
-                        Label(clock, if (singleLine) 13f else if (main) 17f else 15f, color, medium = true)
+                        Label(clock, if (singleLine) 13f else if (main) 17f else 15f, color, medium = true, hidden = hideRightTime)
                     }
                 }
             }
@@ -314,9 +319,8 @@ private fun TimetableCard(data: WidgetSnapshot, square: Boolean, modifier: Glanc
             }
         } else if (data.pending.isEmpty()) {
             Column(GlanceModifier.fillMaxWidth().defaultWeight().semantics {
-                contentDescription = listOf(data.statusTitle, data.tomorrow?.let {
-                    "明天 ${widgetTime(it.start)} ${it.displayName}"
-                } ?: "明天没有安排").joinToString("，")
+                contentDescription = listOf(data.statusTitle,
+                    tomorrowDescription(data, square) ?: "明天没有安排").joinToString("，")
             }, verticalAlignment = if (plan.showStatus) Alignment.Top else Alignment.CenterVertically) {
                 if (plan.showStatus) {
                     Box(GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
@@ -382,7 +386,8 @@ private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: 
     if (!square && !block.compact) surface = surface.background(ImageProvider(R.drawable.wg_chip), colorFilter = chipTint)
     val horizontal = if (square) 0.dp else 8.dp
     val description = listOf(block.course.displayName, block.course.location, block.course.teacher,
-        block.course.timeRange, block.clockLabel, block.clock).filter { it.isNotBlank() }.joinToString("，")
+        block.time, block.clockLabel.takeIf { block.showRightTime }.orEmpty(),
+        block.clock.takeIf { block.showRightTime }.orEmpty()).filter { it.isNotBlank() }.joinToString("，")
     Box(surface.padding(horizontal = horizontal, vertical = if (square || block.compact) 0.dp else 2.dp)
         .semantics { contentDescription = description }, contentAlignment = Alignment.CenterStart) {
         // 文字栈和竖条共享自然高度，避免在桌面上对 RemoteViews 二次测量或拉伸。
@@ -408,8 +413,8 @@ private fun Course(block: CourseBlock, square: Boolean, main: Boolean, ongoing: 
                 Column(GlanceModifier.width(block.clockWidth.dp), horizontalAlignment = Alignment.End,
                     verticalAlignment = Alignment.CenterVertically) {
                     val color = if (main) { if (ongoing) R.color.wg_acc else R.color.wg_brk_text } else R.color.wg_t1
-                    if (block.clockLabel.isNotBlank()) Label(block.clockLabel, 10f, if (main) color else R.color.wg_t3)
-                    Label(block.clock, block.clockSize, color, medium = true)
+                    if (block.clockLabel.isNotBlank()) Label(block.clockLabel, 10f, if (main) color else R.color.wg_t3, hidden = !block.showRightTime)
+                    Label(block.clock, block.clockSize, color, medium = true, hidden = !block.showRightTime)
                 }
             }
         }
@@ -441,12 +446,27 @@ private fun chipColor(background: Int, night: Boolean): Int {
 private fun lastItemText(item: WidgetCourse): String =
     if (item.kind == WidgetItemKind.COURSE) "今天最后一节" else "今天最后一项"
 
+private fun tomorrowDescription(data: WidgetSnapshot, square: Boolean): String? = data.tomorrow?.let { course ->
+    val times = course.timeDisplay(data, square, main = false, tomorrow = true)
+    listOf(
+        course.displayName,
+        course.nodes,
+        course.timeRange,
+        times.clock.takeIf { times.showRightTime }.orEmpty(),
+    ).filter { it.isNotBlank() }.joinToString("，")
+}
+
 @Composable
 private fun Label(
     text: String, size: Float, color: Int, modifier: GlanceModifier = GlanceModifier,
-    medium: Boolean = false, lines: Int = 1, align: TextAlign = TextAlign.Start,
+    medium: Boolean = false, lines: Int = 1, align: TextAlign = TextAlign.Start, hidden: Boolean = false,
 ) {
-    Text(text, modifier, style = TextStyle(color = widgetColor(LocalContext.current, color, LocalWidgetTheme.current), fontSize = size.sp,
+    val textColor = if (hidden) {
+        androidx.glance.color.ColorProvider(Color.Transparent, Color.Transparent)
+    } else {
+        widgetColor(LocalContext.current, color, LocalWidgetTheme.current)
+    }
+    Text(text, modifier, style = TextStyle(color = textColor, fontSize = size.sp,
         fontFamily = FontFamily(if (medium) "sans-serif-medium" else "sans-serif"), textAlign = align), maxLines = lines)
 }
 
