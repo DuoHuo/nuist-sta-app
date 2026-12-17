@@ -10,6 +10,7 @@ import 'core/navigation/app_page.dart';
 import 'mini_apps/campus_map/campus_place_detail_page.dart';
 import 'mini_apps/registry.dart';
 import 'mini_apps/timetable/timetable_page.dart';
+import 'mini_apps/timetable/timetable_exam_settings_page.dart';
 import 'mini_apps/timetable/timetable_schedule_event.dart';
 import 'mini_apps/web/mini_web_view_page.dart';
 import 'shell/home/home_page.dart';
@@ -217,6 +218,17 @@ List<GoRoute> _detailRoutes({
           child: child,
         );
       },
+      routes: [
+        GoRoute(
+          path: 'settings',
+          pageBuilder: (_, state) => page(
+            state,
+            state.pathParameters['appId'] == 'exam-schedule'
+                ? const TimetableExamSettingsPage()
+                : const _RouteNotFoundPage(),
+          ),
+        ),
+      ],
     ),
     GoRoute(
       path: '${prefix}place/:placeId',

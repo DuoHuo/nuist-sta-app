@@ -606,6 +606,12 @@ class TimetableSettings {
     this.nextDayWeatherMode = NextDayWeatherMode.rainSnow,
     this.nextDayWeatherTemperature = false,
     this.showExams = true,
+    this.showExamCampus = true,
+    this.showExamBuilding = true,
+    this.showExamBatch = true,
+    this.showExamSeat = true,
+    this.showExamCountdown = true,
+    this.showExamWeek = true,
     this.examColor = kDefaultExamColor,
     this.cellTextColor = CellTextColorMode.auto,
     this.homeMaxItems = kDefaultHomeMaxItems,
@@ -703,6 +709,24 @@ class TimetableSettings {
 
   /// 课表及首页课程预览显示考试（默认开；不影响考试安排卡片、列表及同步存储）。
   final bool showExams;
+
+  /// 考试安排列表显示校区（默认开）。
+  final bool showExamCampus;
+
+  /// 考试安排列表显示楼栋名称（默认开）。
+  final bool showExamBuilding;
+
+  /// 考试安排列表显示考试批次（默认开）。
+  final bool showExamBatch;
+
+  /// 考试安排列表显示座位号（默认开）。
+  final bool showExamSeat;
+
+  /// 考试安排列表显示倒计时（默认开）。
+  final bool showExamCountdown;
+
+  /// 考试安排列表显示教学周数（默认开，开学日期未知时仍不显示）。
+  final bool showExamWeek;
 
   /// 考试格子底色 ARGB（默认深红 0xFFC62828）。
   final int examColor;
@@ -824,6 +848,12 @@ class TimetableSettings {
     NextDayWeatherMode? nextDayWeatherMode,
     bool? nextDayWeatherTemperature,
     bool? showExams,
+    bool? showExamCampus,
+    bool? showExamBuilding,
+    bool? showExamBatch,
+    bool? showExamSeat,
+    bool? showExamCountdown,
+    bool? showExamWeek,
     int? examColor,
     CellTextColorMode? cellTextColor,
     int? homeMaxItems,
@@ -884,6 +914,12 @@ class TimetableSettings {
     nextDayWeatherTemperature:
         nextDayWeatherTemperature ?? this.nextDayWeatherTemperature,
     showExams: showExams ?? this.showExams,
+    showExamCampus: showExamCampus ?? this.showExamCampus,
+    showExamBuilding: showExamBuilding ?? this.showExamBuilding,
+    showExamBatch: showExamBatch ?? this.showExamBatch,
+    showExamSeat: showExamSeat ?? this.showExamSeat,
+    showExamCountdown: showExamCountdown ?? this.showExamCountdown,
+    showExamWeek: showExamWeek ?? this.showExamWeek,
     examColor: examColor ?? this.examColor,
     cellTextColor: cellTextColor ?? this.cellTextColor,
     homeMaxItems: homeMaxItems ?? this.homeMaxItems,
@@ -934,6 +970,12 @@ class TimetableSettings {
     nextDayWeatherMode: o.nextDayWeatherMode,
     nextDayWeatherTemperature: o.nextDayWeatherTemperature,
     showExams: o.showExams,
+    showExamCampus: o.showExamCampus,
+    showExamBuilding: o.showExamBuilding,
+    showExamBatch: o.showExamBatch,
+    showExamSeat: o.showExamSeat,
+    showExamCountdown: o.showExamCountdown,
+    showExamWeek: o.showExamWeek,
     examColor: o.examColor,
     cellTextColor: o.cellTextColor,
     homeMaxItems: o.homeMaxItems,
@@ -986,6 +1028,12 @@ class TimetableSettings {
     'nextDayWeatherMode': nextDayWeatherMode.name,
     'nextDayWeatherTemperature': nextDayWeatherTemperature,
     'showExams': showExams,
+    'showExamCampus': showExamCampus,
+    'showExamBuilding': showExamBuilding,
+    'showExamBatch': showExamBatch,
+    'showExamSeat': showExamSeat,
+    'showExamCountdown': showExamCountdown,
+    'showExamWeek': showExamWeek,
     'examColor': examColor,
     'cellTextColor': cellTextColor.name,
     'homeMaxItems': homeMaxItems,
@@ -1120,6 +1168,12 @@ class TimetableSettings {
     nextDayWeatherMode: parseNextDayWeatherMode(json['nextDayWeatherMode']),
     nextDayWeatherTemperature: _bool(json['nextDayWeatherTemperature'], false),
     showExams: _bool(json['showExams'], true),
+    showExamCampus: _bool(json['showExamCampus'], true),
+    showExamBuilding: _bool(json['showExamBuilding'], true),
+    showExamBatch: _bool(json['showExamBatch'], true),
+    showExamSeat: _bool(json['showExamSeat'], true),
+    showExamCountdown: _bool(json['showExamCountdown'], true),
+    showExamWeek: _bool(json['showExamWeek'], true),
     examColor: parseExamColor(json['examColor']),
     cellTextColor: parseCellTextColor(json['cellTextColor']),
     homeMaxItems: sanitizeHomeMaxItems(json['homeMaxItems']),

@@ -1738,6 +1738,7 @@ void main() {
       expect(find.text('带计算器'), findsOneWidget);
       expect(find.textContaining('校本部 · 明德楼 · '), findsOneWidget);
       expect(find.text('08号座'), findsOneWidget);
+      expect(find.textContaining('第 14 周'), findsOneWidget);
 
       // 2. 「已结束」与「暂未安排考务」默认折叠。
       expect(find.text('近代史纲要'), findsNothing);
@@ -1861,6 +1862,75 @@ void main() {
       await tester.tap(find.byKey(const Key('schedule_form_save')));
       await tester.pumpAndSettle();
       expect(find.text('离散数学'), findsOneWidget);
+
+      // 7. 考试显示设置打开后有预置卡片预览，切换批次开关会同步作用到预览和考试列表。
+      await tester.tap(find.byKey(const Key('exams_page_settings_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('显示考试批次'), findsOneWidget);
+      expect(find.textContaining('期末集中考试'), findsNWidgets(3));
+      final examRow = find.byKey(
+        const Key('exams_page_row_jwxt-exam:MATH01|2026-12-02|09:00'),
+      );
+      Finder rowText(String value) =>
+          find.descendant(of: examRow, matching: find.textContaining(value));
+      Future<void> toggleSetting(String key) async {
+        final preference = find.byKey(Key(key));
+        await tester.ensureVisible(preference);
+        await tester.tap(preference);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await toggleSetting('exam_settings_batch');
+      expect(_c.settings.showExamBatch, isFalse);
+      // 仅保留设置行的说明文字，示例卡与实际考试行均隐藏批次。
+      expect(find.textContaining('期末集中考试'), findsOneWidget);
+      await toggleSetting('exam_settings_batch');
+      expect(_c.settings.showExamBatch, isTrue);
+      expect(find.textContaining('期末集中考试'), findsNWidgets(3));
+
+      // 校区与楼栋可分别隐藏，教室名称始终保留。
+      await toggleSetting('exam_settings_campus');
+      expect(rowText('校本部'), findsNothing);
+      expect(rowText('明德楼S301'), findsOneWidget);
+      await toggleSetting('exam_settings_campus');
+      expect(rowText('校本部'), findsOneWidget);
+
+      await toggleSetting('exam_settings_building');
+      expect(rowText('校本部 · 明德楼S301'), findsOneWidget);
+      expect(rowText('校本部 · 明德楼 ·'), findsNothing);
+      expect(rowText('明德楼S301'), findsOneWidget);
+      await toggleSetting('exam_settings_building');
+      expect(rowText('校本部 · 明德楼 ·'), findsOneWidget);
+
+      // 座位号、倒计时与教学周开关作用于真实的即将到来考试卡片。
+      expect(rowText('08号座'), findsOneWidget);
+      await toggleSetting('exam_settings_seat');
+      expect(rowText('08号座'), findsNothing);
+      await toggleSetting('exam_settings_seat');
+      expect(rowText('08号座'), findsOneWidget);
+
+      expect(rowText('明天'), findsOneWidget);
+      await toggleSetting('exam_settings_countdown');
+      expect(rowText('明天'), findsNothing);
+      await toggleSetting('exam_settings_countdown');
+      expect(rowText('明天'), findsOneWidget);
+
+      expect(rowText('第 14 周'), findsOneWidget);
+      await toggleSetting('exam_settings_week');
+      expect(rowText('第 14 周'), findsNothing);
+      expect(rowText('12月2日 周三'), findsOneWidget);
+      await toggleSetting('exam_settings_week');
+      expect(rowText('第 14 周'), findsOneWidget);
+
+      // 开学日未知时不猜测教学周，即使「显示周数」保持开启。
+      await tester.runAsync(
+        () => _c.updateSettings(_c.settings.copyWith(clearTermStart: true)),
+      );
+      await tester.pumpAndSettle();
+      expect(rowText('第 14 周'), findsNothing);
     });
 
     testWidgets('窄屏深色主题与详情抽屉渲染无溢出', (tester) async {

@@ -25,6 +25,12 @@ void main() {
       expect(s.paletteScheme, 'A');
       expect(s.weekStartsSunday, isFalse);
       expect(s.showTomorrowOnHome, isTrue);
+      expect(s.showExamCampus, isTrue);
+      expect(s.showExamBuilding, isTrue);
+      expect(s.showExamBatch, isTrue);
+      expect(s.showExamSeat, isTrue);
+      expect(s.showExamCountdown, isTrue);
+      expect(s.showExamWeek, isTrue);
       expect(s.reminderEnabled, isFalse);
       expect(s.reminderLeadMinutes, 15);
       expect(TimetableSettings.fromJson(const {}).toJson(), s.toJson());
@@ -45,6 +51,25 @@ void main() {
       expect(bad.showTomorrowOnHome, isTrue);
       expect(bad.reminderEnabled, isFalse);
       expect(bad.weekStartsSunday, isFalse);
+
+      final examDisplay = TimetableSettings.fromJson({
+        'showExamCampus': false,
+        'showExamBuilding': false,
+        'showExamBatch': false,
+        'showExamSeat': false,
+        'showExamCountdown': false,
+        'showExamWeek': false,
+      });
+      expect(examDisplay.showExamCampus, isFalse);
+      expect(examDisplay.showExamBuilding, isFalse);
+      expect(examDisplay.showExamBatch, isFalse);
+      expect(examDisplay.showExamSeat, isFalse);
+      expect(examDisplay.showExamCountdown, isFalse);
+      expect(examDisplay.showExamWeek, isFalse);
+      expect(
+        TimetableSettings.fromJson({'showExamCampus': 'false'}).showExamCampus,
+        isTrue,
+      );
 
       final ok = TimetableSettings.fromJson({
         'fontScale': 'large',
@@ -214,6 +239,42 @@ void main() {
       final back = TimetableSettings.fromJson(round.toJson());
       expect(back.headerTextSize, 12);
       expect(back.showPeriodTimes, isFalse);
+    });
+
+    test('考试安排展示偏好可复制、序列化并跨课表合并', () {
+      const defaults = TimetableSettings();
+      final preferences = defaults.copyWith(
+        showExamCampus: false,
+        showExamBuilding: false,
+        showExamBatch: false,
+        showExamSeat: false,
+        showExamCountdown: false,
+        showExamWeek: false,
+      );
+
+      final restored = TimetableSettings.fromJson(preferences.toJson());
+      expect(restored.showExamCampus, isFalse);
+      expect(restored.showExamBuilding, isFalse);
+      expect(restored.showExamBatch, isFalse);
+      expect(restored.showExamSeat, isFalse);
+      expect(restored.showExamCountdown, isFalse);
+      expect(restored.showExamWeek, isFalse);
+      expect(defaults.showExamCampus, isTrue);
+      expect(defaults.showExamBuilding, isTrue);
+      expect(defaults.showExamBatch, isTrue);
+      expect(defaults.showExamSeat, isTrue);
+      expect(defaults.showExamCountdown, isTrue);
+      expect(defaults.showExamWeek, isTrue);
+
+      const anotherTerm = TimetableSettings(termCode: '2026-2027-1');
+      final merged = anotherTerm.withDisplayPrefsFrom(preferences);
+      expect(merged.termCode, '2026-2027-1');
+      expect(merged.showExamCampus, isFalse);
+      expect(merged.showExamBuilding, isFalse);
+      expect(merged.showExamBatch, isFalse);
+      expect(merged.showExamSeat, isFalse);
+      expect(merged.showExamCountdown, isFalse);
+      expect(merged.showExamWeek, isFalse);
     });
 
     test('homeMaxItems / homeMaxExams（1–99 回落 2）与提前时间（5/10/15/30 回落 15）', () {
