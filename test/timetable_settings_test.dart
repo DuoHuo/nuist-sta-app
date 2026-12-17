@@ -7,6 +7,7 @@ import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_course_cell.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_overrides.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_settings_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_store.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_week_layout.dart';
@@ -280,17 +281,42 @@ void main() {
       expect(f(false, false, false, satC: true), [1, 2, 3, 4, 5, 6]);
     });
 
-    test('周日列是本教学周的周日；月份取周一', () {
+    test('周日列按起始日分别取本教学周周日或周一前一天；月份取首列', () {
       final monday = DateTime(2026, 10, 12);
       expect(weekColumnDate(monday, 7), DateTime(2026, 10, 18));
+      expect(
+        weekColumnDate(monday, 7, weekStartsSunday: true),
+        DateTime(2026, 10, 11),
+      );
       expect(weekColumnDate(monday, 1), monday);
+      expect(weekColumnDate(monday, 1, weekStartsSunday: true), monday);
+      expect(weekColumnTeachingWeek(16, 7), 16);
+      expect(weekColumnTeachingWeek(16, 7, weekStartsSunday: true), 15);
+      expect(weekColumnTeachingWeek(16, 1, weekStartsSunday: true), 16);
+      expect(
+        displayWeekForDate(
+          DateTime(2026, 8, 31),
+          DateTime(2026, 12, 13),
+          weekStartsSunday: false,
+        ),
+        15,
+      );
+      expect(
+        displayWeekForDate(
+          DateTime(2026, 8, 31),
+          DateTime(2026, 12, 13),
+          weekStartsSunday: true,
+        ),
+        16,
+      );
       expect(weekMonthLabel(DateTime(2026, 9, 28)), 9);
+      expect(weekMonthLabel(DateTime(2027, 1, 31)), 1);
     });
 
-    test('控制器：周次仍按周一算，周日列自动出现时放第一列', () {
+    test('控制器：教务周次仍按周一算，周日开头时周日列映射到周一前一天且自动显露在对应显示页', () {
       final c = TimetableController.instance;
       final orig = TimetableController.clock;
-      TimetableController.clock = () => DateTime(2026, 10, 18);
+      TimetableController.clock = () => DateTime(2026, 10, 18); // 第 7 教学周周日
       addTearDown(() {
         TimetableController.clock = orig;
         c.debugReset();
@@ -318,10 +344,180 @@ void main() {
         ),
       );
       expect(c.currentWeek, 7);
-      expect(c.visibleDays(7), [7, 1, 2, 3, 4, 5]);
-      expect(c.visibleDays(6), [1, 2, 3, 4, 5]);
-      expect(c.dateOfColumn(7, 7), DateTime(2026, 10, 18));
+      expect(c.currentDisplayWeek, 8);
+      expect(c.viewingWeek, 8);
+      expect(c.isViewingCurrentWeek, isTrue);
+      // 2026-10-18（教务第 7 周周日）在周日开头模式下位于第 8 周首列
+      expect(c.visibleDays(8), [7, 1, 2, 3, 4, 5]);
+      expect(c.visibleDays(7), [1, 2, 3, 4, 5]);
+      expect(c.dateOfColumn(8, 7), DateTime(2026, 10, 18));
+      expect(c.dateOfColumn(7, 7), DateTime(2026, 10, 11));
+      expect(c.dateOfTeachingDay(7, 7), DateTime(2026, 10, 18));
+      expect(c.cellsForColumn(8, 7).single.date, DateTime(2026, 10, 18));
+      expect(c.cellsForColumn(7, 7), isEmpty);
       expect(c.monthLabelOf(5), 9);
+    });
+
+    test(
+      'Issue #89：第 16 周以周日开头时日期连续为 12/13..12/19，且周日切换设置时跟随本周并刷新小组件',
+      () async {
+        final dir = Directory.systemTemp.createTempSync('tt_sunday_start_');
+        final origClock = TimetableController.clock;
+        TimetableStore.debugDirectory = dir;
+        TimetableController.clock = () => DateTime(2026, 12, 13); // 教务第 15 周周日
+        final c = TimetableController.instance;
+        final changeReasons = <ScheduleChangeReason>[];
+        final sub = c.scheduleChanged.listen(changeReasons.add);
+        addTearDown(() async {
+          await sub.cancel();
+          TimetableStore.debugDirectory = null;
+          TimetableController.clock = origClock;
+          c.debugReset();
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+        c.debugReset();
+        c.debugSetSnapshot(
+          TimetableSnapshot(
+            periods: TimetableController.defaultPeriods(),
+            settings: TimetableSettings(
+              termStartDate: DateTime(2026, 8, 31),
+              termStartFromJwxt: true,
+              showSaturday: true,
+              showSunday: true,
+              weekStartsOnMonday: true,
+            ),
+            courses: const [
+              Course(
+                id: 'mon16',
+                name: '第16周周一课',
+                source: CourseSource.jwxt,
+                slots: [
+                  CourseSlot(
+                    day: 1,
+                    startNode: 1,
+                    endNode: 2,
+                    weeks: '00000000000000010000',
+                  ),
+                ],
+              ),
+              Course(
+                id: 'sun15',
+                name: '第15周周日课',
+                source: CourseSource.jwxt,
+                slots: [
+                  CourseSlot(
+                    day: 7,
+                    startNode: 3,
+                    endNode: 4,
+                    weeks: '00000000000000100000',
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+
+        // 初始周一开头：今天 12/13 在第 15 周末列
+        expect(c.currentWeek, 15);
+        expect(c.currentDisplayWeek, 15);
+        expect(c.viewingWeek, 15);
+
+        // 切换为周日开头：今天 12/13 位于第 16 周首列，viewingWeek 跟随且触发小组件刷新
+        await c.updateSettings(c.settings.copyWith(weekStartsOnMonday: false));
+        await pumpEventQueue();
+        expect(c.currentWeek, 15);
+        expect(c.currentDisplayWeek, 16);
+        expect(c.viewingWeek, 16);
+        expect(c.isViewingCurrentWeek, isTrue);
+        expect(changeReasons, contains(ScheduleChangeReason.settings));
+
+        // 第 16 周连续 7 天：12/13(日) ~ 12/19(六)
+        final days = c.visibleDays(16);
+        expect(days, [7, 1, 2, 3, 4, 5, 6]);
+        expect(
+          [for (final d in days) c.dateOfColumn(16, d)],
+          [
+            DateTime(2026, 12, 13),
+            DateTime(2026, 12, 14),
+            DateTime(2026, 12, 15),
+            DateTime(2026, 12, 16),
+            DateTime(2026, 12, 17),
+            DateTime(2026, 12, 18),
+            DateTime(2026, 12, 19),
+          ],
+        );
+        expect(c.cellsForColumn(16, 7).single.course.id, 'sun15');
+        expect(c.cellsForColumn(16, 1).single.course.id, 'mon16');
+
+        // 在第 16 周将周一 12/14 的课拖到周日 12/13（只改这一天）：留在第 16 周周日而非跳到第 17 周
+        final monCell = c.cellsForColumn(16, 1).single;
+        final moved = await c.moveOccurrenceThisDay(
+          monCell,
+          toDay: 7,
+          toStartPeriod: 5,
+          week: c.columnTeachingWeek(16, 1),
+          toDate: c.dateOfColumn(16, 7),
+        );
+        expect(moved.status, MoveStatus.moved);
+        expect(c.cellsForColumn(16, 1), isEmpty);
+        expect(
+          c.cellsForColumn(16, 7).map((cell) => (cell.course.id, cell.date)),
+          [
+            ('sun15', DateTime(2026, 12, 13)),
+            ('mon16', DateTime(2026, 12, 13)),
+          ],
+        );
+        expect(c.cellsForColumn(17, 7), isEmpty);
+
+        // 再从周日 12/13 拖回原位周一 12/14：单日记录清除，恢复原状
+        final movedCell = c
+            .cellsForColumn(16, 7)
+            .firstWhere((cell) => cell.course.id == 'mon16');
+        final back = await c.moveOccurrenceThisDay(
+          movedCell,
+          toDay: 1,
+          toStartPeriod: 1,
+          week: c.columnTeachingWeek(16, 7),
+          toDate: c.dateOfColumn(16, 1),
+        );
+        expect(back.status, MoveStatus.moved);
+        expect(c.cellsForColumn(16, 1).single.course.id, 'mon16');
+        expect(c.cellsForColumn(16, 1).single.dateEdit, isNull);
+        expect(c.cellsForColumn(16, 7).map((cell) => cell.course.id), [
+          'sun15',
+        ]);
+      },
+    );
+
+    test('跨月周月份标签取当前可见首列（如 1/31 周日 + 2/1 周一）', () {
+      final c = TimetableController.instance;
+      addTearDown(c.debugReset);
+      c.debugReset();
+      c.debugSetSnapshot(
+        TimetableSnapshot(
+          settings: TimetableSettings(
+            termStartDate: DateTime(2027, 2, 1), // 周一为 2 月 1 日，前一天周日为 1 月 31 日
+            termStartFromJwxt: true,
+            showSunday: true,
+            weekStartsOnMonday: false,
+          ),
+        ),
+      );
+      expect(c.dateOfColumn(1, 7), DateTime(2027, 1, 31));
+      expect(c.monthLabelOf(1), 1);
+
+      c.debugSetSnapshot(
+        TimetableSnapshot(
+          settings: TimetableSettings(
+            termStartDate: DateTime(2027, 2, 1),
+            termStartFromJwxt: true,
+            showSunday: false,
+            weekStartsOnMonday: false,
+          ),
+        ),
+      );
+      expect(c.visibleDays(1).first, 1);
+      expect(c.monthLabelOf(1), 2);
     });
   });
 

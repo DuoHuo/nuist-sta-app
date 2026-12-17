@@ -84,11 +84,12 @@ internal object TimetableWeekWidgetLayout {
             blocks[weekday] = dayBlocks(entries)
         }
         val today = NotifyStore.today(data.now)
+        val firstDate = days[weekdays.firstOrNull()]?.date ?: week?.start
         return WeekPlan(
             geometry = geometry,
             weekdays = weekdays,
             dates = days.mapValues { (_, day) -> day.date.substringAfterLast('-').toIntOrNull()?.toString().orEmpty() },
-            month = week?.start?.split('-')?.getOrNull(1)?.toIntOrNull(),
+            month = firstDate?.split('-')?.getOrNull(1)?.toIntOrNull(),
             rows = (1..geometry.rowCount).map { WeekRow(it, periodOf[it]) },
             blocks = blocks,
             unplaced = unplaced,

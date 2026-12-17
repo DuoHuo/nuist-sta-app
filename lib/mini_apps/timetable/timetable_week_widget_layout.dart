@@ -237,12 +237,12 @@ class WeekWidgetDay {
   final List<NotifyClass> items;
 }
 
-/// 一个教学周（周一至周日）。
+/// 一周的显示数据（周一开头为周一～周日，周日开头为周日～周六）。
 @immutable
 class WeekWidgetWeek {
   const WeekWidgetWeek({required this.start, required this.days, this.week});
 
-  /// 周一（本地 0 点）。
+  /// 本周第一天（本地 0 点；周一开头时为周一，周日开头时为周日）。
   final DateTime start;
 
   /// 教学周；无法推算时为 null。
@@ -418,13 +418,24 @@ WeekWidgetPlan planWeekWidget({
     }
     blocks[day] = _dayBlocks(entries);
   }
+  final teachingMonday = prefs.weekStartsSunday && week.start.weekday == 7
+      ? DateTime(week.start.year, week.start.month, week.start.day + 1)
+      : week.start;
+  final firstVisibleDate = dayOf[weekdays.first]?.date ?? week.start;
   return WeekWidgetPlan(
     geometry: geometry,
     weekdays: weekdays,
     dates: {
-      for (final day in weekdays) day: weekColumnDate(week.start, day).day,
+      for (final day in weekdays)
+        day:
+            dayOf[day]?.date.day ??
+            weekColumnDate(
+              teachingMonday,
+              day,
+              weekStartsSunday: prefs.weekStartsSunday,
+            ).day,
     },
-    month: weekMonthLabel(week.start),
+    month: weekMonthLabel(firstVisibleDate),
     rows: [
       for (var node = 1; node <= geometry.rowCount; node++)
         WeekWidgetRow(node: node, period: periodOf[node]),
@@ -564,6 +575,13 @@ NotifyClass _mergeCourse(NotifyClass a, NotifyClass b) => NotifyClass(
 DateTime weekWidgetMonday(DateTime date) =>
     DateTime(date.year, date.month, date.day - (date.weekday - 1));
 
+/// 小组件本周起始日（本地 0 点）：
+/// 周一开头时取所在周一；周日开头时取所在周日（周一前一天，当天为周日则取当天）。
+DateTime weekWidgetStart(DateTime date, {bool weekStartsSunday = false}) =>
+    weekStartsSunday
+    ? DateTime(date.year, date.month, date.day - (date.weekday % 7))
+    : weekWidgetMonday(date);
+
 /// 构造 payload 的 week 段：本周与下周各一份，跨周后原生仍能自选。
 Map<String, Object?> buildWeekWidgetPayload({
   required DateTime now,
@@ -573,7 +591,7 @@ Map<String, Object?> buildWeekWidgetPayload({
   required List<NotifyClass> Function(DateTime date) itemsOn,
   bool termStartMissing = false,
 }) {
-  final monday = weekWidgetMonday(now);
+  final anchor = weekWidgetStart(now, weekStartsSunday: prefs.weekStartsSunday);
   Map<String, Object?> day(DateTime date) {
     final items = itemsOn(date).indexed.toList()
       ..sort((a, b) {
@@ -588,10 +606,13 @@ Map<String, Object?> buildWeekWidgetPayload({
   }
 
   Map<String, Object?> week(int offset) {
-    final start = DateTime(monday.year, monday.month, monday.day + offset * 7);
+    final start = DateTime(anchor.year, anchor.month, anchor.day + offset * 7);
+    final teachingMonday = prefs.weekStartsSunday
+        ? DateTime(start.year, start.month, start.day + 1)
+        : start;
     return {
       'start': formatDate(start),
-      'week': weekOf(start),
+      'week': weekOf(teachingMonday),
       'days': [
         for (var index = 0; index < 7; index++)
           day(DateTime(start.year, start.month, start.day + index)),

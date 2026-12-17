@@ -203,7 +203,7 @@ class _TimetablePageState extends State<TimetablePage> {
         widget.focusNextWeek ||
         widget.openWidgetSettings ||
         _controller.viewingWeek !=
-            _controller.currentWeek.clamp(1, _totalWeeks)) {
+            _controller.currentDisplayWeek.clamp(1, _totalWeeks)) {
       // 定位其他周会通知仍在栈底的页面，在首个挂载build中不能同步发通知。
       // 有课时读完本地数据即可显示；门户绑定只决定空课表的登录引导。
       await _host.ensureLocalReady();
@@ -219,11 +219,11 @@ class _TimetablePageState extends State<TimetablePage> {
     if (widget.focusEvent != null) {
       _prepareEventFocus();
     } else if (widget.focusNextWeek) {
-      _controller.setViewingWeek(_controller.currentWeek + 1);
+      _controller.setViewingWeek(_controller.currentDisplayWeek + 1);
     } else if (widget.focusTomorrow) {
       final now = DateTime.now();
       final tomorrow = DateTime(now.year, now.month, now.day + 1);
-      _controller.setViewingWeek(_controller.actualWeek(tomorrow) ?? 1);
+      _controller.setViewingWeek(_controller.actualDisplayWeek(tomorrow) ?? 1);
     }
     _pageController = PageController(
       initialPage: _pageFor(_controller.viewingWeek),
@@ -288,7 +288,7 @@ class _TimetablePageState extends State<TimetablePage> {
           if (openingSettings) {
             await _openWidgetSettingsFromEntry();
           } else if (focusingNextWeek) {
-            _controller.setViewingWeek(_controller.currentWeek + 1);
+            _controller.setViewingWeek(_controller.currentDisplayWeek + 1);
           }
         } finally {
           if (openingSettings) {
@@ -307,7 +307,9 @@ class _TimetablePageState extends State<TimetablePage> {
         if (!mounted) return;
         final now = DateTime.now();
         final tomorrow = DateTime(now.year, now.month, now.day + 1);
-        _controller.setViewingWeek(_controller.actualWeek(tomorrow) ?? 1);
+        _controller.setViewingWeek(
+          _controller.actualDisplayWeek(tomorrow) ?? 1,
+        );
         _queuePendingChangeAlert();
       });
     }
@@ -344,7 +346,7 @@ class _TimetablePageState extends State<TimetablePage> {
       _focusUnavailableMessage = '这场考试已更新或删除，请返回考试安排查看';
       return;
     }
-    final week = _controller.actualWeek(event.date);
+    final week = _controller.actualDisplayWeek(event.date);
     if (week == null) {
       _focusUnavailableMessage = '开学日期待同步，暂时无法定位考试周次';
     } else if (week < 1 || week > _totalWeeks) {
@@ -540,7 +542,7 @@ class _TimetablePageState extends State<TimetablePage> {
           context,
           controller: _host,
           totalWeeks: _totalWeeks,
-          currentWeek: _controller.currentWeek,
+          currentWeek: _controller.currentDisplayWeek,
           selectedWeek: _controller.viewingWeek,
           onSelectWeek: (w) => unawaited(_selectWeek(w)),
         ),
@@ -767,7 +769,7 @@ class _TimetablePageState extends State<TimetablePage> {
             },
             focusedEvent:
                 _focusedEvent != null &&
-                    _controller.actualWeek(_focusedEvent!.date) == week
+                    _controller.actualDisplayWeek(_focusedEvent!.date) == week
                 ? _focusedEvent
                 : null,
             onCourseTap: (cell) => showCourseDetailSheet(

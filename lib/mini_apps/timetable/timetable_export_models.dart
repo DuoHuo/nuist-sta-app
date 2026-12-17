@@ -133,7 +133,7 @@ class TimetableExportSnapshot {
             'key': keyOf('course:${cell.course.id}'),
             'kind': 'course',
             'title': courseDisplayName(course: cell.course, slot: cell.slot),
-            'date': dateKeyOf(c.dateOfColumn(week, day)),
+            'date': dateKeyOf(c.dateOfTeachingDay(week, day)),
             'startNode': cell.slot.startNode,
             'endNode': cell.slot.endNode,
             'location': cell.slot.location,

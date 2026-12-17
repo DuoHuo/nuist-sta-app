@@ -60,8 +60,8 @@ class TimetableViewProjection {
     return [for (var i = 0; i < 7; i++) start.add(Duration(days: i))];
   }
 
-  /// 第 [week] 周第 [day] 列的日期（周日 = 本教学周周一 + 6）。
-  DateTime dateOfColumn(
+  /// 教务第 [week] 周星期 [day] 的日期（始终按周一开头：周一 + (day - 1)）。
+  DateTime dateOfTeachingDay(
     int week,
     int day, {
     required DateTime? termStartDate,
@@ -71,13 +71,35 @@ class TimetableViewProjection {
     day,
   );
 
-  /// 月份列：第 [week] 周周一所在月份。
+  /// 显示页第 [week] 周第 [day] 列的日期：
+  /// 周一开头时为周一 + (day - 1)；周日开头时周日列为周一 - 1（上一教学周周日）。
+  DateTime dateOfColumn(
+    int week,
+    int day, {
+    required DateTime? termStartDate,
+    required DateTime today,
+    bool weekStartsSunday = false,
+  }) => weekColumnDate(
+    weekStartDate(week, termStartDate: termStartDate, today: today),
+    day,
+    weekStartsSunday: weekStartsSunday,
+  );
+
+  /// 月份列：显示页第 [week] 周首列（默认 [firstVisibleDay] = 1）所在月份。
   int monthLabelOf(
     int week, {
     required DateTime? termStartDate,
     required DateTime today,
+    int firstVisibleDay = 1,
+    bool weekStartsSunday = false,
   }) => weekMonthLabel(
-    weekStartDate(week, termStartDate: termStartDate, today: today),
+    dateOfColumn(
+      week,
+      firstVisibleDay,
+      termStartDate: termStartDate,
+      today: today,
+      weekStartsSunday: weekStartsSunday,
+    ),
   );
 
   /// [date] 所在教学周（不钳制）；周次待同步时以 [today] 所在周为第 1 周。
@@ -98,7 +120,34 @@ class TimetableViewProjection {
     return teachingWeekOf(start, DateTime(date.year, date.month, date.day));
   }
 
-  /// 按开学日推算的「本周」；无法推算时退回 1。
+  /// [date] 所在的周视图显示页周次（不钳制）；周次待同步时以 [today] 所在周为第 1 周。
+  int displayWeekOf(
+    DateTime date, {
+    required DateTime? termStartDate,
+    required DateTime today,
+    bool weekStartsSunday = false,
+  }) => displayWeekForDate(
+    termStartDate ?? mondayOfWeek(today),
+    DateTime(date.year, date.month, date.day),
+    weekStartsSunday: weekStartsSunday,
+  );
+
+  /// [date] 所在的真实周视图显示页周次（不钳制）；无开学日时返回 null。
+  int? actualDisplayWeek(
+    DateTime date, {
+    required DateTime? termStartDate,
+    bool weekStartsSunday = false,
+  }) {
+    final start = termStartDate;
+    if (start == null) return null;
+    return displayWeekForDate(
+      start,
+      DateTime(date.year, date.month, date.day),
+      weekStartsSunday: weekStartsSunday,
+    );
+  }
+
+  /// 按开学日推算的「本周」（教务教学周，周一开头）；无法推算时退回 1。
   int currentWeek({required DateTime? termStartDate, required DateTime today}) {
     final start = termStartDate;
     if (start == null) return 1;
@@ -107,8 +156,26 @@ class TimetableViewProjection {
     return week;
   }
 
-  /// 第 [week] 周要显示的星期（显示顺序）。周日开头时周日（本教学周周日）放第一列；
-  /// 周末列关闭但当周该天有课或可见日程时自动显示。
+  /// 包含 [today] 的周视图当前页周次；无法推算或小于 1 时退回 1。
+  int currentDisplayWeek({
+    required DateTime? termStartDate,
+    required DateTime today,
+    bool weekStartsSunday = false,
+  }) {
+    final start = termStartDate;
+    if (start == null) return 1;
+    final week = displayWeekForDate(
+      start,
+      today,
+      weekStartsSunday: weekStartsSunday,
+    );
+    if (week < 1) return 1;
+    return week;
+  }
+
+  /// 显示页第 [week] 周要显示的星期（显示顺序）。
+  /// 周日开头时周日（本教学周周一前一天）放第一列；
+  /// 周末列关闭但对应真实日期有课或可见日程时自动显示。
   List<int> visibleDays(
     int week, {
     required TimetableSettings settings,
@@ -123,19 +190,21 @@ class TimetableViewProjection {
       6,
       termStartDate: settings.termStartDate,
       today: today,
+      weekStartsSunday: settings.weekStartsSunday,
     );
     final sunDate = dateOfColumn(
       week,
       7,
       termStartDate: settings.termStartDate,
       today: today,
+      weekStartsSunday: settings.weekStartsSunday,
     );
     return weekColumnDays(
       weekStartsSunday: settings.weekStartsSunday,
       showSaturday: settings.showSaturday,
       showSunday: settings.showSunday,
       saturdayHasClass:
-          cellsForDay(
+          cellsForColumn(
             week,
             6,
             courses: courses,
@@ -146,7 +215,7 @@ class TimetableViewProjection {
           ).any((c) => c.activeThisWeek) ||
           scheduleEventsOn(satDate).isNotEmpty,
       sundayHasClass:
-          cellsForDay(
+          cellsForColumn(
             week,
             7,
             courses: courses,
@@ -158,6 +227,30 @@ class TimetableViewProjection {
           scheduleEventsOn(sunDate).isNotEmpty,
     );
   }
+
+  /// 显示页第 [week] 周第 [day] 列的课程格：
+  /// 周日开头时，周日列映射至上一教学周（[week] - 1）的周日。
+  List<GridCell> cellsForColumn(
+    int week,
+    int day, {
+    required List<Course> courses,
+    required List<DaySwap> daySwaps,
+    required List<CourseDateEdit> dateEdits,
+    required TimetableSettings settings,
+    required DateTime today,
+  }) => cellsForDay(
+    weekColumnTeachingWeek(
+      week,
+      day,
+      weekStartsSunday: settings.weekStartsSunday,
+    ),
+    day,
+    courses: courses,
+    daySwaps: daySwaps,
+    dateEdits: dateEdits,
+    settings: settings,
+    today: today,
+  );
 
   /// 指定周、指定星期几的课程格（跨节已是完整 slot），带 21 列 LRU 缓存。
   List<GridCell> cellsForDay(
@@ -631,7 +724,7 @@ class TimetableViewProjection {
     );
     final day =
         date ??
-        dateOfColumn(
+        dateOfTeachingDay(
           week,
           slot.day,
           termStartDate: settings.termStartDate,
@@ -725,7 +818,7 @@ class TimetableViewProjection {
     required TimetableSettings settings,
     required DateTime today,
   }) {
-    final date = dateOfColumn(
+    final date = dateOfTeachingDay(
       week,
       day,
       termStartDate: settings.termStartDate,

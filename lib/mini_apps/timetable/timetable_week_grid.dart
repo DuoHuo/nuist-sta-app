@@ -221,7 +221,7 @@ class _WeekGridState extends State<WeekGrid> {
     final event = controller.scheduleEvents
         .where((e) => e.id == target.id)
         .firstOrNull;
-    return event != null && controller.actualWeek(event.date) == week
+    return event != null && controller.actualDisplayWeek(event.date) == week
         ? event
         : null;
   }
@@ -385,7 +385,7 @@ class _WeekGridState extends State<WeekGrid> {
                         width: periodW,
                         child: Center(
                           child: Text(
-                            '${controller.monthLabelOf(week)}月',
+                            '${controller.monthLabelOf(week, firstVisibleDay: days.first)}月',
                             style: TimetableTheme.microStyle(
                               color: bgSpec.useWakeupStyle
                                   ? bgSpec.titleText
@@ -652,24 +652,27 @@ class _WeekGridState extends State<WeekGrid> {
   ({List<GridCell> courses, List<ScheduleGridItem> events}) _dayLayoutItems(
     int day,
     int nodes,
-  ) => (
-    courses: [
-      for (final c in controller.cellsForDay(week, day))
-        if (!isMovedAwayGhost(c, week)) c,
-    ],
-    events: [
-      for (final e in _scheduleItemsForDay(day))
-        if (e.startUnit < nodes)
-          ScheduleGridItem(
-            event: e.event,
-            startNode: e.startNode.clamp(1, nodes),
-            endNode: e.endNode.clamp(1, nodes),
-            startUnit: e.startUnit.clamp(0.0, nodes.toDouble()),
-            endUnit: e.endUnit.clamp(0.0, nodes.toDouble()),
-            activeThisWeek: e.activeThisWeek,
-          ),
-    ],
-  );
+  ) {
+    final colWeek = controller.columnTeachingWeek(week, day);
+    return (
+      courses: [
+        for (final c in controller.cellsForColumn(week, day))
+          if (!isMovedAwayGhost(c, colWeek)) c,
+      ],
+      events: [
+        for (final e in _scheduleItemsForDay(day))
+          if (e.startUnit < nodes)
+            ScheduleGridItem(
+              event: e.event,
+              startNode: e.startNode.clamp(1, nodes),
+              endNode: e.endNode.clamp(1, nodes),
+              startUnit: e.startUnit.clamp(0.0, nodes.toDouble()),
+              endUnit: e.endUnit.clamp(0.0, nodes.toDouble()),
+              activeThisWeek: e.activeThisWeek,
+            ),
+      ],
+    );
+  }
 
   /// 计算单列（一天）的课程与日程块分组，供行高测量与网格绘制复用。
   List<DayColumnBlock> _blocksForDay(int day, int nodes) {
@@ -678,7 +681,7 @@ class _WeekGridState extends State<WeekGrid> {
     return planDayColumnBlocks(
       courses: items.courses,
       events: items.events,
-      week: week,
+      week: controller.columnTeachingWeek(week, day),
       weekOfDate: controller.weekOfDate,
     );
   }
@@ -1128,7 +1131,14 @@ class _WeekGridState extends State<WeekGrid> {
     // 整天调课 / 单日修改后的格子不在 course.slots 里：按底层那次课找下标。
     var idx = _slotIndexOf(cell.course, cell.slot);
     if (idx < 0) {
-      idx = controller.baseOccurrenceOf(cell, week: week)?.slotIndex ?? -1;
+      idx =
+          controller
+              .baseOccurrenceOf(
+                cell,
+                week: controller.columnTeachingWeek(week, cell.slot.day),
+              )
+              ?.slotIndex ??
+          -1;
     }
     if (idx < 0) return;
     final col = _days.indexOf(cell.slot.day);
@@ -1201,29 +1211,32 @@ class _WeekGridState extends State<WeekGrid> {
       if (mounted) setState(() => _drag = null);
       return;
     }
+    final originColWeek = controller.columnTeachingWeek(week, d.cell.slot.day);
+    final toDate = controller.dateOfColumn(week, toDay);
     MoveResult result;
     try {
       result = switch (choice) {
-        // 第 1 条：只改这一天（普通格仍是拖动调课「只改本周」；整天调课 / 单日修改的
-        // 格写单日修改记录，见 moveOccurrenceThisDay）。
+        // 第 1 条：只改这一天（普通格仍是拖动调课「只改本周」；整天调课 / 单日修改 /
+        // 跨教学周落点写单日修改记录，见 moveOccurrenceThisDay）。
         DragScopeChoice.thisWeek => await controller.moveOccurrenceThisDay(
           d.cell,
           toDay: toDay,
           toStartPeriod: toStart,
-          week: week,
+          week: originColWeek,
+          toDate: toDate,
         ),
         DragScopeChoice.allWeeks => await controller.moveOccurrenceAllWeeks(
           d.cell,
           toDay: toDay,
           toStartPeriod: toStart,
-          week: week,
+          week: originColWeek,
         ),
         _ => await controller.moveSlot(
           d.cell.course,
           d.slotIndex,
           toDay: toDay,
           toStartPeriod: toStart,
-          week: week,
+          week: originColWeek,
           scope: MoveScope.fromThisWeek,
         ),
       };

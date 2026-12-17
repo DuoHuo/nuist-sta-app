@@ -1036,9 +1036,9 @@ class _WeekWidgetSettingsPreview extends StatelessWidget {
     );
     final prefs = WeekWidgetPrefs.fromSettings(settings, palette: palette);
     final week = WeekWidgetWeek(
-      start: weekWidgetMonday(now),
+      start: weekWidgetStart(now, weekStartsSunday: settings.weekStartsSunday),
       week: 7,
-      days: _previewWeekDays(now),
+      days: _previewWeekDays(now, weekStartsSunday: settings.weekStartsSunday),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1743,8 +1743,14 @@ final _previewWeekPeriods = [
     WeekWidgetPeriod(node: period.node, start: period.start, end: period.end),
 ];
 
-List<WeekWidgetDay> _previewWeekDays(DateTime now) {
-  final monday = weekWidgetMonday(now);
+List<WeekWidgetDay> _previewWeekDays(
+  DateTime now, {
+  bool weekStartsSunday = false,
+}) {
+  final start = weekWidgetStart(now, weekStartsSunday: weekStartsSunday);
+  final monday = weekStartsSunday
+      ? DateTime(start.year, start.month, start.day + 1)
+      : start;
   final courses = <int, List<NotifyClass>>{
     1: [
       _previewCourse(monday, 1, '高等数学 A', '示例教室 A101', 1, 2, weekTag: '单周'),
@@ -1788,11 +1794,14 @@ List<WeekWidgetDay> _previewWeekDays(DateTime now) {
   };
   return [
     for (var index = 0; index < 7; index++)
-      WeekWidgetDay(
-        date: DateTime(monday.year, monday.month, monday.day + index),
-        weekday: index + 1,
-        items: courses[index + 1] ?? const [],
-      ),
+      () {
+        final date = DateTime(start.year, start.month, start.day + index);
+        return WeekWidgetDay(
+          date: date,
+          weekday: date.weekday,
+          items: courses[date.weekday] ?? const [],
+        );
+      }(),
   ];
 }
 

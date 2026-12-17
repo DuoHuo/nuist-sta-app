@@ -238,6 +238,31 @@ void main() {
     );
   });
 
+  test('周日开头设置不影响 WakeUp 导出的真实周日上课日期', () {
+    _c.debugSetSnapshot(
+      TimetableSnapshot(
+        periods: TimetableController.defaultPeriods(),
+        settings: TimetableSettings(
+          termStartDate: _start, // 2026-09-07
+          termStartFromJwxt: true,
+          weekStartsOnMonday: false,
+        ),
+        courses: const [
+          Course(
+            id: 'sun-course',
+            name: '周日选修',
+            source: CourseSource.jwxt,
+            slots: [CourseSlot(day: 7, startNode: 1, endNode: 2, weeks: '100')],
+          ),
+        ],
+      ),
+    );
+    final snapshot = TimetableExportSnapshot.fromController(_c);
+    final item = _items(snapshot).single;
+    expect(item['title'], '周日选修');
+    expect(item['date'], '2026-09-13');
+  });
+
   test('公网 API 只上传导出快照，处理成功和上游错误', () async {
     final dio = Dio();
     addTearDown(() => dio.close(force: true));

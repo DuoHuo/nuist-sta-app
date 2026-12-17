@@ -1418,7 +1418,7 @@ class TimetableController extends ChangeNotifier {
   /// 无可用开学日（无 dqzc、无可信缓存、无内置配置）：周次待同步，按第 1 周展示。
   bool get weekPending => settings.termStartDate == null;
 
-  /// 按开学日推算的「本周」；无法推算时退回 1。
+  /// 按开学日推算的「本周」（教务教学周，周一开头）；无法推算时退回 1。
   int get currentWeek => _viewProjection.currentWeek(
     termStartDate: settings.termStartDate,
     today: _today,
@@ -1428,6 +1428,28 @@ class TimetableController extends ChangeNotifier {
   /// 无开学日时返回 null。今日/明日课程按各自日期用它判定。
   int? actualWeek(DateTime date) =>
       _viewProjection.actualWeek(date, termStartDate: settings.termStartDate);
+
+  /// 包含今天的周视图当前页周次；周日开头且今天为周日时落在下一教学周首列（teachingWeek + 1）。
+  int get currentDisplayWeek => _viewProjection.currentDisplayWeek(
+    termStartDate: settings.termStartDate,
+    today: _today,
+    weekStartsSunday: settings.weekStartsSunday,
+  );
+
+  /// [date] 所在的真实周视图显示页周次（不钳制）；无开学日时返回 null。
+  int? actualDisplayWeek(DateTime date) => _viewProjection.actualDisplayWeek(
+    date,
+    termStartDate: settings.termStartDate,
+    weekStartsSunday: settings.weekStartsSunday,
+  );
+
+  /// [date] 所在的周视图显示页周次（不钳制）；周次待同步时以本周为第 1 周。
+  int displayWeekOfDate(DateTime date) => _viewProjection.displayWeekOf(
+    date,
+    termStartDate: settings.termStartDate,
+    today: _today,
+    weekStartsSunday: settings.weekStartsSunday,
+  );
 
   /// 某天有课的格子：真实周 < 1 或超出位串（hasClassInWeek 为 false）即无课。
   /// 无开学日时按第 1 周（与 [weekPending] 展示一致）。
@@ -1441,19 +1463,20 @@ class TimetableController extends ChangeNotifier {
         today: _today,
       );
 
-  /// 打开课表时默认浏览的周：本周，钳到 1..totalWeeks。
-  int get _defaultViewingWeek => currentWeek.clamp(1, totalWeeks);
+  /// 打开课表时默认浏览的周：包含今天的显示页周次，钳到 1..totalWeeks。
+  int get _defaultViewingWeek => currentDisplayWeek.clamp(1, totalWeeks);
 
-  bool get isViewingCurrentWeek => _viewingWeekNotifier.value == currentWeek;
+  bool get isViewingCurrentWeek =>
+      _viewingWeekNotifier.value == currentDisplayWeek;
 
-  /// 若 [currentWeek] 相对上次检查已变（改系统日期 / 跨周 / App 回前台），
+  /// 若 [currentDisplayWeek] 相对上次检查已变（改系统日期 / 跨周 / 切换一周起始 / App 回前台），
   /// 把 [viewingWeek] 跳到 [_defaultViewingWeek]（本周，钳到 1..totalWeeks）。
   /// 同一本周内用户手动翻周不打断。返回是否改了 viewingWeek。
   ///
   /// 打开周课表、[onAppResumed] 时调用；PageView 由页面监听
   /// [viewingWeekListenable] 对齐页码。
   bool followCurrentWeekIfChanged() {
-    final week = currentWeek;
+    final week = currentDisplayWeek;
     final prev = _lastSeenCurrentWeek;
     if (prev == week) return false;
     _lastSeenCurrentWeek = week;
@@ -1546,7 +1569,7 @@ class TimetableController extends ChangeNotifier {
         // 保留内存中可用的固定色，下次启动仍可补写。
       }
     }
-    _lastSeenCurrentWeek = currentWeek;
+    _lastSeenCurrentWeek = currentDisplayWeek;
     _lastSeenDate = _today;
     _viewingWeekNotifier.value = _defaultViewingWeek;
     final preloadedChanges = _preloadedSyncChangesRaw;
@@ -1752,13 +1775,13 @@ class TimetableController extends ChangeNotifier {
     _viewingWeekNotifier.value = clamped;
   }
 
-  void goToCurrentWeek() => setViewingWeek(currentWeek);
+  void goToCurrentWeek() => setViewingWeek(currentDisplayWeek);
 
   /// 课表页退出时清除临时浏览周，下一次进入从本周开始。
   /// 不通知正在退出或销毁的页面，避免退出动画跳周及卸载时重建。
   void clearViewingWeek() {
     _viewingWeekNotifier.setSilent(_defaultViewingWeek);
-    _lastSeenCurrentWeek = currentWeek;
+    _lastSeenCurrentWeek = currentDisplayWeek;
   }
 
   /// 「回到本周」（同 [goToCurrentWeek]；已在本周时不通知）。
@@ -1772,7 +1795,6 @@ class TimetableController extends ChangeNotifier {
     'showSunday',
     'showNonCurrentWeek',
     'showGridLines',
-    'weekStartsOnMonday',
     'showLocation',
     'showTeacher',
     'fontScale',
@@ -1792,6 +1814,7 @@ class TimetableController extends ChangeNotifier {
     'examColor',
     'backgroundColor',
     'showExams',
+    'weekStartsOnMonday',
     'widgetShowTeacher',
     'widgetShowLocation',
     'widgetShowClassTime',
@@ -1902,7 +1925,13 @@ class TimetableController extends ChangeNotifier {
             }
           }),
         );
+        final wasViewingCurrent = isViewingCurrentWeek;
         _snapshot = snapshot;
+        if (previous.weekStartsOnMonday != applied.weekStartsOnMonday &&
+            wasViewingCurrent) {
+          _lastSeenCurrentWeek = currentDisplayWeek;
+          _viewingWeekNotifier.value = _defaultViewingWeek;
+        }
         if (manual != null) _manualCourses = manual;
         if (colors != null) {
           _colorMap = colors;
@@ -1929,9 +1958,17 @@ class TimetableController extends ChangeNotifier {
   }) {
     final host = _manager ?? this;
     if (!identical(host, this)) {
+      final weekStartChanged =
+          host._snapshot.settings.weekStartsOnMonday !=
+          applied.weekStartsOnMonday;
+      final wasViewingCurrent = host.isViewingCurrentWeek;
       host._snapshot = host._snapshot.copyWith(
         settings: host._snapshot.settings.withDisplayPrefsFrom(applied),
       );
+      if (weekStartChanged && wasViewingCurrent) {
+        host._lastSeenCurrentWeek = host.currentDisplayWeek;
+        host._viewingWeekNotifier.value = host._defaultViewingWeek;
+      }
       if (host.settings.paletteScheme != applied.paletteScheme) {
         host._colorMap = null;
       }
@@ -1942,9 +1979,17 @@ class TimetableController extends ChangeNotifier {
     }
     for (final scoped in host._scopedControllers.values) {
       if (identical(scoped, this)) continue;
+      final weekStartChanged =
+          scoped._snapshot.settings.weekStartsOnMonday !=
+          applied.weekStartsOnMonday;
+      final wasViewingCurrent = scoped.isViewingCurrentWeek;
       scoped._snapshot = scoped._snapshot.copyWith(
         settings: scoped._snapshot.settings.withDisplayPrefsFrom(applied),
       );
+      if (weekStartChanged && wasViewingCurrent) {
+        scoped._lastSeenCurrentWeek = scoped.currentDisplayWeek;
+        scoped._viewingWeekNotifier.value = scoped._defaultViewingWeek;
+      }
       scoped._colorMap = null;
       scoped.notifyListeners();
     }
@@ -2675,7 +2720,7 @@ class TimetableController extends ChangeNotifier {
           final termChanged =
               previous.termCode.isNotEmpty &&
               previous.termCode != _snapshot.settings.termCode;
-          _lastSeenCurrentWeek = currentWeek;
+          _lastSeenCurrentWeek = currentDisplayWeek;
           if (!switchedDuringSync &&
               (wasOnCurrentWeek ||
                   previous.termStartDate == null ||
@@ -2898,7 +2943,7 @@ class TimetableController extends ChangeNotifier {
     _colorMap = null;
     _started = true;
     _initialized = true;
-    _lastSeenCurrentWeek = currentWeek;
+    _lastSeenCurrentWeek = currentDisplayWeek;
     _lastSeenDate = _today;
     _scheduleVersion++;
     _viewingWeekNotifier.value = viewingWeek ?? _defaultViewingWeek;
@@ -3351,7 +3396,7 @@ class TimetableController extends ChangeNotifier {
       );
       host._colorMap = null;
       await host._loadColorMap();
-      host._lastSeenCurrentWeek = host.currentWeek;
+      host._lastSeenCurrentWeek = host.currentDisplayWeek;
     }
     host._viewingScheduleId = scheduleId;
     if (primaryChanged) {
@@ -3451,7 +3496,7 @@ class TimetableController extends ChangeNotifier {
       );
       host._colorMap = null;
       await host._loadColorMap();
-      host._lastSeenCurrentWeek = host.currentWeek;
+      host._lastSeenCurrentWeek = host.currentDisplayWeek;
       host._viewingWeekNotifier.value = host._defaultViewingWeek;
       host._fireScheduleChanged(ScheduleChangeReason.settings);
     }
@@ -4177,7 +4222,7 @@ class TimetableController extends ChangeNotifier {
       if (selected.isEmpty) return null;
       final next = [..._dateEdits];
       for (final week in selected) {
-        final sourceDate = dateOfColumn(week, original.day);
+        final sourceDate = dateOfTeachingDay(week, original.day);
         final date = swapPartnerIn(_daySwaps, sourceDate) ?? sourceDate;
         final displayWeek = _weekOfDate(date);
         CourseDateEdit? old;
@@ -4342,7 +4387,7 @@ class TimetableController extends ChangeNotifier {
         }
       }
       if (timeChanged) {
-        final newSource = dateOfColumn(
+        final newSource = dateOfTeachingDay(
           _weekOfDate(sourceDate),
           replacement.day,
         );
@@ -6888,20 +6933,54 @@ class TimetableController extends ChangeNotifier {
     scheduleEventsOn: scheduleEventsOn,
   );
 
-  /// 第 [week] 周第 [day] 列的日期（周日 = 本教学周周一 + 6）。
+  /// 教务第 [week] 周星期 [day] 的日期（始终按周一开头：周一 + (day - 1)）。
+  DateTime dateOfTeachingDay(int week, int day) =>
+      _viewProjection.dateOfTeachingDay(
+        week,
+        day,
+        termStartDate: settings.termStartDate,
+        today: _today,
+      );
+
+  /// 显示页第 [week] 周第 [day] 列的日期：
+  /// 周一开头时为周一 + (day - 1)；周日开头时周日列为周一 - 1（上一教学周周日）。
   DateTime dateOfColumn(int week, int day) => _viewProjection.dateOfColumn(
     week,
     day,
     termStartDate: settings.termStartDate,
     today: _today,
+    weekStartsSunday: settings.weekStartsSunday,
   );
 
-  /// 月份列：第 [week] 周周一所在月份。
-  int monthLabelOf(int week) => _viewProjection.monthLabelOf(
+  /// 显示页第 [week] 周第 [day] 列对应的真实教务教学周：
+  /// 周日开头时，周日列（day == 7）映射为 [week] - 1。
+  int columnTeachingWeek(int week, int day) => weekColumnTeachingWeek(
     week,
-    termStartDate: settings.termStartDate,
-    today: _today,
+    day,
+    weekStartsSunday: settings.weekStartsSunday,
   );
+
+  /// 显示页第 [week] 周第 [day] 列的课程格。
+  List<GridCell> cellsForColumn(int week, int day) =>
+      _viewProjection.cellsForColumn(
+        week,
+        day,
+        courses: combinedCourses,
+        daySwaps: _daySwaps,
+        dateEdits: _dateEdits,
+        settings: settings,
+        today: _today,
+      );
+
+  /// 月份列：显示页第 [week] 周首列所在月份。
+  int monthLabelOf(int week, {int? firstVisibleDay}) =>
+      _viewProjection.monthLabelOf(
+        week,
+        termStartDate: settings.termStartDate,
+        today: _today,
+        firstVisibleDay: firstVisibleDay ?? visibleDays(week).first,
+        weekStartsSunday: settings.weekStartsSunday,
+      );
 
   /// 首页「明天」区域数据（spec §13.4，用 actualWeek，不钳制；已套用调课）。
   HomeTomorrowInfo homeTomorrow({DateTime? now}) =>
@@ -7156,6 +7235,7 @@ class TimetableController extends ChangeNotifier {
     String? location,
     String? note,
     int? toDay,
+    DateTime? toDate,
     int? toStart,
     int? toEnd,
   }) async {
@@ -7198,9 +7278,11 @@ class TimetableController extends ChangeNotifier {
       location: location,
       note: note,
     );
-    if (toDay != null || toStart != null || toEnd != null) {
+    if (toDate != null || toDay != null || toStart != null || toEnd != null) {
       final monday = mondayOfWeek(cell.date!);
-      final toDate = toDay == null
+      final targetDate = toDate != null
+          ? DateTime(toDate.year, toDate.month, toDate.day)
+          : toDay == null
           ? rec.toDate ?? key.date
           : DateTime(monday.year, monday.month, monday.day + toDay - 1);
       final curStart = rec.toStart ?? key.start;
@@ -7208,7 +7290,7 @@ class TimetableController extends ChangeNotifier {
       final s = toStart ?? curStart;
       final e = toEnd ?? (toStart == null ? curEnd : s + (curEnd - curStart));
       if (s < 1 || e < s || e > lastPeriod) return null;
-      rec = rec.copyWith(toDate: toDate, toStart: s, toEnd: e);
+      rec = rec.copyWith(toDate: targetDate, toStart: s, toEnd: e);
       if (!rec.movesTime) rec = rec.copyWith(clearMove: true);
     }
     await _upsertDateEdit(old, rec);
@@ -7421,6 +7503,7 @@ class TimetableController extends ChangeNotifier {
     required int toDay,
     required int toStartPeriod,
     int? week,
+    DateTime? toDate,
   }) async {
     final base = baseOccurrenceOf(cell, week: week);
     if (base == null) return const MoveResult.error(MoveError.invalidSlot);
@@ -7440,11 +7523,15 @@ class TimetableController extends ChangeNotifier {
       );
     }
     final monday = mondayOfWeek(d);
-    final toDate = DateTime(monday.year, monday.month, monday.day + toDay - 1);
+    final targetDate = toDate != null
+        ? DateTime(toDate.year, toDate.month, toDate.day)
+        : DateTime(monday.year, monday.month, monday.day + toDay - 1);
+    final targetWeek = _weekOfDate(targetDate);
     final perDate =
         cell.swappedFrom != null ||
         cell.dateEdit != null ||
-        isSwappedDate(toDate) ||
+        targetWeek != base.week ||
+        isSwappedDate(targetDate) ||
         isSwappedDate(key.date);
     if (!perDate) {
       return moveSlot(
@@ -7461,22 +7548,26 @@ class TimetableController extends ChangeNotifier {
     if (toEnd > lastPeriod) {
       return const MoveResult.error(MoveError.pastLastPeriod);
     }
-    if (toDay == cell.slot.day && toStartPeriod == cell.slot.startNode) {
+    if (isSameDate(targetDate, d) && toStartPeriod == cell.slot.startNode) {
       return const MoveResult.noChange();
     }
     // 拖回这次课的原位置时记录里的挪动被清掉（记录变空就删）。
     await editOccurrence(
       cell,
-      toDay: toDay,
+      toDay: targetDate.weekday,
+      toDate: targetDate,
       toStart: toStartPeriod,
       toEnd: toEnd,
     );
-    final w = _weekOfDate(toDate);
     return MoveResult.moved(
-      affectedWeeks: [w],
-      conflictNames: _conflictNames(key.courseId, toDay, toStartPeriod, toEnd, [
-        w,
-      ]),
+      affectedWeeks: [targetWeek],
+      conflictNames: _conflictNames(
+        key.courseId,
+        targetDate.weekday,
+        toStartPeriod,
+        toEnd,
+        [targetWeek],
+      ),
     );
   }
 

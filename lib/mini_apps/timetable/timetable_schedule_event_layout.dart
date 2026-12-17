@@ -179,13 +179,14 @@ List<ScheduleGridItem> scheduleItemsForColumn(
       controller.settings.showExams) {
     final seen = {for (final i in items) i.event.id};
     final maxWeek = controller.totalWeeks;
+    final colWeek = controller.columnTeachingWeek(week, day);
     for (final e in controller.scheduleEvents) {
       if (!e.isExam) continue;
       if (seen.contains(e.id)) continue;
       if (e.date.weekday != day) continue;
       final examWeek = controller.weekOfDate(e.date);
       if (examWeek < 1 || examWeek > maxWeek) continue;
-      if (!examHasRemainingWeeks(examWeek, week)) continue;
+      if (!examHasRemainingWeeks(examWeek, colWeek)) continue;
       if (toItem(e, activeThisWeek: false) case final item?) {
         items.add(item);
       }

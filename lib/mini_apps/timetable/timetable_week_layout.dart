@@ -6,7 +6,7 @@ import 'timetable_models.dart';
 /// 周视图要显示的星期（1=周一 … 7=周日），按显示顺序。
 ///
 /// - 周六/周日列：开关打开，或当周该天有课（[saturdayHasClass]/[sundayHasClass]）时显示。
-/// - [weekStartsSunday] 且周日列显示：周日（本教学周的周日）放第一列；
+/// - [weekStartsSunday] 且周日列显示：周日（本教学周周一前一天的周日）放第一列；
 ///   周日列不显示时就是一到六（或一到五）。
 List<int> weekColumnDays({
   required bool weekStartsSunday,
@@ -22,15 +22,38 @@ List<int> weekColumnDays({
   return weekStartsSunday ? [7, ...weekdays] : [...weekdays, 7];
 }
 
-/// 某列的日期：本教学周周一 + (day-1)。周日开头时第一列仍是本周周日（周一 + 6）。
-DateTime weekColumnDate(DateTime teachingWeekMonday, int day) => DateTime(
+/// 某列的日期：周一开头时为本教学周周一 + (day - 1)；
+/// 周日开头时，周日列（day == 7）为本教学周周一前一天（周一 - 1）。
+DateTime weekColumnDate(
+  DateTime teachingWeekMonday,
+  int day, {
+  bool weekStartsSunday = false,
+}) => DateTime(
   teachingWeekMonday.year,
   teachingWeekMonday.month,
-  teachingWeekMonday.day + day - 1,
+  teachingWeekMonday.day + (weekStartsSunday && day == 7 ? -1 : day - 1),
 );
 
-/// 月份列：取本教学周周一所在月份，不随列顺序改变。
-int weekMonthLabel(DateTime teachingWeekMonday) => teachingWeekMonday.month;
+/// 某列对应的真实教务教学周：周日开头时，周日列（day == 7）归属前一个教学周。
+int weekColumnTeachingWeek(
+  int displayWeek,
+  int day, {
+  bool weekStartsSunday = false,
+}) => weekStartsSunday && day == 7 ? displayWeek - 1 : displayWeek;
+
+/// [date] 所在的周视图显示页周次（未钳制）：
+/// 周一开头时等于教学周；周日开头时，周日显示在下一教学周的首列（teachingWeek + 1）。
+int displayWeekForDate(
+  DateTime termStart,
+  DateTime date, {
+  bool weekStartsSunday = false,
+}) {
+  final week = teachingWeekOf(termStart, date);
+  return weekStartsSunday && date.weekday == DateTime.sunday ? week + 1 : week;
+}
+
+/// 月份列：取首列日期所在月份。
+int weekMonthLabel(DateTime firstColumnDate) => firstColumnDate.month;
 
 /// 首页「明天」区域的状态。
 enum HomeTomorrowKind {

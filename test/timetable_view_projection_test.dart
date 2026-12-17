@@ -76,6 +76,125 @@ void main() {
     });
 
     test(
+      'weekStartsSunday shifts Sunday column to previous day and teaching week',
+      () {
+        final projection = TimetableViewProjection();
+        final sundaySettings = TimetableSettings(
+          termStartDate: termStart, // 2026-09-07 Mon
+          showSaturday: false,
+          showSunday: false,
+          weekStartsOnMonday: false,
+        );
+        final courses = [
+          makeCourse(
+            id: 'sun-w1',
+            name: '第1周周日课',
+            slots: const [
+              CourseSlot(day: 7, startNode: 1, endNode: 2, weeks: '100'),
+            ],
+          ),
+        ];
+
+        // 第 1 周周日列为开学前一天 2026-09-06（教学周 0）：无常规课程，不自动显示周日列
+        expect(
+          projection.dateOfColumn(
+            1,
+            7,
+            termStartDate: termStart,
+            today: termStart,
+            weekStartsSunday: true,
+          ),
+          DateTime(2026, 9, 6),
+        );
+        expect(
+          projection.dateOfTeachingDay(
+            1,
+            7,
+            termStartDate: termStart,
+            today: termStart,
+          ),
+          DateTime(2026, 9, 13),
+        );
+        expect(
+          projection.cellsForColumn(
+            1,
+            7,
+            courses: courses,
+            daySwaps: const [],
+            dateEdits: const [],
+            settings: sundaySettings,
+            today: termStart,
+          ),
+          isEmpty,
+        );
+        expect(
+          projection.visibleDays(
+            1,
+            settings: sundaySettings,
+            courses: courses,
+            daySwaps: const [],
+            dateEdits: const [],
+            today: termStart,
+            scheduleEventsOn: (_) => const [],
+          ),
+          [1, 2, 3, 4, 5],
+        );
+
+        // 第 2 周周日列为 2026-09-13（教务第 1 周周日）：展示 sun-w1 并自动显露周日列
+        expect(
+          projection.dateOfColumn(
+            2,
+            7,
+            termStartDate: termStart,
+            today: termStart,
+            weekStartsSunday: true,
+          ),
+          DateTime(2026, 9, 13),
+        );
+        final w2SunCells = projection.cellsForColumn(
+          2,
+          7,
+          courses: courses,
+          daySwaps: const [],
+          dateEdits: const [],
+          settings: sundaySettings,
+          today: termStart,
+        );
+        expect(w2SunCells.single.course.id, 'sun-w1');
+        expect(w2SunCells.single.date, DateTime(2026, 9, 13));
+        expect(
+          projection.visibleDays(
+            2,
+            settings: sundaySettings,
+            courses: courses,
+            daySwaps: const [],
+            dateEdits: const [],
+            today: termStart,
+            scheduleEventsOn: (_) => const [],
+          ),
+          [7, 1, 2, 3, 4, 5],
+        );
+
+        // 周日 2026-09-13：教务教学周为 1，显示页周次为 2
+        expect(
+          projection.currentWeek(
+            termStartDate: termStart,
+            today: DateTime(2026, 9, 13),
+          ),
+          1,
+        );
+        expect(
+          projection.currentDisplayWeek(
+            termStartDate: termStart,
+            today: DateTime(2026, 9, 13),
+            weekStartsSunday: true,
+          ),
+          2,
+        );
+      },
+    );
+
+    test(
       'cellsForDay caches up to 21 columns and invalidates on input change',
       () {
         final projection = TimetableViewProjection();

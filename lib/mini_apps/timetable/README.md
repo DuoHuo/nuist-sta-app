@@ -61,7 +61,7 @@
 
 - 多课表管理（`timetable_multi_models.dart`、`timetable_switcher_sheet.dart`）支持在教务课表外新建和切换多份本地课表。
 - WakeUp 导出和导入（`timetable_export_api.dart`、`timetable_import_api.dart`）支持分享和解析口令；真实分享与导入需先同意隐私政策，内置演示口令只在本地解析。
-- 上课提醒和次日提醒（`timetable_notify_service.dart`、`timetable_next_day_reminder.dart`）按 `jc.do` 时刻（行内有时间时优先）排程；「每周第一天」选周日只改列顺序，周次仍按教务周一到周日算；解绑后自动取消已排提醒并保留开关，重新同步后重排；`SFSY=0` 的节次不提醒。
+- 上课提醒和次日提醒（`timetable_notify_service.dart`、`timetable_next_day_reminder.dart`）按 `jc.do` 时刻（行内有时间时优先）排程；「每周第一天」选周日时，周视图与 4×6 小组件的周日列展示本教学周周一前一天（上一教学周周日），教务教学周与提醒仍按周一到周日算；解绑后自动取消已排提醒并保留开关，重新同步后重排；`SFSY=0` 的节次不提醒。
 - Android 桌面小组件基于 Jetpack Glance 和 AlarmManager 精准刷新，提供 4×6（可缩放周课表）、4×2（今日课表）和 2×2（紧凑课表）三种规格及桌面添加预览图。
 
 ## 测试夹具

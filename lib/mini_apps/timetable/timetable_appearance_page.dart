@@ -53,7 +53,7 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
   @override
   void initState() {
     super.initState();
-    _previewWeek = _c.currentWeek.clamp(1, _totalWeeks).toInt();
+    _previewWeek = _c.currentDisplayWeek.clamp(1, _totalWeeks).toInt();
     _pageController = PageController(initialPage: _previewWeek - 1);
     _c.addListener(_onControllerChanged);
   }

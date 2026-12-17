@@ -787,7 +787,7 @@ class TimetableSettings {
     return raw.round().clamp(kWidgetWeekFontSizeMin, kWidgetWeekFontSizeMax);
   }
 
-  /// 每周第一天是周日（设置 9；只影响列顺序）。存储键仍是 `weekStartsOnMonday`。
+  /// 每周第一天是周日（设置 9；周日列展示周一前一天）。存储键仍是 `weekStartsOnMonday`。
   bool get weekStartsSunday => !weekStartsOnMonday;
 
   static const paletteSchemes = ['A', 'wakeup', 'minimal', 'cvd'];

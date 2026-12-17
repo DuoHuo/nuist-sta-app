@@ -1103,5 +1103,121 @@ void main() {
         'unplaced',
       );
     });
+
+    testWidgets('周日开头渲染第 16 周表头为 13..19、展示上周日课程与事件，并正确定位周日考试', (tester) async {
+      _c.debugReset();
+      final sunday15 = DateTime(2026, 12, 13); // 教务第 15 周周日
+      final sunday16 = DateTime(2026, 12, 20); // 教务第 16 周周日
+      _c.debugSetSnapshot(
+        TimetableSnapshot(
+          courses: const [
+            Course(
+              id: 'sun15',
+              name: '第十五周周日课',
+              source: CourseSource.manual,
+              slots: [
+                CourseSlot(
+                  day: 7,
+                  startNode: 1,
+                  endNode: 2,
+                  weeks: '00000000000000100000',
+                  location: '测试楼 A101',
+                  teacher: '张老师',
+                ),
+              ],
+            ),
+            Course(
+              id: 'sun16',
+              name: '第十六周周日课',
+              source: CourseSource.manual,
+              slots: [
+                CourseSlot(
+                  day: 7,
+                  startNode: 3,
+                  endNode: 4,
+                  weeks: '00000000000000010000',
+                  location: '测试楼 A101',
+                  teacher: '张老师',
+                ),
+              ],
+            ),
+          ],
+          periods: TimetableController.defaultPeriods(),
+          settings: TimetableSettings(
+            termStartDate: _termStart, // 2026-08-31
+            termStartFromJwxt: true,
+            showSaturday: true,
+            showSunday: true,
+            weekStartsOnMonday: false,
+            showNonCurrentWeek: false,
+          ),
+        ),
+        viewingWeek: 16,
+      );
+      final examOnSun15 = examCardItem('sun15-exam', sunday15, sh: 14, eh: 16);
+      final examOnSun16 = examCardItem('sun16-exam', sunday16, sh: 14, eh: 16);
+      await tester.runAsync(() async {
+        await _c.addScheduleEvent(examOnSun15);
+        await _c.addScheduleEvent(examOnSun16);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: WeekGrid(week: 16, controller: _c)),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 表头首列为日 13，紧随一 14 .. 六 19；绝不出现 20
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('day_header_7')),
+          matching: find.text('13'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('day_header_7')),
+          matching: find.text('20'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('day_header_1')),
+          matching: find.text('14'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('day_header_6')),
+          matching: find.text('19'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('day_header_7'))).dx,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey('day_header_1'))).dx,
+        ),
+      );
+
+      // 第 16 周首列展示 12/13 的课程与考试，不展示 12/20 的课程与考试
+      expect(find.textContaining('第十五周周日课'), findsOneWidget);
+      expect(find.textContaining('第十六周周日课'), findsNothing);
+      expect(find.byKey(const Key('schedule_cell_sun15-exam')), findsOneWidget);
+      expect(find.byKey(const Key('schedule_cell_sun16-exam')), findsNothing);
+
+      // 从考试安排定位 12/13 考试时，自动跳转到第 16 周（而非第 15 周）
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(home: TimetablePage(focusEvent: examOnSun15)),
+      );
+      await tester.pumpAndSettle();
+      expect(_c.viewingWeek, 16);
+      expect(find.byKey(const Key('schedule_cell_sun15-exam')), findsOneWidget);
+    });
   });
 }

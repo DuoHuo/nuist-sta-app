@@ -564,8 +564,103 @@ void main() {
     test('周一与分钟解析', () {
       expect(weekWidgetMonday(DateTime(2026, 11, 29)), DateTime(2026, 11, 23));
       expect(weekWidgetMonday(monday), DateTime(2026, 11, 23));
+      expect(
+        weekWidgetStart(DateTime(2026, 12, 17), weekStartsSunday: true),
+        DateTime(2026, 12, 13),
+      );
+      expect(
+        weekWidgetStart(DateTime(2026, 12, 13), weekStartsSunday: true),
+        DateTime(2026, 12, 13),
+      );
       expect(weekMinutesOf('10:10'), 610);
       expect(weekMinutesOf('bad'), 0);
+    });
+
+    test('weekStartsSunday：payload 与 planWeekWidget 从周一前一天周日连续排布', () {
+      final thursday = DateTime(2026, 12, 17, 10);
+      final payload = buildWeekWidgetPayload(
+        now: thursday,
+        prefs: const WeekWidgetPrefs(showWeekend: true, weekStartsSunday: true),
+        periods: periods,
+        weekOf: (date) => date == DateTime(2026, 12, 14) ? 16 : 17,
+        itemsOn: (date) => date == DateTime(2026, 12, 13)
+            ? [
+                widgetCourse(
+                  '周日实验',
+                  DateTime(2026, 12, 13, 8, 0),
+                  startNode: 1,
+                  endNode: 2,
+                ),
+              ]
+            : const [],
+      );
+      final weeks = payload['weeks'] as List;
+      final current = weeks.first as Map;
+      expect(current['start'], '2026-12-13');
+      expect(current['week'], 16);
+      final days = current['days'] as List;
+      expect(
+        [for (final d in days) (d as Map)['date']],
+        [
+          '2026-12-13',
+          '2026-12-14',
+          '2026-12-15',
+          '2026-12-16',
+          '2026-12-17',
+          '2026-12-18',
+          '2026-12-19',
+        ],
+      );
+      expect(
+        (((days.first as Map)['items'] as List).single as Map)['name'],
+        '周日实验',
+      );
+      final next = weeks.last as Map;
+      expect(next['start'], '2026-12-20');
+      expect(next['week'], 17);
+
+      // 跨月周：1/31(日) ~ 2/6(六)，显示周末时月份为 1 月，隐藏周末时为 2 月
+      final jan31 = DateTime(2027, 1, 31);
+      final crossMonthWeek = WeekWidgetWeek(
+        start: jan31,
+        week: 1,
+        days: [
+          for (var i = 0; i < 7; i++)
+            WeekWidgetDay(
+              date: DateTime(jan31.year, jan31.month, jan31.day + i),
+              weekday: DateTime(jan31.year, jan31.month, jan31.day + i).weekday,
+              items: const [],
+            ),
+        ],
+      );
+      final withWeekend = planWeekWidget(
+        week: crossMonthWeek,
+        periods: periods,
+        prefs: const WeekWidgetPrefs(showWeekend: true, weekStartsSunday: true),
+        widthDp: 360,
+        heightDp: 450,
+        today: DateTime(2027, 1, 31),
+      );
+      expect(withWeekend.weekdays, [7, 1, 2, 3, 4, 5, 6]);
+      expect(withWeekend.dates, {7: 31, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6});
+      expect(withWeekend.month, 1);
+      expect(withWeekend.todayWeekday, 7);
+
+      final withoutWeekend = planWeekWidget(
+        week: crossMonthWeek,
+        periods: periods,
+        prefs: const WeekWidgetPrefs(
+          showWeekend: false,
+          weekStartsSunday: true,
+        ),
+        widthDp: 360,
+        heightDp: 450,
+        today: DateTime(2027, 2, 1),
+      );
+      expect(withoutWeekend.weekdays, [1, 2, 3, 4, 5]);
+      expect(withoutWeekend.dates, {1: 1, 2: 2, 3: 3, 4: 4, 5: 5});
+      expect(withoutWeekend.month, 2);
+      expect(withoutWeekend.todayWeekday, 1);
     });
   });
 }
