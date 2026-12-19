@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 
 import '../auth/aia_trust.dart';
 import '../auth/cas_session.dart';
@@ -13,6 +12,7 @@ import '../auth/portal_cookie_manager.dart';
 import '../auth/portal_exceptions.dart';
 import '../auth/portal_http.dart';
 import '../config/campus_config.dart';
+import 'shared_http_pool.dart';
 import 'vpn_spa.dart';
 import 'vpn_log.dart';
 
@@ -50,34 +50,81 @@ class VpnAuth {
   late CookieJar _jar;
   PortalHttp? _client;
   int? _cookieGeneration;
+  int? _clientEpoch;
   int _generation = 0;
+  CancelToken? _clientCancelToken;
 
-  PortalHttp get _http {
-    final generation = _cas.cookies.generation;
-    final epoch = _generation;
-    if (_cookieGeneration == generation && _client != null) return _client!;
-    _client?.dio.close(force: true);
+  /// 获取与当前 Cookie 代次和取消代次绑定的客户端、CookieJar 与 CancelToken。
+  ///
+  /// 当 `_cookieGeneration` 变更触发替换旧 `_client` 时，先取消旧代次的
+  /// `CancelToken` 再轮换新 token，防止旧代次在途请求滞留或与新代次串用 token。
+  ({PortalHttp http, CookieJar jar, CancelToken cancelToken}) _ensureClient(
+    int generation,
+    int epoch,
+  ) {
+    if (_cookieGeneration == generation &&
+        _clientEpoch == epoch &&
+        _client != null &&
+        _clientCancelToken != null &&
+        !_clientCancelToken!.isCancelled) {
+      return (http: _client!, jar: _jar, cancelToken: _clientCancelToken!);
+    }
+    if (_client != null) {
+      if (_clientCancelToken case final oldToken? when !oldToken.isCancelled) {
+        oldToken.cancel('VPN 认证会话已切换，请重试');
+      }
+      _client!.dio.close(force: true);
+      _client = null;
+      _clientCancelToken = null;
+      _cookieGeneration = null;
+      _clientEpoch = null;
+    }
+    final jar = _cas.cookies.openJar();
+    final cancelToken = CancelToken();
+    final PortalHttp http;
+    if (createHttp case final factory?) {
+      http = factory(jar);
+    } else {
+      final trust = AiaTrust.shared;
+      // 这是建立 VPN 所必需的引导出口，不能使用 vpnDio；
+      // 底层通过 campusBootstrap 共享连接池，保留独立的 Dio、CookieJar 与取消边界。
+      final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 10)))
+        ..interceptors.add(
+          PortalCookieManager(
+            jar,
+            checkSession: () {
+              _cas.cookies.checkGeneration(generation);
+              if (epoch != _generation) {
+                throw const SocketException('VPN 认证已取消，请重试');
+              }
+            },
+          ),
+        )
+        ..httpClientAdapter = CoreHttpPools.campusBootstrap.acquire();
+      http = PortalHttp(dio, trust: trust);
+    }
+    _jar = jar;
+    _client = http;
+    _clientCancelToken = cancelToken;
     _cookieGeneration = generation;
-    _jar = _cas.cookies.openJar();
-    if (createHttp case final factory?) return _client = factory(_jar);
-    final trust = AiaTrust.shared;
-    // 这是建立 VPN 所必需的引导出口，不能使用 vpnDio。
-    final dio = Dio(BaseOptions(connectTimeout: const Duration(seconds: 10)))
-      ..interceptors.add(
-        PortalCookieManager(
-          _jar,
-          checkSession: () {
-            _cas.cookies.checkGeneration(generation);
-            if (epoch != _generation) {
-              throw const SocketException('VPN 认证已取消，请重试');
-            }
-          },
-        ),
-      )
-      ..httpClientAdapter = IOHttpClientAdapter(
-        createHttpClient: trust.createHttpClient,
+    _clientEpoch = epoch;
+    return (http: http, jar: jar, cancelToken: cancelToken);
+  }
+
+  /// 仅校验本机是否已绑定统一门户，不触发网络请求；未绑定时抛出 [PortalCredentialError]。
+  Future<void> ensureBound() async {
+    final bundle = await vpnStage(
+      'vpn.credential',
+      _readCredential,
+      timeout: const Duration(seconds: 10),
+    );
+    if (bundle == null) {
+      throw const PortalCredentialError(
+        '使用校园 VPN 前请先绑定统一门户',
+        code: 'vpn_credential_missing',
+        stage: 'vpn.credential',
       );
-    return _client = PortalHttp(dio, trust: trust);
+    }
   }
 
   /// 先复用保存的控制器会话取得新 token，明确失效后才恢复 CAS 登录。
@@ -102,13 +149,13 @@ class VpnAuth {
         stage: 'vpn.credential',
       );
     }
-    final http = _http;
-    final jar = _jar;
+    final (:http, :jar, :cancelToken) = _ensureClient(generation, epoch);
     final reused = await _obtainWithSession(
       bundle,
       http,
       jar,
       check,
+      cancelToken,
       reusingSession: true,
     );
     check();
@@ -128,9 +175,16 @@ class VpnAuth {
           vpnLog('authentication.stage', fields: {'stage': stage}),
     );
     check();
-    var response = await http.followRedirects(
-      await http.get(authentication.landingUri),
-    );
+    Response<dynamic> response;
+    try {
+      response = await http.followRedirects(
+        await http.get(authentication.landingUri, cancelToken: cancelToken),
+        cancelToken: cancelToken,
+      );
+    } catch (_) {
+      check();
+      rethrow;
+    }
     check();
     if (authentication.ssoReused && PortalHttp.isLoginResponse(response)) {
       await _clearController();
@@ -142,9 +196,15 @@ class VpnAuth {
             vpnLog('authentication.stage', fields: {'stage': stage}),
       );
       check();
-      response = await http.followRedirects(
-        await http.get(authentication.landingUri),
-      );
+      try {
+        response = await http.followRedirects(
+          await http.get(authentication.landingUri, cancelToken: cancelToken),
+          cancelToken: cancelToken,
+        );
+      } catch (_) {
+        check();
+        rethrow;
+      }
       check();
     }
     if (PortalHttp.isLoginResponse(response) ||
@@ -165,6 +225,7 @@ class VpnAuth {
       http,
       jar,
       check,
+      cancelToken,
       reusingSession: false,
     );
     check();
@@ -175,6 +236,9 @@ class VpnAuth {
         stage: 'vpn.controller_session',
       );
     }
+    // VPN 控制器重登成功后立即落盘新会话，防止强杀后重新走完整认证。
+    await _cas.cookies.flushPending();
+    check();
     return fresh;
   }
 
@@ -182,7 +246,8 @@ class VpnAuth {
     PasskeyBundle bundle,
     PortalHttp http,
     CookieJar jar,
-    void Function() check, {
+    void Function() check,
+    CancelToken cancelToken, {
     required bool reusingSession,
   }) async {
     check();
@@ -248,11 +313,13 @@ class VpnAuth {
         response = await http.send(
           () => http.dio.get<dynamic>(
             '$controller/enlink/api/client/user/terminal/rules/$uid',
+            cancelToken: cancelToken,
             options: PortalHttp.options()
               ..validateStatus = (status) => status != null,
           ),
         );
       } catch (error, stackTrace) {
+        check();
         // HTTP 错误仍保留正文证据；网络失败不伪装为 Cookie 失效。
         if (error is! DioException || error.response == null) rethrow;
         response = error.response!;
@@ -442,15 +509,28 @@ class VpnAuth {
   Future<void> register(String virtualIp, String gateway) async {
     final http = _client;
     final generation = _generation;
-    if (http == null) return;
+    final cookieGeneration = _cookieGeneration;
+    final cancelToken = _clientCancelToken;
+    if (http == null ||
+        cancelToken == null ||
+        cancelToken.isCancelled ||
+        cookieGeneration != _cas.cookies.generation) {
+      return;
+    }
     final jar = _jar;
     try {
       final cookies = await jar.loadForRequest(Uri.parse('$controller/'));
       final sessions = cookies.where((cookie) => cookie.name == 'ENSSESSIONID');
-      if (sessions.isEmpty || generation != _generation) return;
+      if (sessions.isEmpty ||
+          generation != _generation ||
+          cookieGeneration != _cas.cookies.generation ||
+          cancelToken.isCancelled) {
+        return;
+      }
       await http.send(
         () => http.dio.put<dynamic>(
           '$controller/enlink/api/client/user/updateUserSession',
+          cancelToken: cancelToken,
           data: {
             'sessionId': sessions.first.value,
             'virtualIp': virtualIp,
@@ -477,11 +557,16 @@ class VpnAuth {
     await _clearController();
   }
 
-  /// 作废迟到的认证结果并关闭引导连接，不删除仍可复用的 Cookie。
+  /// 作废迟到的认证结果并取消在途请求，仅解绑本引导客户端句柄而不关闭共享池。
   void cancel() {
     _generation++;
+    if (_clientCancelToken case final token? when !token.isCancelled) {
+      token.cancel('VPN 认证已取消，请重试');
+    }
+    _clientCancelToken = null;
     _client?.dio.close(force: true);
     _client = null;
     _cookieGeneration = null;
+    _clientEpoch = null;
   }
 }

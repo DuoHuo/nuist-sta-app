@@ -819,6 +819,9 @@ class PortalSession {
             ? Map<String, Object?>.from(responseReference)
             : null,
       );
+      // 兼容落地路径完成后立即落盘业务 Cookie，避免落地缓存已持久化但 Cookie 仍在防抖窗口内丢失。
+      await _cas.cookies.flushPending();
+      check();
       _established[service] = entry;
       await _persist();
       check();

@@ -9,8 +9,17 @@ import 'secure_cookie_storage.dart';
 
 /// 门户、业务系统和 VPN 共用的安全 Cookie 存储。
 ///
-/// 读写串行化，避免冷启动恢复与并发响应相互覆盖；清空时作废旧客户端，
-/// 旧请求即使随后收到响应，也不能把已解绑的会话写回来。
+/// 读写通过单一串行队列维护内存权威状态，并严格定义四类事件的全序关系：
+/// 1. **迟到响应 < 清理**：`invalidateAccount()`、`clearAll()` 与 `invalidateHostRevision()`
+///    同步递增账号代次（`_generation`）或域修订（`_hostRevisions`），并取消刷新归属
+///    （`_refreshOwners`）；任何更早发出的迟到响应在进入内存前即被拦截，绝不回写。
+/// 2. **待写快照 < 清理**：解绑、全清或单域清理同步递增底层 [BufferedCookieStorage] 的
+///    写盘代次并取消尚未触发的防抖定时器，底层删除排在串行 I/O 队列尾部执行，确保旧快照
+///    绝不在清理后覆盖已清除的会话。
+/// 3. **清理 / 关键登录 -> 立即落盘屏障**：单域清理与关键登录完成调用 [flushPending]
+///    立即冲刷待写快照，避免进程被强杀导致新凭据或清理结果丢失。
+/// 4. **冷启动恢复不覆盖内存新态**：底层存储预热仅填补尚未在本进程变更的键，已写入或已
+///    清理的会话状态永远以内存为准。
 class PortalCookieStore {
   static final _log = AppLog.logger('core.auth.cookie_store');
 
@@ -18,7 +27,7 @@ class PortalCookieStore {
     : _jar = PersistCookieJar(
         persistSession: true,
         ignoreExpires: false,
-        storage: storage ?? const SecureCookieStorage(),
+        storage: storage ?? SecureCookieStorage(),
       );
 
   static final instance = PortalCookieStore();
@@ -131,6 +140,7 @@ class PortalCookieStore {
     }
     final owner = _refreshOwners[uri.host];
     if (owner != null && !identical(owner, refreshOwner)) return;
+    if (cookies.isEmpty) return;
     await _jar.saveFromResponse(uri, cookies);
   });
 
@@ -273,25 +283,52 @@ class PortalCookieStore {
         } else {
           await _jar.storage.write('.domains', jsonEncode(_snapshotDomains()));
         }
+        // 单域清理后立即同步落盘更新后的 .index 与 .domains，避免旧快照回写或强杀残留。
+        await _flushStoragePending();
       });
 
-  /// 作废旧客户端，并在其已经开始的存储操作结束后清空所有 Cookie。
+  void _discardPendingStorageWrites() {
+    final storage = _jar.storage;
+    if (storage is BufferedCookieStorage) {
+      storage.discardPendingWrites();
+    }
+  }
+
+  Future<void> _flushStoragePending() async {
+    final storage = _jar.storage;
+    if (storage is BufferedCookieStorage) {
+      await storage.flushPending();
+    }
+  }
+
+  /// 立即冲刷尚未落盘的 Cookie 快照，供关键登录完成、退后台或测试调用。
+  Future<void> flushPending() => _serialize(_flushStoragePending);
+
+  /// 作废旧客户端，取消未落盘旧快照，并在已开始的存储操作结束后清空所有 Cookie。
   Future<void> clearAll() {
     _generation++;
     _hostRevisions.clear();
     _refreshOwners.clear();
-    return _serialize(_jar.deleteAll);
+    _discardPendingStorageWrites();
+    return _serialize(() async {
+      _discardPendingStorageWrites();
+      await _jar.deleteAll();
+    });
   }
 
-  /// 解绑开始时立即阻止旧账号请求，存储清理由调用方在停止隧道后执行。
+  /// 解绑开始时立即阻止旧账号请求并取消待写快照，存储清理由调用方在停止隧道后执行。
   void invalidateAccount() {
     _generation++;
     _hostRevisions.clear();
     _refreshOwners.clear();
+    _discardPendingStorageWrites();
   }
 
   /// 清理已作废账号的存储，不再次改变账号代次。
-  Future<void> deleteAll() => _serialize(_jar.deleteAll);
+  Future<void> deleteAll() => _serialize(() async {
+    _discardPendingStorageWrites();
+    await _jar.deleteAll();
+  });
 }
 
 class _CookieSessionScope {

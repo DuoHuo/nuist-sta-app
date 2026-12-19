@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:asn1lib/asn1lib.dart';
@@ -10,13 +11,18 @@ import 'package:asn1lib/asn1lib.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/auth/aia_trust.dart';
+import 'package:nuist_sta_app/core/auth/cas_session.dart';
+import 'package:nuist_sta_app/core/auth/passkey_bundle.dart';
 import 'package:nuist_sta_app/core/auth/portal_http.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
 import 'package:nuist_sta_app/core/auth/campus_transport.dart';
 import 'package:nuist_sta_app/core/auth/portal_cookie_manager.dart';
+import 'package:nuist_sta_app/core/auth/portal_cookie_store.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/logging/diagnostic_error.dart';
 import 'package:nuist_sta_app/core/logging/http_diagnostics.dart';
+import 'package:nuist_sta_app/core/network/campus_network_probe.dart';
+import 'package:nuist_sta_app/core/network/shared_http_pool.dart';
 import 'package:nuist_sta_app/core/network/vpn_dio.dart';
 import 'package:nuist_sta_app/core/network/vpn_auth.dart';
 import 'package:nuist_sta_app/core/network/vpn_gateway.dart';
@@ -34,6 +40,42 @@ class LocalConnector implements VpnConnector {
     connections++;
     if (fail) throw const SocketException('模拟 VPN 连接失败');
     return Socket.startConnect(InternetAddress.loopbackIPv4, uri.port);
+  }
+}
+
+class _CountingDirectPool implements DirectPoolResettable {
+  int discards = 0;
+
+  @override
+  void discardDirectPool() {
+    discards++;
+  }
+}
+
+class _CountingSharedVpnTransportPool extends SharedVpnTransportPool {
+  _CountingSharedVpnTransportPool({required super.owned});
+
+  int directDiscards = 0;
+
+  @override
+  void discardDirectPool({bool force = true, int? expectedGeneration}) {
+    directDiscards++;
+    super.discardDirectPool(
+      force: force,
+      expectedGeneration: expectedGeneration,
+    );
+  }
+}
+
+class _PortRedirectConnector implements VpnConnector {
+  _PortRedirectConnector(this.targetPort, {this.onConnect});
+  final int targetPort;
+  final void Function()? onConnect;
+
+  @override
+  Future<ConnectionTask<Socket>> connect(Uri uri) {
+    onConnect?.call();
+    return Socket.startConnect(InternetAddress.loopbackIPv4, targetPort);
   }
 }
 
@@ -1625,10 +1667,8 @@ void main() {
           options: Options(
             method: method == 'GET' ? 'GET' : 'POST',
             responseType: ResponseType.plain,
-            // 只有显式声明幂等的方法才重放；GET 本身幂等，不需要额外标记。
-            extra: method == 'POST' || method == 'FAIL'
-                ? {'idempotent': true}
-                : null,
+            // 默认幂等重放一次，仅显式标记 idempotent: false 的写请求不重放。
+            extra: method == 'WRITE' ? {'idempotent': false} : null,
           ),
         );
         if (method == 'WRITE' || method == 'FAIL') {
@@ -1645,6 +1685,360 @@ void main() {
       }
     });
   }
+
+  test(
+    'Wi-Fi 切流量竞态下直连失败作废探针缓存，默认 POST 切 VPN 重放，显式 idempotent:false 不重放',
+    () async {
+      final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final unreachableDirectPort = closed.port;
+      await closed.close(force: true);
+
+      var vpnConnects = 0;
+      final vpnConnector = _PortRedirectConnector(
+        server.port,
+        onConnect: () => vpnConnects++,
+      );
+
+      var probeCalls = 0;
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async {
+          probeCalls++;
+          // 首次探测模拟刚切网前的过期校内缓存；失效后重探返回 offCampus。
+          return probeCalls == 1
+              ? CampusNetworkState.onCampus
+              : CampusNetworkState.offCampus;
+        },
+      );
+      addTearDown(probe.dispose);
+
+      final routedClient = vpnDio(connector: vpnConnector, campusProbe: probe);
+      addTearDown(() => routedClient.close(force: true));
+
+      // 默认 POST（未设 idempotent）直连建连失败 -> 作废探针 -> 切 VPN 重放一次成功。
+      final response = await routedClient.postUri<Map<String, dynamic>>(
+        Uri.parse('http://127.0.0.1:$unreachableDirectPort/query'),
+        data: 'payload=default-idempotent',
+      );
+      expect(response.statusCode, 200);
+      expect(response.data!['body'], 'payload=default-idempotent');
+      expect(probe.networkEpoch, 1);
+      expect(probeCalls, 2);
+      expect(vpnConnects, 1);
+
+      // 显式 idempotent: false：再次制造过期 onCampus 缓存后直连失败 -> 作废探针但不重放。
+      final writeProbe = CampusNetworkProbe(
+        probeRequest: (_, _) async => CampusNetworkState.onCampus,
+      );
+      addTearDown(writeProbe.dispose);
+      var writeVpnConnects = 0;
+      final writeClient = vpnDio(
+        connector: _PortRedirectConnector(
+          server.port,
+          onConnect: () => writeVpnConnects++,
+        ),
+        campusProbe: writeProbe,
+      );
+      addTearDown(() => writeClient.close(force: true));
+
+      await expectLater(
+        writeClient.postUri<dynamic>(
+          Uri.parse('http://127.0.0.1:$unreachableDirectPort/submit'),
+          data: 'write=once',
+          options: Options(extra: {'idempotent': false}),
+        ),
+        throwsA(isA<DioException>()),
+      );
+      expect(writeProbe.networkEpoch, 1, reason: '非幂等请求直连失败也应作废过期探针缓存');
+      expect(writeVpnConnects, 0, reason: '显式 idempotent: false 不得切 VPN 重放');
+    },
+  );
+
+  test(
+    '校内 onCampus 下未绑定统一门户仍拦截抛 PortalCredentialError，普通 mock 连接器兼容直连',
+    () async {
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async => CampusNetworkState.onCampus,
+      );
+      addTearDown(probe.dispose);
+
+      final unboundGateway = VpnGateway(
+        native: FakeNative(server.port),
+        auth: VpnAuth(readCredential: () async => null),
+        campusNetworkDetector: probe.detect,
+      );
+      addTearDown(unboundGateway.dispose);
+
+      await expectLater(
+        unboundGateway.prepare(),
+        throwsA(
+          isA<PortalCredentialError>()
+              .having((e) => e.code, 'code', 'vpn_credential_missing')
+              .having((e) => e.stage, 'stage', 'vpn.credential'),
+        ),
+      );
+
+      final unboundClient = vpnDio(
+        connector: unboundGateway,
+        campusProbe: probe,
+      );
+      addTearDown(() => unboundClient.close(force: true));
+
+      await expectLater(
+        unboundClient.getUri<dynamic>(url),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'error',
+            isA<PortalCredentialError>()
+                .having((e) => e.code, 'code', 'vpn_credential_missing')
+                .having((e) => e.stage, 'stage', 'vpn.credential'),
+          ),
+        ),
+      );
+      expect(requests, 0, reason: '未绑定门户时不得经校内直连放行业务请求');
+      expect(probe.networkEpoch, 0, reason: '未绑定拦截不得误作废探针缓存');
+
+      // 单测中注入的普通 mock connector（未实现 VpnBoundConnector）在 onCampus 下仍可直接直连。
+      final mockDirectClient = vpnDio(
+        connector: LocalConnector(),
+        detectCampusNetwork: () async => CampusNetworkState.onCampus,
+      );
+      addTearDown(() => mockDirectClient.close(force: true));
+      final ok = await mockDirectClient.getUri<Map<String, dynamic>>(url);
+      expect(ok.statusCode, 200);
+      expect(requests, 1);
+    },
+  );
+
+  test('stopForDirect 校验会话与在途请求：不取消新建连、不误杀新隧道、存在在途请求时延迟释放', () async {
+    final proxy = ConnectProxy();
+    await proxy.start();
+    addTearDown(proxy.close);
+
+    final requestArrived = Completer<void>();
+    final releaseBody = Completer<void>();
+    final slowServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => slowServer.close(force: true));
+    slowServer.listen((request) async {
+      await utf8.decoder.bind(request).join();
+      if (!requestArrived.isCompleted) requestArrived.complete();
+      await releaseBody.future;
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'ok': true}));
+      await request.response.close();
+    });
+
+    final native = FakeNative(proxy.server.port)..startGate = Completer<void>();
+    addTearDown(native.controller.close);
+    final gateway = VpnGateway(native: native, auth: FakeAuth());
+    addTearDown(gateway.dispose);
+
+    // 1. 正在 VpnConnecting 建立新隧道时，stopForDirect 不得取消当前启动。
+    final starting = gateway.ensureReady();
+    await Future<void>.delayed(Duration.zero);
+    expect(gateway.state, isA<VpnConnecting>());
+    await gateway.stopForDirect();
+    expect(gateway.state, isA<VpnConnecting>());
+    expect(native.stopped, isEmpty);
+
+    native.startGate!.complete();
+    native.startGate = null;
+    final session1 = await starting;
+    expect(session1.engineId, 1);
+
+    // 2. 重建为 engineId=2 后，迟到的 stopForDirect(expectedEngineId: 1) 不得误杀新隧道。
+    await gateway.invalidate(1, reason: 'stale');
+    final session2 = await gateway.ensureReady();
+    expect(session2.engineId, 2);
+    await gateway.stopForDirect(expectedEngineId: 1);
+    expect(gateway.state, isA<VpnReady>());
+    expect(gateway.sessionId, 2);
+    expect(native.stopped, [1]);
+
+    // 3. 存在活跃在途 VPN 请求（含 forceVpn: true / idempotent: false）时不硬切隧道，
+    // 待在途请求完整结束归零后再自动释放空闲的旧隧道。
+    final vpnClient = vpnDio(connector: gateway, forceVpn: true);
+    addTearDown(() => vpnClient.close(force: true));
+    final inFlight = vpnClient.postUri<Map<String, dynamic>>(
+      Uri.parse('http://campus.test:${slowServer.port}/write'),
+      data: 'step=submit',
+      options: Options(extra: {'idempotent': false}),
+    );
+    await requestArrived.future;
+    expect(gateway.activeVpnRequests, 1);
+
+    await gateway.stopForDirect(expectedEngineId: 2);
+    expect(gateway.state, isA<VpnReady>(), reason: '仍有在途 VPN 请求活跃时不得硬切隧道');
+    expect(gateway.sessionId, 2);
+    expect(native.stopped, [1]);
+
+    releaseBody.complete();
+    final response = await inFlight;
+    expect(response.statusCode, 200);
+    expect(response.data!['ok'], isTrue);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(gateway.activeVpnRequests, 0);
+    expect(gateway.state, isA<VpnDisconnected>());
+    expect(native.stopped, [1, 2]);
+
+    // 4. 在途延迟释放期间若又有新业务调用 ensureReady() 复用该隧道，则请求结束后不再误停。
+    final session3 = await gateway.ensureReady();
+    expect(session3.engineId, 3);
+    gateway.beginVpnRequest();
+    await gateway.stopForDirect(expectedEngineId: 3);
+    expect(gateway.state, isA<VpnReady>());
+    await gateway.ensureReady();
+    gateway.endVpnRequest();
+    await Future<void>.delayed(Duration.zero);
+    expect(gateway.activeVpnRequests, 0);
+    expect(gateway.state, isA<VpnReady>());
+    expect(gateway.sessionId, 3);
+    expect(native.stopped, [1, 2]);
+  });
+
+  test('receiveDataWhenStatusError 为 false 且上游返回 500 时归还在途计数并允许释放隧道', () async {
+    final proxy = ConnectProxy();
+    await proxy.start();
+    addTearDown(proxy.close);
+
+    final native = FakeNative(proxy.server.port);
+    addTearDown(native.controller.close);
+    final gateway = VpnGateway(native: native, auth: FakeAuth());
+    addTearDown(gateway.dispose);
+
+    responseStatus = 500;
+    final vpnClient = vpnDio(connector: gateway, forceVpn: true);
+    addTearDown(() => vpnClient.close(force: true));
+
+    await expectLater(
+      vpnClient.getUri<dynamic>(
+        url.replace(host: 'campus.test'),
+        options: Options(receiveDataWhenStatusError: false),
+      ),
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.type, 'type', DioExceptionType.badResponse)
+            .having((e) => e.response?.statusCode, 'statusCode', 500),
+      ),
+    );
+
+    expect(gateway.activeVpnRequests, 0);
+    expect(gateway.state, isA<VpnReady>());
+
+    await gateway.stopForDirect(expectedEngineId: gateway.sessionId);
+    expect(gateway.state, isA<VpnDisconnected>());
+    expect(native.stopped, [1]);
+  });
+
+  test('cancelFuture 在 fetch 返回与流监听前取消时归还在途 VPN 请求计数', () async {
+    final proxy = ConnectProxy();
+    await proxy.start();
+    addTearDown(proxy.close);
+
+    final native = FakeNative(proxy.server.port);
+    addTearDown(native.controller.close);
+    final gateway = VpnGateway(native: native, auth: FakeAuth());
+    addTearDown(gateway.dispose);
+
+    final adapter = VpnHttpClientAdapter(connector: gateway, forceVpn: true);
+    addTearDown(() => adapter.close(force: true));
+
+    final cancel = Completer<void>();
+    final responseBody = await adapter.fetch(
+      RequestOptions(path: url.replace(host: 'campus.test').toString()),
+      null,
+      cancel.future,
+    );
+    expect(responseBody.statusCode, 200);
+    expect(gateway.activeVpnRequests, 1);
+
+    cancel.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(gateway.activeVpnRequests, 0);
+
+    await gateway.stopForDirect(expectedEngineId: gateway.sessionId);
+    expect(gateway.state, isA<VpnDisconnected>());
+    expect(native.stopped, [1]);
+  });
+
+  test('单次 direct_transport_failed 仅关闭当前适配器直连池，不清空同进程其他并发适配器直连池', () async {
+    final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final unreachableDirectPort = closed.port;
+    await closed.close(force: true);
+
+    final concurrentArrived = Completer<void>();
+    final releaseConcurrent = Completer<void>();
+    final concurrentServer = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(() => concurrentServer.close(force: true));
+    concurrentServer.listen((request) async {
+      if (!concurrentArrived.isCompleted) concurrentArrived.complete();
+      await releaseConcurrent.future;
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'stream': 'intact'}));
+      await request.response.close();
+    });
+
+    var probeCalls = 0;
+    final probe = CampusNetworkProbe(
+      probeRequest: (_, _) async {
+        probeCalls++;
+        return probeCalls == 1
+            ? CampusNetworkState.onCampus
+            : CampusNetworkState.offCampus;
+      },
+    );
+    addTearDown(probe.dispose);
+
+    final otherPool = _CountingDirectPool();
+    probe.attachDirectPool(otherPool);
+
+    final concurrentClient = vpnDio(
+      connector: LocalConnector(),
+      campusProbe: probe,
+    );
+    addTearDown(() => concurrentClient.close(force: true));
+    final failedClient = vpnDio(
+      connector: _PortRedirectConnector(server.port),
+      campusProbe: probe,
+    );
+    addTearDown(() => failedClient.close(force: true));
+
+    // 模块 B 正在执行健康直连请求并进入传输中。
+    final concurrentReq = concurrentClient.getUri<Map<String, dynamic>>(
+      Uri.parse('http://127.0.0.1:${concurrentServer.port}/healthy'),
+    );
+    await concurrentArrived.future;
+
+    // 模块 A 触发单次 direct_transport_failed 并重放切 VPN 成功。
+    final recovered = await failedClient.getUri<Map<String, dynamic>>(
+      Uri.parse('http://127.0.0.1:$unreachableDirectPort/retry'),
+    );
+    expect(recovered.statusCode, 200);
+    expect(probe.networkEpoch, 1);
+    expect(
+      otherPool.discards,
+      0,
+      reason: '单请求 direct_transport_failed 不得联动清空全进程其他直连连接池',
+    );
+
+    // 模块 B 的并发直连请求不受误伤，正常读完响应。
+    releaseConcurrent.complete();
+    final healthyResp = await concurrentReq;
+    expect(healthyResp.statusCode, 200);
+    expect(healthyResp.data!['stream'], 'intact');
+
+    // 真实切网时仍必须统一清空全进程失效直连连接池。
+    probe.onConnectivityChanged([ConnectivityResult.mobile]);
+    expect(otherPool.discards, 1);
+  });
 
   test('请求准备超时归为网络错误，迟到的准备结果不能发送请求', () async {
     final gate = Completer<void>();
@@ -1690,4 +2084,643 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(requests, 0);
   });
+
+  test('校园传输按信任域分池共享，隔离 Cookie 边界且单业务关闭不误杀其他共享业务', () async {
+    final authed = CampusTransport.authenticated();
+    final stateless = CampusTransport.stateless();
+    final defaultVpn1 = vpnDio();
+    final defaultVpn2 = vpnDio();
+    final isolated = vpnDio(connector: connector);
+    addTearDown(() {
+      authed.close(force: true);
+      stateless.close(force: true);
+      defaultVpn1.close(force: true);
+      defaultVpn2.close(force: true);
+      isolated.close(force: true);
+    });
+
+    // 认证与无状态校园传输保留独立 Dio 与 Cookie 拦截器边界，仅共享底层 trusted 池。
+    expect(identical(authed.dio, stateless.dio), isFalse);
+    expect(
+      authed.dio.interceptors.any((i) => i is PortalCookieManager),
+      isTrue,
+    );
+    expect(
+      stateless.dio.interceptors.any((i) => i is PortalCookieManager),
+      isFalse,
+    );
+    final authedAdapter = unwrapHttpDiagnostics(
+      authed.dio.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    final statelessAdapter = unwrapHttpDiagnostics(
+      stateless.dio.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    final defaultAdapter1 = unwrapHttpDiagnostics(
+      defaultVpn1.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    final defaultAdapter2 = unwrapHttpDiagnostics(
+      defaultVpn2.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    final isolatedAdapter = unwrapHttpDiagnostics(
+      isolated.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+
+    expect(authedAdapter.pool, same(CoreHttpPools.campusVpnTrusted));
+    expect(statelessAdapter.pool, same(CoreHttpPools.campusVpnTrusted));
+    expect(defaultAdapter1.pool, same(CoreHttpPools.campusVpnDefault));
+    expect(defaultAdapter2.pool, same(CoreHttpPools.campusVpnDefault));
+    expect(authedAdapter.pool, isNot(same(defaultAdapter1.pool)));
+    expect(isolatedAdapter.pool.owned, isTrue);
+
+    // 共享 VpnTransportPool 下：A 关闭不误杀 B，且按 engineId 精准作废与 resetClients 生效。
+    final sharedPool = SharedVpnTransportPool(owned: false);
+    final stable = LocalSessionConnector();
+    final clientA = vpnDio(connector: stable, sharedPool: sharedPool);
+    final clientB = vpnDio(connector: stable, sharedPool: sharedPool);
+    addTearDown(() {
+      clientA.close(force: true);
+      clientB.close(force: true);
+      sharedPool.resetClients(force: true);
+    });
+
+    await clientA.getUri(url);
+    expect(stable.connections, 1);
+    expect(sharedPool.activeHandles, 2);
+    expect(sharedPool.hasVpnAdapter, isTrue);
+
+    // A 关闭后自身拒绝请求，B 继续复用同一底层 VPN 连接池。
+    clientA.close(force: true);
+    expect(sharedPool.activeHandles, 1);
+    expect(sharedPool.hasVpnAdapter, isTrue);
+    await expectLater(clientA.getUri(url), throwsA(isA<DioException>()));
+    await clientB.getUri(url);
+    expect(stable.connections, 1);
+
+    // 迟到请求的旧 engineId 不误杀当前活跃池；匹配 engineId 才会作废并触发重建。
+    final adapterB = unwrapHttpDiagnostics(
+      clientB.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    adapterB.discardVpnPool(999);
+    await clientB.getUri(url);
+    expect(stable.connections, 1);
+
+    adapterB.discardVpnPool(1);
+    expect(sharedPool.hasVpnAdapter, isFalse);
+    await clientB.getUri(url);
+    expect(stable.connections, 2);
+
+    // resetClients 统一失效后下次请求自动重建。
+    adapterB.resetClients();
+    expect(sharedPool.resetCount, 1);
+    await clientB.getUri(url);
+    expect(stable.connections, 3);
+  });
+
+  test('VpnAuth.cancel 仅取消本代在途请求且不破坏共享引导连接池', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    CancelToken? capturedToken;
+    final store = PortalCookieStore(storage: _MemoryStorageForVpnTest());
+    await store.openJar().saveFromResponse(Uri.parse(VpnAuth.controller), [
+      Cookie('ENSSESSIONID', 'sid-1')..path = '/',
+      Cookie(
+        'clientInfo',
+        base64Encode(
+          utf8.encode(
+            jsonEncode({
+              'userId': '0123456789abcdef0123456789abcdef',
+              'username': '202512340001',
+            }),
+          ),
+        ),
+      )..path = '/',
+    ]);
+    final cas = CasSession(cookies: store);
+    final auth = VpnAuth(
+      cas: cas,
+      readCredential: () async => PasskeyBundle(
+        rpId: 'auth.campus.test',
+        credentialId: 'synthetic-cred',
+        privateKeyPkcs8Pem: 'synthetic-key',
+        userId: '202512340001',
+        anonbiometricsd: 'synthetic-bio',
+        deviceName: 'test-device',
+        createdAt: DateTime.utc(2026),
+      ),
+      createHttp: (jar) {
+        final dio = Dio()
+          ..httpClientAdapter = _ScriptedAdapter((options, _) async {
+            capturedToken = options.cancelToken;
+            if (!started.isCompleted) started.complete();
+            await Future.any<Object?>([
+              release.future,
+              if (options.cancelToken != null)
+                options.cancelToken!.whenCancel.then<Object?>(
+                  (error) => error,
+                  onError: (_) => null,
+                ),
+            ]);
+            if (options.cancelToken?.isCancelled == true) {
+              throw DioException.requestCancelled(
+                requestOptions: options,
+                reason: 'cancelled',
+              );
+            }
+            return ResponseBody.fromString('{"code":"200","data":{}}', 200);
+          })
+          ..interceptors.add(PortalCookieManager(jar));
+        return PortalHttp(dio);
+      },
+    );
+
+    final pending = auth.obtain();
+    await started.future;
+    auth.cancel();
+    await expectLater(pending, throwsA(isA<SocketException>()));
+    expect(capturedToken?.isCancelled, isTrue);
+    release.complete();
+  });
+
+  test('共享 VpnTransportPool 调用 resetClients 优雅关闭不强杀并发在途请求，私有池仍强制断开', () async {
+    final slowEntered = Completer<void>();
+    final releaseSlow = Completer<void>();
+    final privateSlowEntered = Completer<void>();
+    final releasePrivateSlow = Completer<void>();
+    final customServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async {
+      if (!releaseSlow.isCompleted) releaseSlow.complete();
+      if (!releasePrivateSlow.isCompleted) releasePrivateSlow.complete();
+      await customServer.close(force: true);
+    });
+    customServer.listen((request) async {
+      if (request.uri.path == '/slow') {
+        if (!slowEntered.isCompleted) slowEntered.complete();
+        await releaseSlow.future;
+        request.response.write('slow-ok');
+      } else if (request.uri.path == '/private-slow') {
+        if (!privateSlowEntered.isCompleted) privateSlowEntered.complete();
+        await releasePrivateSlow.future;
+        request.response.write('private-ok');
+      } else {
+        request.response.write('fast-ok');
+      }
+      await request.response.close();
+    });
+
+    final slowUri = Uri.parse('http://127.0.0.1:${customServer.port}/slow');
+    final fastUri = Uri.parse('http://127.0.0.1:${customServer.port}/fast');
+    final privateSlowUri = Uri.parse(
+      'http://127.0.0.1:${customServer.port}/private-slow',
+    );
+
+    // 1) 共享池：A 有并发在途请求时，B 调用 resetClients 走优雅关闭，不强杀 A 且 B 立即建新连接。
+    final sharedPool = SharedVpnTransportPool(owned: false);
+    final stable = LocalSessionConnector();
+    final clientA = vpnDio(connector: stable, sharedPool: sharedPool);
+    final clientB = vpnDio(connector: stable, sharedPool: sharedPool);
+    addTearDown(() {
+      clientA.close(force: true);
+      clientB.close(force: true);
+      sharedPool.resetClients(force: true);
+    });
+
+    final inFlight = clientA.getUri<String>(slowUri);
+    await slowEntered.future;
+    expect(stable.connections, 1);
+
+    final adapterB = unwrapHttpDiagnostics(
+      clientB.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    adapterB.resetClients();
+    expect(sharedPool.resetCount, 1);
+    expect(sharedPool.hasVpnAdapter, isFalse);
+
+    final fast = await clientB.getUri<String>(fastUri);
+    expect(fast.data, 'fast-ok');
+    expect(stable.connections, 2);
+
+    releaseSlow.complete();
+    expect((await inFlight).data, 'slow-ok');
+
+    // 2) 私有池：resetClients 保持 force: true，立即中断在途连接。
+    final privateConnector = LocalSessionConnector();
+    final privateClient = vpnDio(connector: privateConnector);
+    addTearDown(() => privateClient.close(force: true));
+    final privateAdapter = unwrapHttpDiagnostics(
+      privateClient.httpClientAdapter,
+    ) as VpnHttpClientAdapter;
+    expect(privateAdapter.pool.owned, isTrue);
+
+    final privateInFlight = privateClient.getUri<String>(
+      privateSlowUri,
+      options: Options(extra: const {'idempotent': false}),
+    );
+    final privateRejected = expectLater(
+      privateInFlight,
+      throwsA(isA<DioException>()),
+    );
+    await privateSlowEntered.future;
+    privateAdapter.resetClients();
+    await privateRejected;
+  });
+
+  test(
+    'SharedVpnTransportPool 感知 SecurityContext 切换并在直连与 VPN 通道自动优雅重建',
+    () async {
+      final directSlowEntered = Completer<void>();
+      final releaseDirectSlow = Completer<void>();
+      final vpnSlowEntered = Completer<void>();
+      final releaseVpnSlow = Completer<void>();
+      final customServer = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() async {
+        if (!releaseDirectSlow.isCompleted) releaseDirectSlow.complete();
+        if (!releaseVpnSlow.isCompleted) releaseVpnSlow.complete();
+        await customServer.close(force: true);
+      });
+      customServer.listen((request) async {
+        if (request.uri.path == '/direct-slow') {
+          if (!directSlowEntered.isCompleted) directSlowEntered.complete();
+          await releaseDirectSlow.future;
+          request.response.write('direct-slow-ok');
+        } else if (request.uri.path == '/vpn-slow') {
+          if (!vpnSlowEntered.isCompleted) vpnSlowEntered.complete();
+          await releaseVpnSlow.future;
+          request.response.write('vpn-slow-ok');
+        } else {
+          request.response.write('fast-ok');
+        }
+        await request.response.close();
+      });
+
+      final fastUri = Uri.parse('http://127.0.0.1:${customServer.port}/fast');
+      final directSlowUri = Uri.parse(
+        'http://127.0.0.1:${customServer.port}/direct-slow',
+      );
+      final vpnSlowUri = Uri.parse(
+        'http://127.0.0.1:${customServer.port}/vpn-slow',
+      );
+
+      final ctx1 = SecurityContext(withTrustedRoots: false);
+      final ctx2 = SecurityContext(withTrustedRoots: false);
+      final ctx3 = SecurityContext(withTrustedRoots: false);
+      var currentContext = ctx1;
+      var onCampus = true;
+
+      final sharedPool = SharedVpnTransportPool(owned: false);
+      final stable = LocalSessionConnector();
+      final clientA = vpnDio(
+        connector: stable,
+        detectCampusNetwork: () async => onCampus
+            ? CampusNetworkState.onCampus
+            : CampusNetworkState.offCampus,
+        securityContextProvider: () => currentContext,
+        sharedPool: sharedPool,
+      );
+      final clientB = vpnDio(
+        connector: stable,
+        detectCampusNetwork: () async => onCampus
+            ? CampusNetworkState.onCampus
+            : CampusNetworkState.offCampus,
+        securityContextProvider: () => currentContext,
+        sharedPool: sharedPool,
+      );
+      addTearDown(() {
+        clientA.close(force: true);
+        clientB.close(force: true);
+        sharedPool.resetClients(force: true);
+      });
+
+      // 1) 直连通道：上下文对象切换后自动优雅轮换，旧在途请求不被强杀。
+      expect((await clientA.getUri<String>(fastUri)).data, 'fast-ok');
+      expect(sharedPool.directBoundContext, same(ctx1));
+
+      final directInFlight = clientA.getUri<String>(directSlowUri);
+      await directSlowEntered.future;
+      currentContext = ctx2;
+
+      expect((await clientB.getUri<String>(fastUri)).data, 'fast-ok');
+      expect(sharedPool.directBoundContext, same(ctx2));
+      releaseDirectSlow.complete();
+      expect((await directInFlight).data, 'direct-slow-ok');
+
+      // 2) VPN 通道：上下文对象切换后自动优雅轮换并新建隧道连接，旧在途请求不被强杀。
+      onCampus = false;
+      expect((await clientA.getUri<String>(fastUri)).data, 'fast-ok');
+      expect(stable.connections, 1);
+      expect(sharedPool.vpnBoundContext, same(ctx2));
+
+      final vpnInFlight = clientA.getUri<String>(vpnSlowUri);
+      await vpnSlowEntered.future;
+      currentContext = ctx3;
+
+      expect((await clientB.getUri<String>(fastUri)).data, 'fast-ok');
+      expect(sharedPool.vpnBoundContext, same(ctx3));
+      expect(stable.connections, 2);
+      releaseVpnSlow.complete();
+      expect((await vpnInFlight).data, 'vpn-slow-ok');
+    },
+  );
+
+  test(
+    'VpnAuth 在 cookieGeneration 变更替换客户端时取消旧代次 CancelToken 且不误取消新代次',
+    () async {
+      final firstStarted = Completer<void>();
+      final releaseFirst = Completer<void>();
+      addTearDown(() {
+        if (!releaseFirst.isCompleted) releaseFirst.complete();
+      });
+      final capturedTokens = <CancelToken>[];
+      final registerTokens = <CancelToken>[];
+
+      Future<void> seedControllerCookies(PortalCookieStore store, String sid) =>
+          store.openJar().saveFromResponse(Uri.parse(VpnAuth.controller), [
+            Cookie('ENSSESSIONID', sid)..path = '/',
+            Cookie(
+              'clientInfo',
+              base64Encode(
+                utf8.encode(
+                  jsonEncode({
+                    'userId': '0123456789abcdef0123456789abcdef',
+                    'username': '202512340001',
+                  }),
+                ),
+              ),
+            )..path = '/',
+          ]);
+
+      final store = PortalCookieStore(storage: _MemoryStorageForVpnTest());
+      await seedControllerCookies(store, 'sid-gen0');
+      final cas = CasSession(cookies: store);
+      var clientIndex = 0;
+      final auth = VpnAuth(
+        cas: cas,
+        readCredential: () async => PasskeyBundle(
+          rpId: 'auth.campus.test',
+          credentialId: 'synthetic-cred',
+          privateKeyPkcs8Pem: 'synthetic-key',
+          userId: '202512340001',
+          anonbiometricsd: 'synthetic-bio',
+          deviceName: 'test-device',
+          createdAt: DateTime.utc(2026),
+        ),
+        createHttp: (jar) {
+          final currentClient = clientIndex++;
+          final dio = Dio()
+            ..httpClientAdapter = _ScriptedAdapter((options, _) async {
+              if (options.path.contains('updateUserSession')) {
+                if (options.cancelToken != null) {
+                  registerTokens.add(options.cancelToken!);
+                }
+                return ResponseBody.fromString('{"code":"200"}', 200);
+              }
+              if (options.cancelToken != null) {
+                capturedTokens.add(options.cancelToken!);
+              }
+              if (currentClient == 0) {
+                if (!firstStarted.isCompleted) firstStarted.complete();
+                await Future.any<Object?>([
+                  releaseFirst.future,
+                  if (options.cancelToken != null)
+                    options.cancelToken!.whenCancel.then<Object?>(
+                      (error) => error,
+                      onError: (_) => null,
+                    ),
+                ]);
+                if (options.cancelToken?.isCancelled == true) {
+                  throw DioException.requestCancelled(
+                    requestOptions: options,
+                    reason: 'cancelled',
+                  );
+                }
+                return ResponseBody.fromString('{"code":"200","data":{}}', 200);
+              }
+              return ResponseBody.fromString(
+                jsonEncode({
+                  'code': '200',
+                  'data': {
+                    'token': 'fresh-vpn-token',
+                    'server': 'vpn.campus.test:443',
+                    'spa_status': false,
+                  },
+                }),
+                200,
+              );
+            })
+            ..interceptors.add(PortalCookieManager(jar));
+          return PortalHttp(dio);
+        },
+      );
+
+      final oldObtain = auth.obtain();
+      final oldFailed = expectLater(
+        oldObtain,
+        throwsA(isA<PortalLoginError>()),
+      );
+      await firstStarted.future;
+
+      // 账号 Cookie 代次递增（未显式调用 auth.cancel），新代次发起 obtain 触发 _client 替换。
+      store.invalidateAccount();
+      await seedControllerCookies(store, 'sid-gen1');
+
+      final fresh = await auth.obtain();
+      await oldFailed;
+
+      expect(fresh.token, 'fresh-vpn-token');
+      expect(capturedTokens, hasLength(2));
+      expect(identical(capturedTokens[0], capturedTokens[1]), isFalse);
+      expect(capturedTokens[0].isCancelled, isTrue);
+      expect(capturedTokens[1].isCancelled, isFalse);
+
+      // 新代次 register 使用新代次 token；Cookie 代次再次失效后 register 不再发送过期维护请求。
+      await auth.register('10.0.0.2', 'vpn.campus.test');
+      expect(registerTokens, hasLength(1));
+      expect(registerTokens.single, same(capturedTokens[1]));
+
+      store.invalidateAccount();
+      await auth.register('10.0.0.3', 'vpn.campus.test');
+      expect(registerTokens, hasLength(1));
+    },
+  );
+
+  test('共享池下客户端 A 单次直连失败优雅摘除并切 VPN 重放，并发慢速直连客户端 B 不被强杀且旧代次不误伤新直连池', () async {
+    final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final unreachableDirectPort = closed.port;
+    await closed.close(force: true);
+
+    final slowArrived = Completer<void>();
+    final releaseSlow = Completer<void>();
+    final slowServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async {
+      if (!releaseSlow.isCompleted) releaseSlow.complete();
+      await slowServer.close(force: true);
+    });
+    slowServer.listen((request) async {
+      if (!slowArrived.isCompleted) slowArrived.complete();
+      await releaseSlow.future;
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode({'stream': 'shared-direct-ok'}));
+      await request.response.close();
+    });
+
+    var probeCalls = 0;
+    final probe = CampusNetworkProbe(
+      probeRequest: (_, _) async {
+        probeCalls++;
+        return probeCalls == 1
+            ? CampusNetworkState.onCampus
+            : CampusNetworkState.offCampus;
+      },
+    );
+    addTearDown(probe.dispose);
+
+    var vpnConnects = 0;
+    final sharedPool = SharedVpnTransportPool(owned: false);
+    final clientB = vpnDio(
+      connector: LocalConnector(),
+      campusProbe: probe,
+      sharedPool: sharedPool,
+    );
+    final clientA = vpnDio(
+      connector: _PortRedirectConnector(
+        server.port,
+        onConnect: () => vpnConnects++,
+      ),
+      campusProbe: probe,
+      sharedPool: sharedPool,
+    );
+    addTearDown(() {
+      clientA.close(force: true);
+      clientB.close(force: true);
+      sharedPool.resetClients(force: true);
+    });
+
+    // 客户端 B 在共享池上发起慢速直连请求并已到达服务端。
+    final slowDirect = clientB.getUri<Map<String, dynamic>>(
+      Uri.parse('http://127.0.0.1:${slowServer.port}/slow'),
+    );
+    await slowArrived.future;
+    expect(sharedPool.hasDirectAdapter, isTrue);
+    expect(sharedPool.directGeneration, 1);
+
+    // 客户端 A 复用同一共享池直连失败 -> 优雅摘除旧直连池并切 VPN 重放成功。
+    final recovered = await clientA.getUri<Map<String, dynamic>>(
+      Uri.parse('http://127.0.0.1:$unreachableDirectPort/retry'),
+    );
+    expect(recovered.statusCode, 200);
+    expect(probe.networkEpoch, 1);
+    expect(probeCalls, 2);
+    expect(vpnConnects, 1);
+    expect(sharedPool.hasDirectAdapter, isFalse);
+
+    // 客户端 B 在同一共享池上的并发慢速直连请求未被强杀，正常读完响应。
+    releaseSlow.complete();
+    final slowResp = await slowDirect;
+    expect(slowResp.statusCode, 200);
+    expect(slowResp.data!['stream'], 'shared-direct-ok');
+
+    // 新建代次 2 直连池后，迟到或二次传入的旧代次 1 摘除请求不得误伤新直连池。
+    final rebuilt = sharedPool.acquireDirectAdapter(HttpClient.new);
+    expect(rebuilt.generation, 2);
+    expect(sharedPool.hasDirectAdapter, isTrue);
+    sharedPool.discardDirectPool(force: false, expectedGeneration: 1);
+    expect(sharedPool.hasDirectAdapter, isTrue);
+    sharedPool.discardDirectPool(force: false, expectedGeneration: 2);
+    expect(sharedPool.hasDirectAdapter, isFalse);
+  });
+
+  test(
+    '多个共享池 vpnDio 挂钩同一探针自动去重，全部 close 后探针 invalidate 仍能清理共享 _direct',
+    () async {
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async => CampusNetworkState.onCampus,
+      );
+      addTearDown(probe.dispose);
+
+      final sharedPool = _CountingSharedVpnTransportPool(owned: false);
+      final client1 = vpnDio(
+        connector: LocalConnector(),
+        campusProbe: probe,
+        sharedPool: sharedPool,
+      );
+      final client2 = vpnDio(
+        connector: LocalConnector(),
+        campusProbe: probe,
+        sharedPool: sharedPool,
+      );
+      final client3 = vpnDio(
+        connector: LocalConnector(),
+        campusProbe: probe,
+        sharedPool: sharedPool,
+      );
+      addTearDown(() {
+        client1.close(force: true);
+        client2.close(force: true);
+        client3.close(force: true);
+        sharedPool.resetClients(force: true);
+      });
+
+      final adapter1 = unwrapHttpDiagnostics(
+        client1.httpClientAdapter,
+      ) as VpnHttpClientAdapter;
+      final adapter2 = unwrapHttpDiagnostics(
+        client2.httpClientAdapter,
+      ) as VpnHttpClientAdapter;
+      final adapter3 = unwrapHttpDiagnostics(
+        client3.httpClientAdapter,
+      ) as VpnHttpClientAdapter;
+      expect(adapter1.directPoolTarget, same(sharedPool));
+      expect(adapter2.directPoolTarget, same(sharedPool));
+      expect(adapter3.directPoolTarget, same(sharedPool));
+      expect(sharedPool.activeHandles, 3);
+
+      // 首次建立直连池后，probe.invalidate() 仅触发 1 次去重后的 discardDirectPool。
+      await client1.getUri<Map<String, dynamic>>(url);
+      expect(sharedPool.hasDirectAdapter, isTrue);
+      probe.invalidate(reason: 'connectivity_changed');
+      expect(sharedPool.directDiscards, 1, reason: '多客户端共享同一池时探针只保留 1 条去重挂钩');
+      expect(sharedPool.hasDirectAdapter, isFalse);
+
+      // 再次建立直连池，然后关闭全部业务客户端。
+      await client2.getUri<Map<String, dynamic>>(url);
+      expect(sharedPool.hasDirectAdapter, isTrue);
+      client1.close(force: true);
+      client2.close(force: true);
+      client3.close(force: true);
+      expect(sharedPool.activeHandles, 0);
+      expect(sharedPool.hasDirectAdapter, isTrue);
+
+      // 已关闭的共享句柄不得越权清空底层共享直连池。
+      adapter1.discardDirectPool();
+      expect(sharedPool.directDiscards, 1);
+      expect(sharedPool.hasDirectAdapter, isTrue);
+
+      // 全部 vpnDio.close() 后再触发 probe.invalidate()，仍由探针直接关闭共享池 _direct。
+      probe.invalidate(reason: 'connectivity_changed');
+      expect(sharedPool.directDiscards, 2);
+      expect(sharedPool.hasDirectAdapter, isFalse);
+    },
+  );
+}
+
+class _MemoryStorageForVpnTest implements Storage {
+  final values = <String, String>{};
+  @override
+  Future<void> init(bool persistSession, bool ignoreExpires) async {}
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+  @override
+  Future<void> deleteAll(List<String> keys) async {
+    for (final key in keys) {
+      values.remove(key);
+    }
+  }
 }

@@ -176,11 +176,12 @@ val campusMapHost: String = if (campusMapBaseUrl.isEmpty()) {
         ?: throw GradleException("Failed to extract host from _mapBaseUrlHex in ${campusConfigFile.name}")
 }
 
-// 只提供 HTTP、必须放行明文的固定主机：小公交页面与状态服务、体测成绩系统。
+// 只提供 HTTP、必须放行明文的固定主机：小公交页面与状态服务、体测成绩系统、校内直连探针。
 val campusCleartextHosts: List<String> = listOf(
     "_shuttlePageUrlHex",
     "_shuttleApiHostHex",
     "_physicalTestHostHex",
+    "_campusProbeHostHex",
 ).map { key ->
     val value = parseCampusConfigHex(key)
     if (value.isEmpty()) {

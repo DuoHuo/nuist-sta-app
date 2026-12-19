@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:flutter/foundation.dart';
 
 import '../config/campus_config.dart';
+import '../network/shared_http_pool.dart';
 import '../network/vpn_log.dart';
 import 'aia_trust.dart';
 import 'nuist_login.dart';
@@ -78,9 +78,7 @@ class CasSession {
               },
             ),
           )
-          ..httpClientAdapter = IOHttpClientAdapter(
-            createHttpClient: trust.createHttpClient,
-          )
+          ..httpClientAdapter = CoreHttpPools.campusBootstrap.acquire()
           ..interceptors.add(
             PortalCookieManager(
               jar,
@@ -173,6 +171,9 @@ class CasSession {
               onStage?.call(value);
             },
           ).login(service, followServiceRedirects: false);
+          check();
+          // 关键 CAS 认证完成后立即落盘，避免进程被系统强杀丢失新票根。
+          await cookies.flushPending();
           check();
           credentialError.value = null;
           return CasAuthenticationResult(

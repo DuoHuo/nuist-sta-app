@@ -4,8 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'mock_transport.dart';
 import '../debug/debug_environment.dart';
 import '../logging/http_diagnostics.dart';
+import 'shared_http_pool.dart';
 
 /// PU 的独立 HTTPS 出口。模拟请求只转交白名单内的参数。
+///
+/// 与其他直连公网出口共享底层传输连接池，保留独立的 [Dio]、域名白名单与诊断策略。
 Dio createPuDio() {
   final dio = Dio(
     BaseOptions(
@@ -16,7 +19,7 @@ Dio createPuDio() {
       validateStatus: (status) => status == 200,
       responseType: ResponseType.plain,
     ),
-  );
+  )..httpClientAdapter = CoreHttpPools.directPublic.acquire();
   dio.interceptors.add(
     InterceptorsWrapper(
       onRequest: (options, handler) {
@@ -42,10 +45,10 @@ Dio createPuDio() {
   return dio;
 }
 
-/// 小公交沿用地图的公开直连协议，不共享账号或校园 VPN。
+/// 小公交沿用地图的公开直连协议，不共享账号或校园 VPN，仅共享直连公网传输连接池。
 Dio createShuttleDio() => Dio(
   BaseOptions(
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 12),
   ),
-);
+)..httpClientAdapter = CoreHttpPools.directPublic.acquire();

@@ -86,10 +86,12 @@ class VpnDraining extends VpnState {
 }
 
 /// 所有校园客户端共享的 VPN 有限状态机；业务请求始终可立即单飞重建。
-class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
+class VpnGateway
+    implements VpnRecoverableConnector, VpnBoundConnector, VpnSessionSource {
   VpnGateway({
     VpnNative? native,
     VpnAuth? auth,
+    this._campusNetworkDetector,
     this.startTimeout = const Duration(seconds: 60),
     this.controlTimeout = const Duration(seconds: 3),
     this.failureBackoffBase = const Duration(seconds: 2),
@@ -104,8 +106,18 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   }
   static final instance = VpnGateway();
   static CampusNetworkDetector? campusNetworkDetector;
+
+  /// 校内直连命中时由 [prepare] 返回的占位会话，不对应任何真实代理端口。
+  static final _directPlaceholder = VpnSession(
+    engineId: 0,
+    proxyPort: 0,
+    establishedAt: DateTime.fromMillisecondsSinceEpoch(0),
+    generation: 0,
+  );
+
   final VpnNative _native;
   final VpnAuth _auth;
+  final CampusNetworkDetector? _campusNetworkDetector;
   final Duration startTimeout;
   final Duration controlTimeout;
   final Duration failureBackoffBase;
@@ -150,6 +162,29 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   bool _foreground = true;
   Future<void>? _probePending;
   int? _probeEngine;
+  int _activeVpnRequests = 0;
+  int? _pendingDirectStopEngineId;
+
+  /// 当前活跃的在途 VPN 请求数，用于防止校内切直连时硬杀其他模块的在途请求。
+  int get activeVpnRequests => _activeVpnRequests;
+
+  /// 登记一条进入 VPN 通道的在途请求，必须与 [endVpnRequest] 成对调用。
+  void beginVpnRequest() {
+    _activeVpnRequests++;
+    _pendingDirectStopEngineId = null;
+  }
+
+  /// 结束一条在途 VPN 请求；若此前延迟了空闲隧道释放且仍命中原引擎，则在归零后补停。
+  void endVpnRequest() {
+    if (_activeVpnRequests > 0) _activeVpnRequests--;
+    if (_activeVpnRequests == 0) {
+      final pendingId = _pendingDirectStopEngineId;
+      if (pendingId != null) {
+        _pendingDirectStopEngineId = null;
+        unawaited(stopForDirect(expectedEngineId: pendingId));
+      }
+    }
+  }
 
   Future<T> _enqueue<T>(FutureOr<T> Function() operation) {
     final result = _coordinator.then((_) => operation());
@@ -160,13 +195,25 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
     return result;
   }
 
+  /// 仅校验是否已绑定统一门户，供校内直连路径保持与 VPN 一致的未绑定拦截。
   @override
-  Future<VpnSession> prepare() => ensureReady();
+  Future<void> ensureBound() => _auth.ensureBound();
+
+  @override
+  Future<VpnSession> prepare() async {
+    final detector = _campusNetworkDetector ?? campusNetworkDetector;
+    if (detector != null && await detector() == CampusNetworkState.onCampus) {
+      await ensureBound();
+      return readySession ?? _directPlaceholder;
+    }
+    return ensureReady();
+  }
 
   /// 同一启动共享结果，后台退避不会阻挡用户或业务主动请求。
   @override
   Future<VpnSession> ensureReady({bool userInitiated = true}) async {
     final wait = await _enqueue(() async {
+      _pendingDirectStopEngineId = null;
       if (_state case VpnReady(:final session)) {
         return _SessionWait(Future.value(session));
       }
@@ -340,6 +387,7 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   Future<void> invalidate(int engineId, {String reason = 'transport_failed'}) =>
       _enqueue(() async {
         if (sessionId != engineId) return;
+        _pendingDirectStopEngineId = null;
         _state = const VpnDisconnected();
         vpnLog(
           'tunnel.invalidated',
@@ -375,6 +423,7 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
     switch (event['event']) {
       case 'draining':
         if (_state case VpnReady(:final session)) {
+          _pendingDirectStopEngineId = null;
           _state = VpnDraining(session);
           _publish(const VpnSessionChange.lost('draining', recoverable: true));
         }
@@ -384,11 +433,13 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
       case 'unhealthy':
         // 原生已启动受控 DNS 探活，由 healthy/exited 决定恢复或退出。
         if (probingAfterStall) return;
+        _pendingDirectStopEngineId = null;
         _state = const VpnDisconnected();
         _publish(const VpnSessionChange.lost('unhealthy', recoverable: true));
         await _stop(id);
         _scheduleBackground();
       case 'exited':
+        _pendingDirectStopEngineId = null;
         _state = const VpnDisconnected();
         _publish(const VpnSessionChange.lost('exited', recoverable: true));
         await _stop(id);
@@ -448,20 +499,19 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   }
 
   /// 回前台仅探活已有隧道；inactive 不应调用本方法暂停后台行为。
-  Future<void> setForeground(bool foreground) =>
-      _enqueue(() {
-        final resumed = foreground && !_foreground;
-        _foreground = foreground;
-        if (!foreground) _backgroundRetry?.cancel();
-        if (resumed && _state is VpnDisconnected) {
-          // 后台期间退出的隧道不会自动重建，回前台时通知仍在使用代理的 WebView。
-          _publish(
-            const VpnSessionChange.lost('foreground', recoverable: true),
-          );
-        }
-      }).then((_) async {
-        if (foreground && _state is VpnReady) await checkHealth();
-      });
+  Future<void> setForeground(bool foreground) {
+    final resumed = foreground && !_foreground;
+    _foreground = foreground;
+    return _enqueue(() {
+      if (!foreground) _backgroundRetry?.cancel();
+      if (resumed && _state is VpnDisconnected) {
+        // 后台期间退出的隧道不会自动重建，回前台时通知仍在使用代理的 WebView。
+        _publish(const VpnSessionChange.lost('foreground', recoverable: true));
+      }
+    }).then((_) async {
+      if (foreground && _state is VpnReady) await checkHealth();
+    });
+  }
 
   /// 轻量 DNS 探活最多两秒，同一引擎的并发检查共享任务。
   Future<void> checkHealth() async {
@@ -507,6 +557,39 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   Future<ConnectionTask<Socket>> connect(Uri uri) async =>
       connectVpnProxy(await ensureReady(), uri);
 
+  /// 切回校内直连后主动释放不再需要的空闲 VPN 隧道以省电省内存。
+  ///
+  /// 仅在当前处于 [VpnReady]、命中 [expectedEngineId]（若指定）且无活跃在途 VPN
+  /// 请求时才停止隧道；绝不取消正在建立的新会话，也不打断其他模块的在途 VPN 请求。
+  /// 不记录不可恢复停止原因，也不清空控制器 Cookie，便于离开校园网后无缝恢复。
+  Future<void> stopForDirect({int? expectedEngineId}) => _enqueue(() async {
+    final current = _state;
+    if (current is! VpnReady) return;
+    final id = current.session.engineId;
+    if (expectedEngineId != null && id != expectedEngineId) return;
+    if (_activeVpnRequests > 0) {
+      _pendingDirectStopEngineId = id;
+      vpnLog(
+        'tunnel.stop_for_direct_deferred',
+        fields: {
+          'vpn_session_id': id,
+          'active_vpn_requests': _activeVpnRequests,
+        },
+      );
+      return;
+    }
+    _pendingDirectStopEngineId = null;
+    _backgroundRetry?.cancel();
+    _epoch++;
+    _earlyTerminalEvents.clear();
+    _state = const VpnDisconnected();
+    _failures = 0;
+    _backgroundAfter = null;
+    vpnLog('tunnel.stopped_for_direct', fields: {'vpn_session_id': id});
+    _publish(const VpnSessionChange.lost('direct_network', recoverable: true));
+    await _stop(id);
+  });
+
   /// 断网立即取消共享启动并停旧引擎，保留账号和 Cookie。
   Future<void> disconnected() => _reset(clearBackoff: false);
 
@@ -514,6 +597,7 @@ class VpnGateway implements VpnRecoverableConnector, VpnSessionSource {
   Future<void> reset() => _reset(clearBackoff: true);
   Future<void> _reset({required bool clearBackoff}) => _enqueue(() async {
     _epoch++;
+    _pendingDirectStopEngineId = null;
     _backgroundRetry?.cancel();
     final id = sessionId;
     final attempt = _attempt;

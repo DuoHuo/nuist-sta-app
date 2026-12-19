@@ -290,6 +290,9 @@ class SessionExecutor {
               session = await establish(result);
             }
             check();
+            // 关键业务会话建立完成后立即落盘，避免进程被系统强杀丢失新 Cookie。
+            await cookieStore.flushPending();
+            check();
             final revision = (_revisions[spec.id] ?? 0) + 1;
             _revisions[spec.id] = revision;
             final entry = SessionEntry<S>(

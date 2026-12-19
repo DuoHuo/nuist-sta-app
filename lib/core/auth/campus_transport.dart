@@ -9,6 +9,7 @@ import '../config/campus_config.dart';
 import '../network/mock_transport.dart';
 import '../logging/http_diagnostics.dart';
 import '../logging/diagnostic_error.dart';
+import '../network/shared_http_pool.dart';
 import '../network/vpn_dio.dart';
 import '../network/vpn_http_adapter.dart';
 import '../network/vpn_log.dart';
@@ -100,7 +101,7 @@ class AiaTrustInterceptor extends Interceptor {
   final Set<String> prepareHosts;
   void _reset() {
     final adapter = unwrapHttpDiagnostics(dio.httpClientAdapter);
-    if (adapter is VpnHttpClientAdapter) {
+    if (adapter is ResettableHttpClientAdapter) {
       adapter.resetClients();
     } else if (adapter is IOHttpClientAdapter) {
       adapter.close(force: true);
@@ -118,7 +119,8 @@ class AiaTrustInterceptor extends Interceptor {
   ) async {
     try {
       final adapter = unwrapHttpDiagnostics(dio.httpClientAdapter);
-      if (adapter is IOHttpClientAdapter || adapter is VpnHttpClientAdapter) {
+      if (adapter is IOHttpClientAdapter ||
+          adapter is ResettableHttpClientAdapter) {
         final previous = trust.context;
         await trust.preload();
         var repaired = false;
@@ -311,6 +313,9 @@ class CampusTransport {
           forceVpn: forceVpn,
           securityContextProvider: () => this.trust.context,
           onBadCertificate: this.trust.onBadCertificate,
+          sharedPool: identical(this.trust, AiaTrust.shared)
+              ? CoreHttpPools.campusVpnTrusted
+              : null,
         );
     if (installInterceptors) {
       if (kDebugMode &&

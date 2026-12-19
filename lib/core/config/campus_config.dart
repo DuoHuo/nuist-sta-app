@@ -27,6 +27,8 @@ const String _shuttlePageUrlHex =
 const String _shuttleApiHostHex = '34372e39362e31362e3233';
 // 体测成绩查询系统主机（校内 IP，HTTP）
 const String _physicalTestHostHex = '3230322e3139352e3232382e323034';
+// 校内直连网络探针主机（校内内网 IP，HTTP）
+const String _campusProbeHostHex = '31302e3235352e3235352e3136';
 
 // 通行密钥导出用的内置 AES 密钥（16 个 ASCII 字符）
 const String _passkeyExportKeyHex = '4855575173365856766c72736b41577a';
@@ -59,6 +61,9 @@ abstract final class CampusHosts {
 
   /// 体测成绩查询系统主机，只能经校园网访问，仅提供 HTTP。
   static final physicalTest = _decodeHex(_physicalTestHostHex);
+
+  /// 校内直连网络探针主机，仅提供 HTTP，用于判断当前是否位于校园网内。
+  static final campusProbe = _decodeHex(_campusProbeHostHex);
   static final authserver = 'authserver.$kCampusRootDomain';
   static final jwxt = 'jwxt.$kCampusRootDomain';
   static final icard = 'icard.$kCampusRootDomain';

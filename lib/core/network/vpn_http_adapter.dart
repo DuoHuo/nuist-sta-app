@@ -5,10 +5,14 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../auth/portal_exceptions.dart';
+import 'shared_http_pool.dart';
 import 'vpn_gateway.dart';
 import 'vpn_log.dart';
+
+export 'shared_http_pool.dart' show DirectPoolResettable;
 
 /// 单次请求是否必须经过校园 VPN；只用于本地选路，不会发送给服务器。
 const forceVpnKey = 'forceVpn';
@@ -23,6 +27,12 @@ typedef CampusNetworkDetector = Future<CampusNetworkState> Function();
 abstract interface class VpnConnector {
   /// 域名应在隧道内解析，HTTPS 仍由调用方对原始主机进行 TLS 校验。
   Future<ConnectionTask<Socket>> connect(Uri uri);
+}
+
+/// 要求在校内直连路径也校验门户绑定状态的连接器。
+abstract interface class VpnBoundConnector implements VpnConnector {
+  /// 校验当前是否已绑定统一门户；未绑定时抛出 [PortalCredentialError]。
+  Future<void> ensureBound();
 }
 
 /// 共享隧道的标识，用于作废仍引用旧隧道的 HTTP 连接池。
@@ -227,20 +237,13 @@ class _ConnectedProxySocket extends Stream<Uint8List> implements Socket {
   InternetAddress get remoteAddress => socket.remoteAddress;
 }
 
-/// 查询请求允许重放一次，写入失败只作废隧道并保留异常原因。
+/// 默认幂等重放一次，仅显式标记 `idempotent: false` 的请求不重放。
 class VpnIdempotentRetryInterceptor extends Interceptor {
   VpnIdempotentRetryInterceptor(this.dio, this.adapter);
   final Dio dio;
   final VpnHttpClientAdapter adapter;
-  static bool isIdempotent(RequestOptions options) {
-    if (options.extra['idempotent'] == false) return false;
-    return const {
-          'GET',
-          'HEAD',
-          'OPTIONS',
-        }.contains(options.method.toUpperCase()) ||
-        options.extra['idempotent'] == true;
-  }
+  static bool isIdempotent(RequestOptions options) =>
+      options.extra['idempotent'] != false;
 
   static bool retryable(DioException error) =>
       error.type != DioExceptionType.cancel &&
@@ -256,23 +259,70 @@ class VpnIdempotentRetryInterceptor extends Interceptor {
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) async {
     final options = err.requestOptions;
-    if (options.extra['vpnDio.usedVpn'] != true ||
+    final usedVpn = options.extra['vpnDio.usedVpn'];
+    if (usedVpn is! bool ||
         options.cancelToken?.isCancelled == true ||
         !retryable(err)) {
       handler.next(err);
       return;
+    }
+    if (!usedVpn) {
+      // Wi-Fi 刚切移动数据时系统事件可能滞后几十毫秒：
+      // 仅作废探针缓存并关闭当前适配器的旧直连连接池，不误伤同进程其他并发直连请求；
+      // 幂等请求重新选路切 VPN 安全重放一次。
+      adapter.invalidateCampusNetwork(
+        reason: 'direct_transport_failed',
+        discardPools: false,
+      );
+      final directGeneration = options.extra['vpnDio.directGeneration'];
+      adapter._discardDirectPoolOnFailure(
+        expectedGeneration: directGeneration is int ? directGeneration : null,
+      );
+      if (!isIdempotent(options) ||
+          options.extra['_vpnReplayed'] == true ||
+          options.data is Stream) {
+        handler.next(err);
+        return;
+      }
+      options.extra['_vpnReplayed'] = true;
+      try {
+        if (options.cancelToken?.isCancelled == true) {
+          throw options.cancelToken!.cancelError!;
+        }
+        if (options.data is FormData) {
+          options.data = (options.data as FormData).clone();
+        }
+        final response = await dio.fetch<dynamic>(options);
+        handler.resolve(response);
+        return;
+      } catch (failure, stack) {
+        handler.next(
+          failure is DioException
+              ? failure
+              : DioException(
+                  requestOptions: options,
+                  error: failure,
+                  stackTrace: stack,
+                ),
+        );
+        return;
+      }
     }
     final failedId = options.extra['vpnDio.engineId'];
     adapter.discardVpnPool(failedId is int ? failedId : null);
     try {
       if (adapter.connector case final VpnRecoverableConnector connector) {
         if (failedId is int) await connector.invalidate(failedId);
-        if (isIdempotent(options) && options.extra['_vpnReplayed'] != true) {
+        if (isIdempotent(options) &&
+            options.extra['_vpnReplayed'] != true &&
+            options.data is! Stream) {
           options.extra['_vpnReplayed'] = true;
           if (options.cancelToken?.isCancelled == true) {
             throw options.cancelToken!.cancelError!;
           }
-          final preparing = connector.prepare();
+          final preparing = connector is VpnGateway
+              ? connector.ensureReady()
+              : connector.prepare();
           final cancelled = options.cancelToken?.whenCancel.then<VpnSession>(
             (error) => throw error,
           );
@@ -320,7 +370,11 @@ class VpnIdempotentRetryInterceptor extends Interceptor {
 }
 
 /// Dio 的校园网络适配器，分别持有直连与 VPN 的 HTTP 连接池。
-class VpnHttpClientAdapter implements HttpClientAdapter {
+///
+/// 传入共享 [sharedPool] 时，仅共享底层直连与 VPN 传输连接池，保留各业务独立的
+/// [Dio]、拦截器、CookieJar 与关闭生命周期；关闭单个适配器不会误杀其他共享业务。
+class VpnHttpClientAdapter
+    implements ResettableHttpClientAdapter, DirectPoolResettable {
   VpnHttpClientAdapter({
     required this.connector,
     this.detectCampusNetwork,
@@ -328,8 +382,13 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
     this.securityContext,
     this.securityContextProvider,
     this.onBadCertificate,
+    this._onInvalidateCampusNetwork,
     HttpClient Function()? createHttpClient,
-  }) : _createHttpClient = createHttpClient ?? HttpClient.new;
+    SharedVpnTransportPool? sharedPool,
+  }) : _createHttpClient = createHttpClient ?? HttpClient.new,
+       _pool = sharedPool ?? SharedVpnTransportPool(owned: true) {
+    _pool.acquire();
+  }
 
   final VpnConnector connector;
   final CampusNetworkDetector? detectCampusNetwork;
@@ -339,29 +398,65 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
   /// 证书缓存到期重建时取得最新上下文，不捕获过期对象。
   final SecurityContext Function()? securityContextProvider;
   final bool Function(X509Certificate, String, int)? onBadCertificate;
+  final void Function({String reason, bool discardPools})?
+  _onInvalidateCampusNetwork;
   final HttpClient Function() _createHttpClient;
-  IOHttpClientAdapter? _direct;
-  IOHttpClientAdapter? _vpn;
+  final SharedVpnTransportPool _pool;
   bool _closed = false;
-  int? _vpnSessionId;
-  int? _vpnGeneration;
-  bool _sessionKnown = false;
+
+  /// 供网络探针挂载的底层直连连接池目标。
+  ///
+  /// 共享池场景下返回底层常驻池，避免短生命周期业务适配器关闭并被回收后脱离探针管辖；
+  /// 私有池场景下随当前适配器独占释放。
+  DirectPoolResettable get directPoolTarget => _pool;
+
+  /// 底层直连/VPN 传输池，仅供测试校验共享关系与关闭语义。
+  @visibleForTesting
+  SharedVpnTransportPool get pool => _pool;
 
   /// 仅关闭仍引用失败引擎的连接池，迟到请求不得关闭新池。
-  void discardVpnPool(int? engineId) {
-    if (engineId == null || _vpnSessionId != engineId) return;
-    _vpn?.close(force: true);
-    _vpn = null;
+  void discardVpnPool(int? engineId) => _pool.discardVpnPool(engineId);
+
+  /// 关闭旧直连连接池，保留适配器与 VPN 池。
+  ///
+  /// 真实切网或私有池调用默认 `force: true` 立即中断半开连接；
+  /// 单请求直连失败时对共享池传 `force: false` 优雅摘除，避免误杀并发直连请求。
+  @override
+  void discardDirectPool({bool force = true}) {
+    if (_closed && !_pool.owned) return;
+    _pool.discardDirectPool(force: force);
+  }
+
+  /// 单次直连传输失败时按请求所属直连代次摘除旧直连连接池。
+  ///
+  /// 共享池采用优雅关闭（`force: false`）并校验 [expectedGeneration]，既不强杀并发直连请求，
+  /// 也不误伤并发重建的新直连池，且使 `_fetch` 与重试拦截器的二次调用自然幂等。
+  void _discardDirectPoolOnFailure({required int? expectedGeneration}) {
+    if (expectedGeneration == null) return;
+    if (_closed && !_pool.owned) return;
+    _pool.discardDirectPool(
+      force: _pool.owned,
+      expectedGeneration: expectedGeneration,
+    );
+  }
+
+  /// 直连传输失败时通知探针立即作废当前世代缓存；默认仅由当前适配器清理自身直连池。
+  void invalidateCampusNetwork({
+    String reason = 'direct_transport_failed',
+    bool discardPools = false,
+  }) {
+    _onInvalidateCampusNetwork?.call(
+      reason: reason,
+      discardPools: discardPools,
+    );
   }
 
   /// 证书上下文更新后关闭旧连接池，保留适配器和选路配置。
-  void resetClients() {
-    vpnLog('clients.reset');
-    _direct?.close(force: true);
-    _vpn?.close(force: true);
-    _direct = null;
-    _vpn = null;
-  }
+  ///
+  /// 共享池采用优雅关闭（`force: false`），避免强杀同池其他并发业务的在途请求；
+  /// 私有池仍立即强制关闭（`force: true`）。
+  @override
+  void resetClients() => _pool.resetClients(force: _pool.owned);
 
   /// 创建使用指定出口的短期客户端，供证书补链等附属请求使用。
   HttpClient createRoutedClient({required bool useVpn, VpnSession? session}) {
@@ -375,15 +470,16 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
   }
 
   /// TLS 预补链沿用与普通请求相同的选路策略，不试探业务接口。
-  Future<HttpClient> createPreparationClient() async =>
-      createRoutedClient(useVpn: forceVpn || await _selectRoute());
-
-  IOHttpClientAdapter _adapter(bool vpn, {VpnSession? session}) {
-    if (!vpn) {
-      return _direct ??= IOHttpClientAdapter(
-        createHttpClient: _createHttpClient,
-      );
+  Future<HttpClient> createPreparationClient() async {
+    final useVpn = forceVpn || await _selectRoute();
+    if (!useVpn && connector is VpnBoundConnector) {
+      await (connector as VpnBoundConnector).ensureBound();
     }
+    return createRoutedClient(useVpn: useVpn);
+  }
+
+  IOHttpClientAdapter _vpnAdapter({VpnSession? session}) {
+    final currentContext = securityContextProvider?.call() ?? securityContext;
     final engineId =
         session?.engineId ??
         (connector is VpnPreparedConnector
@@ -392,27 +488,12 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
             ? (connector as VpnSessionConnector).sessionId
             : null);
     final boundSession = connector is VpnGateway ? session : null;
-    if (session != null &&
-        _vpnGeneration != null &&
-        session.generation < _vpnGeneration!) {
-      return IOHttpClientAdapter(
-        createHttpClient: () =>
-            createRoutedClient(useVpn: true, session: boundSession),
-      );
-    }
-    if (engineId != null) {
-      if (_sessionKnown && _vpnSessionId != engineId) {
-        vpnLog('clients.session_changed');
-        _vpn?.close();
-        _vpn = null;
-      }
-      _sessionKnown = true;
-      _vpnSessionId = engineId;
-      if (session != null) _vpnGeneration = session.generation;
-    }
-    return _vpn ??= IOHttpClientAdapter(
-      createHttpClient: () =>
+    return _pool.vpnAdapter(
+      createVpnClient: () =>
           createRoutedClient(useVpn: true, session: boundSession),
+      engineId: engineId,
+      generation: session?.generation,
+      securityContext: currentContext,
     );
   }
 
@@ -482,10 +563,21 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
   ) async {
     var useVpn = false;
     var cancelled = false;
+    int? directGeneration;
     VpnSession? session;
+    VpnGateway? trackedGateway;
+    var streamOwnsTracking = false;
+    void releaseVpnRequest() {
+      final gateway = trackedGateway;
+      if (gateway == null) return;
+      trackedGateway = null;
+      gateway.endVpnRequest();
+    }
+
     try {
       options.extra.remove('vpnDio.engineId');
       options.extra.remove('vpnDio.usedVpn');
+      options.extra.remove('vpnDio.directGeneration');
       log?.route = '选路中';
       if (_closed) throw StateError('VPN 客户端已关闭');
       if (!['http', 'https'].contains(options.uri.scheme)) {
@@ -498,10 +590,12 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
       final aborted = Completer<bool>();
       if (cancelFuture != null) {
         unawaited(
-          cancelFuture.then((_) {
-            cancelled = true;
-            if (!aborted.isCompleted) aborted.complete(true);
-          }),
+          cancelFuture
+              .whenComplete(() {
+                cancelled = true;
+                if (!aborted.isCompleted) aborted.complete(true);
+              })
+              .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
         );
       }
       final mustUseVpn = override as bool? ?? forceVpn;
@@ -520,14 +614,55 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
         );
       }
       if (_closed) throw StateError('VPN 客户端已关闭');
-      // 同一次尝试只选路一次，重放仍使用校园 VPN。
-      options.extra['vpnDio.usedVpn'] = useVpn;
       log?.route = useVpn ? (mustUseVpn ? 'VPN（强制）' : 'VPN') : '直连';
+      if (!useVpn && connector is VpnBoundConnector) {
+        final bound = (connector as VpnBoundConnector).ensureBound();
+        await Future.any<void>([
+          bound,
+          aborted.future.then<void>(
+            (_) => throw DioException.requestCancelled(
+              requestOptions: options,
+              reason: '请求已取消',
+            ),
+          ),
+        ]).timeout(
+          options.connectTimeout ?? const Duration(seconds: 10),
+          onTimeout: () => throw DioException.connectionTimeout(
+            requestOptions: options,
+            timeout: options.connectTimeout ?? const Duration(seconds: 10),
+          ),
+        );
+        if (cancelled) {
+          throw DioException.requestCancelled(
+            requestOptions: options,
+            reason: '请求已取消',
+          );
+        }
+        if (_closed) throw StateError('VPN 客户端已关闭');
+      }
+      // 同一次尝试只选路一次，重放时按最新探测重新选路。
+      options.extra['vpnDio.usedVpn'] = useVpn;
+      if (useVpn && connector is VpnGateway) {
+        final gateway = connector as VpnGateway;
+        gateway.beginVpnRequest();
+        trackedGateway = gateway;
+      }
       if (useVpn && connector is VpnPreparedConnector) {
         final prepared = connector as VpnPreparedConnector;
+        Future<VpnSession> prepareSession() async {
+          if (mustUseVpn && prepared is VpnGateway) {
+            return prepared.ensureReady();
+          }
+          final locked = await prepared.prepare();
+          if (locked.engineId <= 0 && prepared is VpnGateway) {
+            return prepared.ensureReady();
+          }
+          return locked;
+        }
+
         session =
             await Future.any<VpnSession>([
-              prepared.prepare(),
+              prepareSession(),
               aborted.future.then<VpnSession>(
                 (_) => throw DioException.requestCancelled(
                   requestOptions: options,
@@ -559,16 +694,79 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
       } else {
         options.extra.remove('vpnDio.engineId');
       }
-      final response = await _adapter(
-        useVpn,
-        session: session,
-      ).fetch(options, requestStream, cancelFuture);
+      final IOHttpClientAdapter targetAdapter;
+      if (!useVpn) {
+        final currentContext =
+            securityContextProvider?.call() ?? securityContext;
+        final direct = _pool.acquireDirectAdapter(
+          _createHttpClient,
+          securityContext: currentContext,
+        );
+        directGeneration = direct.generation;
+        options.extra['vpnDio.directGeneration'] = directGeneration;
+        targetAdapter = direct.adapter;
+      } else {
+        targetAdapter = _vpnAdapter(session: session);
+      }
+      final response = await targetAdapter.fetch(
+        options,
+        requestStream,
+        cancelFuture,
+      );
+      if (cancelled) {
+        _discardResponseStream(response.stream);
+        throw DioException.requestCancelled(
+          requestOptions: options,
+          reason: '请求已取消',
+        );
+      }
       if (log?.managedByInterceptor == false) {
         log?.complete(
           response.statusCode,
           options.uri,
           response.headers[HttpHeaders.locationHeader]?.firstOrNull,
         );
+      }
+      if (trackedGateway != null) {
+        final sourceStream = response.stream;
+        var streamListened = false;
+        var sourceDiscarded = false;
+        void discardUnlistenedSource() {
+          if (streamListened || sourceDiscarded) return;
+          sourceDiscarded = true;
+          _discardResponseStream(sourceStream);
+        }
+
+        final wrapped = ResponseBody(
+          _trackResponseStream(
+            sourceStream,
+            onListened: () => streamListened = true,
+            onComplete: releaseVpnRequest,
+          ),
+          response.statusCode,
+          statusMessage: response.statusMessage,
+          isRedirect: response.isRedirect,
+          redirects: response.redirects,
+          headers: response.headers,
+          onClose: () {
+            releaseVpnRequest();
+            discardUnlistenedSource();
+          },
+        )..extra = response.extra;
+        streamOwnsTracking = true;
+        if (cancelFuture != null) {
+          unawaited(
+            cancelFuture
+                .whenComplete(() {
+                  if (!streamListened) {
+                    releaseVpnRequest();
+                    discardUnlistenedSource();
+                  }
+                })
+                .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+          );
+        }
+        return wrapped;
       }
       return response;
     } catch (error) {
@@ -581,14 +779,66 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
       final failure = error is DioException
           ? error
           : DioException(requestOptions: options, error: error);
-      if (useVpn &&
-          !cancelled &&
-          VpnIdempotentRetryInterceptor.retryable(failure)) {
-        final id = options.extra['vpnDio.engineId'];
-        discardVpnPool(id is int ? id : null);
+      if (!cancelled && VpnIdempotentRetryInterceptor.retryable(failure)) {
+        if (useVpn) {
+          final id = options.extra['vpnDio.engineId'];
+          discardVpnPool(id is int ? id : null);
+        } else if (options.extra['vpnDio.usedVpn'] == false) {
+          _discardDirectPoolOnFailure(expectedGeneration: directGeneration);
+        }
       }
       rethrow;
+    } finally {
+      if (!streamOwnsTracking) {
+        releaseVpnRequest();
+      }
     }
+  }
+
+  static void _discardResponseStream(Stream<Uint8List> source) {
+    try {
+      unawaited(
+        source
+            .listen((_) {}, onError: (Object _, StackTrace _) {})
+            .cancel()
+            .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+      );
+    } catch (_) {}
+  }
+
+  static Stream<Uint8List> _trackResponseStream(
+    Stream<Uint8List> source, {
+    required void Function() onListened,
+    required void Function() onComplete,
+  }) {
+    late StreamController<Uint8List> controller;
+    StreamSubscription<Uint8List>? subscription;
+    controller = StreamController<Uint8List>(
+      onListen: () {
+        onListened();
+        try {
+          subscription = source.listen(
+            controller.add,
+            onError: controller.addError,
+            onDone: () {
+              onComplete();
+              unawaited(controller.close());
+            },
+            cancelOnError: false,
+          );
+        } catch (_) {
+          onComplete();
+          rethrow;
+        }
+      },
+      onPause: () => subscription?.pause(),
+      onResume: () => subscription?.resume(),
+      onCancel: () {
+        onComplete();
+        return subscription?.cancel();
+      },
+    );
+    return controller.stream;
   }
 
   Future<bool> _selectRoute() async {
@@ -599,8 +849,8 @@ class VpnHttpClientAdapter implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {
+    if (_closed) return;
     _closed = true;
-    _direct?.close(force: force);
-    _vpn?.close(force: force);
+    _pool.release(force: force);
   }
 }

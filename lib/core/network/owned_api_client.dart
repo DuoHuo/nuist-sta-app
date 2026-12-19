@@ -6,6 +6,7 @@ import 'mock_transport.dart';
 import '../logging/app_log.dart';
 import '../logging/http_diagnostics.dart';
 import 'client_metadata.dart';
+import 'shared_http_pool.dart';
 
 final _ownedOrigin = Uri.parse(kApiBase);
 
@@ -24,8 +25,10 @@ bool get providesWakeupExample =>
 
 /// 创建自有服务专用客户端，不复用门户会话。
 ///
-/// 调用者负责关闭所创建的客户端。统一追加元数据，不清理调用方的其他请求头。
-/// 初始请求只允许访问自有服务。模拟模式在加载元数据与采集请求正文前接管。
+/// 各业务保留独立的 [Dio]、超时、拦截器与诊断边界，底层通过 [CoreHttpPools.ownedApi]
+/// 共享传输连接池；调用者仍需关闭所创建的客户端（关闭仅解绑自身句柄，不影响其他业务）。
+/// 统一追加元数据，不清理调用方的其他请求头。初始请求只允许访问自有服务。
+/// 模拟模式在加载元数据与采集请求正文前接管。
 Dio createOwnedApiDio({
   BaseOptions? options,
   Future<ClientMetadata> Function()? metadataProvider,
@@ -36,7 +39,7 @@ Dio createOwnedApiDio({
           connectTimeout: const Duration(seconds: 10),
           receiveTimeout: const Duration(seconds: 10),
         ),
-  );
+  )..httpClientAdapter = CoreHttpPools.ownedApi.acquire();
   final load = metadataProvider ?? ClientMetadataProvider.instance.get;
   final log = AppLog.logger('community.network');
   dio.interceptors.add(
