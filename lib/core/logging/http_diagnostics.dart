@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -13,248 +12,265 @@ import 'diagnostic_error.dart';
 import 'diagnostic_redactor.dart';
 import 'diagnostic_worker.dart';
 
-int _nextSpoolId = 0;
+/// HTTP 诊断正文采集策略。
+enum HttpBodyCapturePolicy {
+  /// 默认策略：业务文本与结构化正文完整脱敏留存；明确属于二进制媒体/静态资源的响应
+  /// 自动采用 metadataOnly 并标明原因，避免图片/瓦片/字体/3D 模型拖慢业务流。
+  auto,
 
-// 大正文旁路写入本机临时密文，避免完整字节与 base64 长期占住 UI 堆。
+  /// 强制完整采集所有请求与响应正文（即使 Content-Type 为二进制媒体）。
+  full,
+
+  /// 仅采集元数据（状态、头、Content-Type、字节长度），不采集正文内容，
+  /// 并在诊断记录与导出中显式标出 complete: false 与省略原因。
+  metadataOnly,
+}
+
+const _defaultMaxPerBodyBufferBytes = 2 * 1024 * 1024;
+const _defaultMaxGlobalBufferBytes = 4 * 1024 * 1024;
+int _globalBufferedBytes = 0;
+
+/// 仅测试中覆盖单正文内存缓冲预算，用于模拟单请求过载。
+@visibleForTesting
+int? diagnosticMaxPerBodyBufferBytesForTesting;
+
+/// 仅测试中覆盖全局内存缓冲池预算，用于模拟并发过载。
+@visibleForTesting
+int? diagnosticMaxGlobalBufferBytesForTesting;
+
+/// 仅测试中观察全局内存缓冲池当前占用字节数，校验释放无泄漏。
+@visibleForTesting
+int get diagnosticCurrentGlobalBufferBytesForTesting => _globalBufferedBytes;
+
+const _mediaFileExtensions = {
+  '.pbf',
+  '.mvt',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.avif',
+  '.ico',
+  '.bmp',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.otf',
+  '.glb',
+  '.gltf',
+  '.mp4',
+  '.webm',
+  '.mp3',
+  '.m4a',
+  '.ogg',
+  '.wav',
+  '.pdf',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+  '.ppt',
+  '.pptx',
+};
+
+const _binaryMediaMimeTypes = {
+  'application/vnd.mapbox-vector-tile',
+  'application/x-protobuf',
+  'application/protobuf',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.ms-excel',
+  'application/vnd.ms-powerpoint',
+  'application/font-woff',
+  'application/font-woff2',
+  'application/vnd.ms-fontobject',
+  'application/x-font-ttf',
+  'application/x-font-opentype',
+};
+
+String? _responseHeaderValue(Map<String, List<String>> headers, String name) {
+  final direct = headers[name];
+  if (direct != null) return direct.firstOrNull;
+  final target = name.toLowerCase();
+  for (final entry in headers.entries) {
+    if (entry.key.toLowerCase() == target) return entry.value.firstOrNull;
+  }
+  return null;
+}
+
+String? _autoMetadataOnlyReason(
+  String? contentType,
+  Uri target, {
+  int? status,
+}) {
+  final mime = contentType?.split(';').first.trim().toLowerCase() ?? '';
+  if (mime.isNotEmpty) {
+    if ((mime.startsWith('image/') && mime != 'image/svg+xml') ||
+        mime.startsWith('audio/') ||
+        mime.startsWith('video/') ||
+        mime.startsWith('font/') ||
+        mime.startsWith('model/') ||
+        mime.startsWith('application/vnd.openxmlformats-officedocument.') ||
+        _binaryMediaMimeTypes.contains(mime)) {
+      return 'binary_media_asset';
+    }
+  }
+  // 4xx/5xx 故障响应若 Content-Type 非明确媒体，一律完整采集以便排障。
+  if (status != null && status >= 400) return null;
+  if (mime.isEmpty || mime == 'application/octet-stream') {
+    final path = target.path.toLowerCase();
+    for (final ext in _mediaFileExtensions) {
+      if (path.endsWith(ext)) return 'binary_media_asset';
+    }
+  }
+  return null;
+}
+
+// 独立会计租约，供 Finalizer 在未消费流被 GC 回收时归还全局缓冲预算；绝不反向引用采集器。
+class _BodyBufferLease {
+  int reservedBytes = 0;
+}
+
+final Finalizer<_BodyBufferLease> _bodyBufferFinalizer =
+    Finalizer<_BodyBufferLease>((lease) {
+      if (lease.reservedBytes > 0) {
+        _globalBufferedBytes = max(
+          0,
+          _globalBufferedBytes - lease.reservedBytes,
+        );
+        lease.reservedBytes = 0;
+      }
+    });
+
+// 内存有界正文采集器：绝不反向暂停业务流，也避免临时加密写盘的 3× I/O 放大。
 class _BodyCapture {
-  _BodyCapture({this.privateBufferLimit});
+  _BodyCapture({this.privateBufferLimit}) {
+    _bodyBufferFinalizer.attach(this, _lease, detach: _lease);
+  }
 
   static const inlineLimit = 64 * 1024;
-  static const _chunkBytes = 64 * 1024;
-  static const _highWaterBytes = 512 * 1024;
-  static const _lowWaterBytes = 256 * 1024;
 
   final int? privateBufferLimit;
-  final _bytes = BytesBuilder(copy: false);
-  final int _spoolId = ++_nextSpoolId;
-  File? _file;
-  bool _ownsTempDir = false;
-  Uint8List? _key;
-  Uint8List? _iv;
-  bool _spooled = false;
-  bool _spoolOpened = false;
-  bool _spoolClosed = false;
-  bool _openStarted = false;
-  Future<void>? _openFuture;
-  Future<void>? _testHookTail;
-  int _pendingOps = 0;
-  Completer<void>? _idleCompleter;
+  final _BodyBufferLease _lease = _BodyBufferLease();
+  final List<Uint8List> _chunks = <Uint8List>[];
+  final BytesBuilder _privateBytes = BytesBuilder(copy: false);
+  String? _metadataOnlyReason;
+  bool _useAttachment = false;
+  bool _overflowed = false;
+  String? _overflowScope;
+  bool _disposed = false;
   int length = 0;
-  int _written = 0;
-  int _inFlightBytes = 0;
-  Completer<void>? _backpressure;
-  Object? error;
+  int _capturedBytes = 0;
 
-  bool get isSpooled => _spooled;
+  bool get isMetadataOnly => _metadataOnlyReason != null;
+  String? get metadataOnlyReason => _metadataOnlyReason;
+  bool get useAttachment => _useAttachment;
+  bool get isOverflowed => _overflowed;
+  bool get isDisposed => _disposed;
+  String? get overflowScope => _overflowScope;
+  int get capturedBytes => _capturedBytes;
 
-  Future<void> _waitForPendingOps() => _pendingOps == 0
-      ? Future<void>.value()
-      : (_idleCompleter ??= Completer<void>()).future;
-
-  void _finishOp() {
-    _pendingOps--;
-    if (_pendingOps == 0) {
-      final idle = _idleCompleter;
-      if (idle != null && !idle.isCompleted) {
-        _idleCompleter = null;
-        idle.complete();
-      }
-    }
+  void markMetadataOnly(String reason) {
+    _metadataOnlyReason = reason;
+    _releaseBufferedChunks();
   }
 
-  void _releaseBackpressureIfReady() {
-    if (error != null || _inFlightBytes <= _lowWaterBytes) {
-      final waiter = _backpressure;
-      if (waiter != null && !waiter.isCompleted) {
-        _backpressure = null;
-        waiter.complete();
-      }
-    }
-  }
-
-  Future<void>? enqueue(Uint8List bytes) {
+  void enqueue(Uint8List bytes) {
+    if (_disposed) return;
     length += bytes.length;
-    if (error != null) return null;
+    if (bytes.isEmpty) return;
+    if (_metadataOnlyReason != null) return;
     // 需整段遮蔽的原文不进入后台附件；检索请求仅暂存在有上限的内存中。
     if (privateBufferLimit case final limit?) {
       if (length <= limit) {
-        _bytes.add(Uint8List.fromList(bytes));
+        _privateBytes.add(Uint8List.fromList(bytes));
       } else {
-        _bytes.clear();
+        _privateBytes.clear();
       }
-      return null;
+      return;
     }
-    if (!_spooled && _bytes.length + bytes.length <= inlineLimit) {
-      _bytes.add(Uint8List.fromList(bytes));
-      return null;
+    if (_overflowed) return;
+    final perBodyLimit =
+        diagnosticMaxPerBodyBufferBytesForTesting ??
+        _defaultMaxPerBodyBufferBytes;
+    final globalLimit =
+        diagnosticMaxGlobalBufferBytesForTesting ??
+        _defaultMaxGlobalBufferBytes;
+    final perBodyAvail = max(0, perBodyLimit - _capturedBytes);
+    final globalAvail = max(0, globalLimit - _globalBufferedBytes);
+    final avail = min(perBodyAvail, globalAvail);
+    if (bytes.length <= avail) {
+      _chunks.add(Uint8List.fromList(bytes));
+      _capturedBytes += bytes.length;
+      _lease.reservedBytes += bytes.length;
+      _globalBufferedBytes += bytes.length;
+      if (_capturedBytes > inlineLimit) _useAttachment = true;
+      return;
     }
-    Uint8List? initial;
-    if (!_spooled) {
-      _spooled = true;
-      initial = _bytes.takeBytes();
-    }
-    if (initial != null && initial.isNotEmpty) {
-      _enqueueChunks(initial);
-    }
-    if (bytes.isNotEmpty) {
-      _enqueueChunks(bytes);
-    }
-    if (error == null && _inFlightBytes >= _highWaterBytes) {
-      return (_backpressure ??= Completer<void>()).future;
-    }
-    return null;
-  }
-
-  Future<void> _ensureOpen() {
-    if (_openStarted) return _openFuture!;
-    _openStarted = true;
-    final future = () async {
-      final overrideDir = diagnosticSpoolDirectoryForTesting;
-      late final Directory directory;
-      if (overrideDir != null) {
-        directory = overrideDir;
-        _ownsTempDir = false;
-      } else {
-        directory = await Directory.systemTemp.createTemp('nuist-http-body-');
-        _ownsTempDir = true;
-      }
-      final file = File('${directory.path}/body.bin');
-      _file = file;
-      final random = Random.secure();
-      final key = Uint8List.fromList(
-        List.generate(32, (_) => random.nextInt(256)),
-      );
-      final iv = Uint8List.fromList(
-        List.generate(16, (_) => random.nextInt(256)),
-      );
-      _key = key;
-      _iv = iv;
-      await DiagnosticWorker.spoolOpen(
-        _spoolId,
-        file.path,
-        key,
-        iv,
-        failAfterBytes: diagnosticSpoolFailAfterBytesForTesting,
-      );
-      _spoolOpened = true;
-    }();
-    // 防止多个并发或后续等待前就已失败时在根分支产生未捕获异步异常。
-    future.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return _openFuture = future;
-  }
-
-  Future<void> _writePipelinedSlice(
-    Future<void> openFuture,
-    Uint8List slice,
-  ) async {
-    try {
-      await openFuture;
-      if (error != null) return;
-      await DiagnosticWorker.spoolWrite(_spoolId, slice);
-      _written += slice.length;
-    } catch (failure) {
-      error ??= failure;
-    } finally {
-      _inFlightBytes -= slice.length;
-      _releaseBackpressureIfReady();
-      _finishOp();
+    _overflowed = true;
+    _overflowScope = globalAvail < perBodyAvail ? 'global' : 'per_body';
+    if (avail > 0) {
+      _chunks.add(Uint8List.fromList(Uint8List.sublistView(bytes, 0, avail)));
+      _capturedBytes += avail;
+      _lease.reservedBytes += avail;
+      _globalBufferedBytes += avail;
+      if (_capturedBytes > inlineLimit) _useAttachment = true;
     }
   }
 
-  void _enqueueChunks(Uint8List bytes) {
-    final testHook = diagnosticSpoolWriteForTesting;
-    for (var offset = 0; offset < bytes.length; offset += _chunkBytes) {
-      final end = min(offset + _chunkBytes, bytes.length);
-      final slice = Uint8List.fromList(
-        Uint8List.sublistView(bytes, offset, end),
-      );
-      if (testHook != null) {
-        _pendingOps++;
-        final previous = _testHookTail ?? Future<void>.value();
-        late final Future<void> current;
-        current = previous.then((_) async {
-          try {
-            if (error != null) return;
-            await _ensureOpen();
-            await testHook(_written);
-            await DiagnosticWorker.spoolWrite(_spoolId, slice);
-            _written += slice.length;
-          } catch (failure) {
-            error ??= failure;
-          } finally {
-            if (identical(_testHookTail, current)) _testHookTail = null;
-            _finishOp();
-          }
-        });
-        _testHookTail = current;
-      } else {
-        _inFlightBytes += slice.length;
-        _pendingOps++;
-        final openFuture = _ensureOpen();
-        unawaited(_writePipelinedSlice(openFuture, slice));
-      }
-    }
-  }
-
-  Future<DiagnosticBodyFile?> finish(String? contentType, bool complete) async {
-    await _waitForPendingOps();
-    if (_spoolOpened && !_spoolClosed) {
-      _spoolClosed = true;
-      try {
-        await DiagnosticWorker.spoolClose(_spoolId);
-      } catch (failure) {
-        error ??= failure;
-      }
-    }
-    _releaseBackpressureIfReady();
-    if (_file == null) return null;
-    if (error != null && _written == 0 && !_spoolOpened) {
-      return null;
-    }
-    return DiagnosticBodyFile(
-      path: _file!.path,
-      length: _written,
-      complete: complete && error == null,
+  DiagnosticBodyFile? buildAttachmentBody(
+    String? contentType,
+    bool complete, {
+    String? incompleteReason,
+  }) {
+    if (!_useAttachment || _metadataOnlyReason != null) return null;
+    return DiagnosticBodyFile.memory(
+      chunks: List<Uint8List>.of(_chunks),
+      length: _capturedBytes,
+      complete: complete && !_overflowed,
       contentType: contentType,
-      key: _key,
-      iv: _iv,
-      deleteAfterRead: _ownsTempDir,
-      incompleteReason: error == null ? null : 'capture_spool_write_failed',
+      incompleteReason: _overflowed
+          ? 'capture_buffer_overflow'
+          : incompleteReason,
     );
   }
 
-  Uint8List peekBytes() => _bytes.toBytes();
-
-  Future<void> dispose() async {
-    try {
-      await _waitForPendingOps();
-      if (_spoolOpened && !_spoolClosed) {
-        _spoolClosed = true;
-        await DiagnosticWorker.spoolAbort(_spoolId, _file?.path);
-      }
-    } catch (_) {
-    } finally {
-      final waiter = _backpressure;
-      if (waiter != null && !waiter.isCompleted) {
-        _backpressure = null;
-        waiter.complete();
-      }
-      final file = _file;
-      if (file != null) {
-        try {
-          if (await FileSystemEntity.isFile(file.path)) await file.delete();
-          if (_ownsTempDir) await file.parent.delete();
-        } catch (_) {}
-      }
-      _key?.fillRange(0, _key!.length, 0);
-      _bytes.clear();
+  Uint8List peekBytes() {
+    if (privateBufferLimit != null) return _privateBytes.toBytes();
+    if (_chunks.isEmpty) return Uint8List(0);
+    if (_chunks.length == 1) return _chunks.first;
+    final builder = BytesBuilder(copy: false);
+    for (final chunk in _chunks) {
+      builder.add(chunk);
     }
+    return builder.toBytes();
+  }
+
+  void _releaseBufferedChunks() {
+    if (_lease.reservedBytes > 0) {
+      _globalBufferedBytes = max(
+        0,
+        _globalBufferedBytes - _lease.reservedBytes,
+      );
+      _lease.reservedBytes = 0;
+    }
+    _capturedBytes = 0;
+    _useAttachment = false;
+    _chunks.clear();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _releaseBufferedChunks();
+    _privateBytes.clear();
+    _bodyBufferFinalizer.detach(_lease);
   }
 }
 
 final _exchanges = Expando<_HttpExchange>();
 int _requestSequence = 0;
-Future<void>? _finishPipeline;
+final Set<Future<void>> _inFlightFinishes = <Future<void>>{};
 bool _barrierRegistered = false;
 
 void _ensureBarrierRegistered() {
@@ -263,23 +279,14 @@ void _ensureBarrierRegistered() {
   AppLog.registerPendingBarrier(waitForPendingHttpDiagnostics);
 }
 
-/// 等待后台串行诊断管线完成当前已入队的所有 HTTP 交流写入。
-Future<void> waitForPendingHttpDiagnostics() =>
-    _finishPipeline ?? Future<void>.value();
+/// 等待当前所有并发在途的 HTTP 诊断整理与落盘任务完成。
+Future<void> waitForPendingHttpDiagnostics() async {
+  while (_inFlightFinishes.isNotEmpty) {
+    await Future.wait(List<Future<void>>.of(_inFlightFinishes));
+  }
+}
 
-/// 仅测试中模拟已收到正文、但诊断副本的后续写入失败。
-@visibleForTesting
-Future<void> Function(int written)? diagnosticSpoolWriteForTesting;
-
-/// 仅测试中覆盖加密暂存目录，用于模拟 spoolOpen 失败路径。
-@visibleForTesting
-Directory? diagnosticSpoolDirectoryForTesting;
-
-/// 仅测试中在后台 Worker 写入指定字节数后注入真实 spoolWrite 失败。
-@visibleForTesting
-int? diagnosticSpoolFailAfterBytesForTesting;
-
-/// 仅测试中模拟后台落盘前阻塞，验证业务响应交付不被阻塞。
+/// 仅测试中模拟后台落盘前阻塞，验证业务响应交付及并发请求互不阻塞。
 @visibleForTesting
 Future<void> Function()? diagnosticBeforePersistForTesting;
 
@@ -301,17 +308,27 @@ AppLogSpan httpDiagnosticSpan(RequestOptions options) =>
 Map<String, Object?>? httpDiagnosticEvidence(RequestOptions options) =>
     _exchanges[options]?.currentEvidence();
 
-_HttpExchange _exchangeFor(RequestOptions options) {
+_HttpExchange _exchangeFor(
+  RequestOptions options, {
+  HttpBodyCapturePolicy defaultPolicy = HttpBodyCapturePolicy.auto,
+  String? defaultMetadataOnlyReason,
+}) {
   _ensureBarrierRegistered();
   var exchange = _exchanges[options];
   if (exchange == null || exchange.finished) {
-    exchange = _HttpExchange(options);
+    exchange = _HttpExchange(
+      options,
+      defaultPolicy: defaultPolicy,
+      defaultMetadataOnlyReason: defaultMetadataOnlyReason,
+    );
     _exchanges[options] = exchange;
   }
   return exchange;
 }
 
 const _targetKey = 'nuist.http.diagnosticTarget';
+const _policyKey = 'nuist.http.capturePolicy';
+const _policyReasonKey = 'nuist.http.capturePolicyReason';
 
 /// 代理请求按原业务主机与路径分类和脱敏。仅保存在 Dio 本机上下文，
 /// 不复制原查询参数、凭据或正文，诊断详情仍采集实际传输的地址。
@@ -319,19 +336,47 @@ Map<String, Object> httpDiagnosticTarget(String host, String path) => {
   _targetKey: Uri(host: host, path: path),
 };
 
+/// 为单次请求覆盖诊断正文采集策略（优先级高于 installHttpDiagnostics 默认配置）。
+Map<String, Object> httpDiagnosticCapturePolicy(
+  HttpBodyCapturePolicy policy, {
+  String? reason,
+}) => {_policyKey: policy, _policyReasonKey: ?reason};
+
 /// 在最终适配器上安装正文采集，重复调用不会重复包装或重复输出。
 ///
 /// 采集位置在 Dio 的 JSON 转换之前；只旁路复制消费者实际读取的字节，
-/// 不重放请求、不提前耗尽流，也不更改 TLS、Cookie 或业务错误策略。
-void installHttpDiagnostics(Dio dio) {
+/// 不重放请求、不提前耗尽流、绝不反向暂停业务流，也不更改 TLS、Cookie 或业务错误策略。
+void installHttpDiagnostics(
+  Dio dio, {
+  HttpBodyCapturePolicy capturePolicy = HttpBodyCapturePolicy.auto,
+  String? metadataOnlyReason,
+}) {
   _ensureBarrierRegistered();
-  if (dio.httpClientAdapter is! _DiagnosticHttpAdapter) {
-    dio.httpClientAdapter = _DiagnosticHttpAdapter(dio.httpClientAdapter);
+  final existingAdapter = dio.httpClientAdapter;
+  if (existingAdapter is _DiagnosticHttpAdapter) {
+    existingAdapter.defaultPolicy = capturePolicy;
+    existingAdapter.defaultMetadataOnlyReason = metadataOnlyReason;
+  } else {
+    dio.httpClientAdapter = _DiagnosticHttpAdapter(
+      existingAdapter,
+      defaultPolicy: capturePolicy,
+      defaultMetadataOnlyReason: metadataOnlyReason,
+    );
   }
-  if (!dio.interceptors.any(
-    (interceptor) => interceptor is _DiagnosticInterceptor,
-  )) {
-    dio.interceptors.insert(0, _DiagnosticInterceptor());
+  final existingInterceptor = dio.interceptors
+      .whereType<_DiagnosticInterceptor>()
+      .firstOrNull;
+  if (existingInterceptor != null) {
+    existingInterceptor.defaultPolicy = capturePolicy;
+    existingInterceptor.defaultMetadataOnlyReason = metadataOnlyReason;
+  } else {
+    dio.interceptors.insert(
+      0,
+      _DiagnosticInterceptor(
+        defaultPolicy: capturePolicy,
+        defaultMetadataOnlyReason: metadataOnlyReason,
+      ),
+    );
   }
 }
 
@@ -340,9 +385,21 @@ HttpClientAdapter unwrapHttpDiagnostics(HttpClientAdapter adapter) =>
     adapter is _DiagnosticHttpAdapter ? adapter.delegate : adapter;
 
 class _DiagnosticInterceptor extends Interceptor {
+  _DiagnosticInterceptor({
+    required this.defaultPolicy,
+    this.defaultMetadataOnlyReason,
+  });
+
+  HttpBodyCapturePolicy defaultPolicy;
+  String? defaultMetadataOnlyReason;
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    final exchange = _exchangeFor(options);
+    final exchange = _exchangeFor(
+      options,
+      defaultPolicy: defaultPolicy,
+      defaultMetadataOnlyReason: defaultMetadataOnlyReason,
+    );
     exchange.span.run(() => handler.next(options));
   }
 
@@ -355,8 +412,10 @@ class _DiagnosticInterceptor extends Interceptor {
       exchange.responseHeaders = response.headers.map;
       exchange.interceptedResponse = response.data;
     }
-    if (response.requestOptions.responseType != ResponseType.stream) {
-      exchange?.enqueueFinish();
+    if (exchange != null &&
+        (response.requestOptions.responseType != ResponseType.stream ||
+            !exchange.adapterReached)) {
+      exchange.enqueueFinish();
     }
     handler.next(response);
   }
@@ -364,15 +423,41 @@ class _DiagnosticInterceptor extends Interceptor {
   @override
   void onError(DioException error, ErrorInterceptorHandler handler) async {
     await (_exchanges[error.requestOptions] ??
-            _exchangeFor(error.requestOptions))
+            _exchangeFor(
+              error.requestOptions,
+              defaultPolicy: defaultPolicy,
+              defaultMetadataOnlyReason: defaultMetadataOnlyReason,
+            ))
         .enqueueFinish(error: error, stackTrace: error.stackTrace);
     handler.next(error);
   }
 }
 
 class _DiagnosticHttpAdapter implements HttpClientAdapter {
-  _DiagnosticHttpAdapter(this.delegate);
+  _DiagnosticHttpAdapter(
+    this.delegate, {
+    required this.defaultPolicy,
+    this.defaultMetadataOnlyReason,
+  });
+
   final HttpClientAdapter delegate;
+  HttpBodyCapturePolicy defaultPolicy;
+  String? defaultMetadataOnlyReason;
+  // 弱引用追踪未 finish 的活跃 exchange，既能在 close(force: true) 时回收全部残留缓冲，
+  // 又不会在长生命周期 Dio 上阻碍未消费流对象被 GC 与 Finalizer 回收。
+  final Map<int, WeakReference<_HttpExchange>> _activeExchanges =
+      <int, WeakReference<_HttpExchange>>{};
+
+  void _trackExchange(_HttpExchange exchange) {
+    if (_activeExchanges.length >= 32) {
+      _activeExchanges.removeWhere((_, ref) => ref.target == null);
+    }
+    final id = exchange.requestId;
+    _activeExchanges[id] = WeakReference<_HttpExchange>(exchange);
+    exchange.onFinishEnqueued = () {
+      _activeExchanges.remove(id);
+    };
+  }
 
   @override
   Future<ResponseBody> fetch(
@@ -380,11 +465,17 @@ class _DiagnosticHttpAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) {
-    final exchange = _exchangeFor(options);
+    final exchange = _exchangeFor(
+      options,
+      defaultPolicy: defaultPolicy,
+      defaultMetadataOnlyReason: defaultMetadataOnlyReason,
+    );
+    _trackExchange(exchange);
     return exchange.span.run(() async {
       exchange.adapterReached = true;
       exchange.requestHeaders = Map<String, Object?>.from(options.headers);
       exchange.requestComplete = requestStream == null;
+      exchange.applyRequestPolicy();
       try {
         final response = await delegate.fetch(
           options,
@@ -406,7 +497,24 @@ class _DiagnosticHttpAdapter implements HttpClientAdapter {
               'reason': 'adapter_followed_redirect',
             },
         ];
+        exchange.applyResponsePolicy();
         response.stream = exchange.observe(response.stream, request: false);
+        if (options.responseType == ResponseType.stream &&
+            cancelFuture != null) {
+          final weakExchange = WeakReference<_HttpExchange>(exchange);
+          unawaited(
+            cancelFuture
+                .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+                .whenComplete(() async {
+                  // 让上游流先有机会交付真实取消/错误，若响应流未被消费则兜底释放缓冲。
+                  await Future<void>.value();
+                  weakExchange.target?.abortOnAdapterClose(
+                    reason: '响应流在请求取消时未完成，已释放未消费缓冲',
+                    code: 'request_cancelled',
+                  );
+                }),
+          );
+        }
         return response;
       } catch (error, stackTrace) {
         await exchange.enqueueFinish(error: error, stackTrace: stackTrace);
@@ -416,19 +524,40 @@ class _DiagnosticHttpAdapter implements HttpClientAdapter {
   }
 
   @override
-  void close({bool force = false}) => delegate.close(force: force);
+  void close({bool force = false}) {
+    if (force) {
+      final pending = _activeExchanges.values
+          .map((ref) => ref.target)
+          .whereType<_HttpExchange>()
+          .toList();
+      _activeExchanges.clear();
+      for (final exchange in pending) {
+        exchange.abortOnAdapterClose();
+      }
+    }
+    delegate.close(force: force);
+  }
 }
 
 class _HttpExchange {
-  _HttpExchange(this.options)
-    : requestId = ++_requestSequence,
-      span = AppLog.logger('http').startSpan();
+  _HttpExchange(
+    this.options, {
+    this.defaultPolicy = HttpBodyCapturePolicy.auto,
+    this.defaultMetadataOnlyReason,
+  }) : requestId = ++_requestSequence,
+       span = AppLog.logger('http').startSpan();
 
   final RequestOptions options;
+  final HttpBodyCapturePolicy defaultPolicy;
+  final String? defaultMetadataOnlyReason;
   final int requestId;
   final AppLogSpan span;
   final Stopwatch watch = Stopwatch()..start();
   late final _target = options.extra[_targetKey] as Uri? ?? options.uri;
+  late final HttpBodyCapturePolicy _effectivePolicy =
+      options.extra[_policyKey] as HttpBodyCapturePolicy? ?? defaultPolicy;
+  late final String? _explicitMetadataReason =
+      options.extra[_policyReasonKey] as String? ?? defaultMetadataOnlyReason;
   late final _librarySearch =
       _target.host == CampusHosts.library &&
       options.method == 'POST' &&
@@ -457,24 +586,48 @@ class _HttpExchange {
   bool adapterReached = false;
   Object? interceptedResponse;
   Object? captureError;
+  void Function()? onFinishEnqueued;
+
+  void applyRequestPolicy() {
+    if (_librarySearch) return;
+    if (_effectivePolicy == HttpBodyCapturePolicy.metadataOnly) {
+      requestBytes.markMetadataOnly(
+        _explicitMetadataReason ?? 'policy_metadata_only',
+      );
+    }
+  }
+
+  void applyResponsePolicy() {
+    if (_libraryReader) return;
+    if (_effectivePolicy == HttpBodyCapturePolicy.metadataOnly) {
+      responseBytes.markMetadataOnly(
+        _explicitMetadataReason ?? 'policy_metadata_only',
+      );
+      return;
+    }
+    if (_effectivePolicy == HttpBodyCapturePolicy.auto) {
+      final contentType = _responseHeaderValue(
+        responseHeaders,
+        Headers.contentTypeHeader,
+      );
+      final reason = _autoMetadataOnlyReason(
+        contentType,
+        _target,
+        status: status,
+      );
+      if (reason != null) {
+        responseBytes.markMetadataOnly(reason);
+      }
+    }
+  }
 
   Stream<Uint8List> observe(Stream<Uint8List> source, {required bool request}) {
     late StreamController<Uint8List> controller;
     StreamSubscription<Uint8List>? subscription;
     var ended = false;
     var cancelled = false;
-    var downstreamPaused = false;
-    var backpressurePaused = false;
     Future<void>? terminalError;
-
-    void syncPause() {
-      if (subscription == null || cancelled) return;
-      if (downstreamPaused || backpressurePaused) {
-        if (!subscription!.isPaused) subscription!.pause();
-      } else {
-        if (subscription!.isPaused) subscription!.resume();
-      }
-    }
+    final capture = request ? requestBytes : responseBytes;
 
     controller = StreamController<Uint8List>(
       sync: true,
@@ -484,16 +637,8 @@ class _HttpExchange {
             if (!cancelled) controller.add(bytes);
             if (!finished) {
               try {
-                final backpressure = (request ? requestBytes : responseBytes)
-                    .enqueue(bytes);
-                if (backpressure != null && !backpressurePaused) {
-                  backpressurePaused = true;
-                  syncPause();
-                  backpressure.whenComplete(() {
-                    backpressurePaused = false;
-                    syncPause();
-                  });
-                }
+                // 旁路采样永不 pause 真实业务流；超出水位直接止采并记录缺口。
+                capture.enqueue(bytes);
               } catch (error) {
                 captureError = error;
               }
@@ -527,28 +672,29 @@ class _HttpExchange {
         );
       },
       onPause: () {
-        downstreamPaused = true;
-        syncPause();
+        if (!cancelled) subscription?.pause();
       },
       onResume: () {
-        downstreamPaused = false;
-        syncPause();
+        if (!cancelled) subscription?.resume();
       },
       onCancel: () async {
         cancelled = true;
         // 上游已发出 done 时无需再取消订阅，避免下游等待已结束的流。
         if (ended) return;
-        await subscription?.cancel();
-        if (!request) {
-          // 下一微任务给 Dio 错误回调保留机会；cancel 完成前已收到的正文须入队持久化。
-          await Future<void>.value();
-          enqueueFinish(
-            error: const DiagnosticException(
-              '响应流在读完之前终止，已保存实际收到的内容',
-              code: 'response_stream_incomplete',
-              stage: 'response.read',
-            ),
-          );
+        try {
+          await subscription?.cancel();
+        } finally {
+          if (!request) {
+            // 下一微任务给 Dio 错误回调保留机会；cancel 完成前已收到的正文须入队持久化。
+            await Future<void>.value();
+            enqueueFinish(
+              error: const DiagnosticException(
+                '响应流在读完之前终止，已保存实际收到的内容',
+                code: 'response_stream_incomplete',
+                stage: 'response.read',
+              ),
+            );
+          }
         }
       },
     );
@@ -576,7 +722,10 @@ class _HttpExchange {
     'request': {
       'url': options.uri.toString(),
       'headers': requestHeaders,
-      if (!_librarySearch && !requestComplete && options.data != null)
+      if (!_librarySearch &&
+          !requestBytes.isMetadataOnly &&
+          !requestComplete &&
+          options.data != null)
         'logical_body': switch (options.data) {
           String() || Map() || List() => options.data,
           FormData data => {
@@ -601,7 +750,7 @@ class _HttpExchange {
       if (!_libraryReader && !adapterReached)
         'logical_body': interceptedResponse,
       ...responseBody,
-      if (!responseComplete)
+      if (!responseComplete && !responseBody.containsKey('incomplete_reason'))
         'incomplete_reason': !adapterReached
             ? 'interceptor_response_without_transport'
             : status == null
@@ -612,26 +761,88 @@ class _HttpExchange {
     if (captureError != null) 'capture_error': captureError.toString(),
   };
 
+  Map<String, Object?> _metadataOnlyPayload(
+    _BodyCapture capture,
+    String? contentType,
+    bool streamComplete,
+  ) => {
+    'captured_bytes': 0,
+    'byte_length': capture.length,
+    'complete': false,
+    'content_type': contentType,
+    'capture_policy': 'metadata_only',
+    'incomplete_reason': capture.metadataOnlyReason,
+    'capture': {
+      'complete': false,
+      'reason': capture.metadataOnlyReason,
+      'policy': 'metadata_only',
+      'content_type': contentType,
+      'byte_length': capture.length,
+      'stream_complete': streamComplete,
+    },
+  };
+
+  Map<String, Object?> _overflowMetadata(
+    _BodyCapture capture,
+    String? contentType,
+  ) => {
+    'byte_length': capture.length,
+    'incomplete_reason': 'capture_buffer_overflow',
+    'capture': {
+      'complete': false,
+      'reason': 'capture_buffer_overflow',
+      'budget_scope': capture.overflowScope,
+      'captured_bytes': capture.capturedBytes,
+      'byte_length': capture.length,
+      'content_type': contentType,
+    },
+  };
+
   Map<String, Object?> _describeCapturedSync(
     _BodyCapture capture,
     String? contentType,
     bool complete,
   ) {
-    if (capture.isSpooled) {
+    if (capture.isMetadataOnly) {
+      return _metadataOnlyPayload(capture, contentType, complete);
+    }
+    if (capture.isDisposed && capture.length > 0) {
       return {
-        'body_attachment': true,
-        'captured_bytes': capture.length,
-        'complete': complete && capture.error == null && captureError == null,
+        'captured_bytes': 0,
+        'byte_length': capture.length,
+        'complete': false,
         'content_type': contentType,
-        if (capture.error != null)
-          'incomplete_reason': 'capture_spool_write_failed',
+        'incomplete_reason': captureError != null
+            ? 'capture_serialization_failed'
+            : 'capture_buffer_disposed',
       };
     }
-    return describeDiagnosticBody(
+    if (capture.useAttachment) {
+      return {
+        'body_attachment': true,
+        'captured_bytes': capture.capturedBytes,
+        'complete': complete && !capture.isOverflowed && captureError == null,
+        'content_type': contentType,
+        if (capture.isOverflowed) ..._overflowMetadata(capture, contentType),
+      };
+    }
+    if (capture.isOverflowed && capture.capturedBytes == 0) {
+      return {
+        'captured_bytes': 0,
+        'complete': false,
+        'content_type': contentType,
+        ..._overflowMetadata(capture, contentType),
+      };
+    }
+    final described = describeDiagnosticBody(
       capture.peekBytes(),
       contentType,
-      complete && captureError == null,
+      complete && !capture.isOverflowed && captureError == null,
     );
+    if (capture.isOverflowed) {
+      return {...described, ..._overflowMetadata(capture, contentType)};
+    }
+    return described;
   }
 
   Map<String, Object?> _materializeEvidenceSync() {
@@ -656,7 +867,7 @@ class _HttpExchange {
           )
         : _describeCapturedSync(
             responseBytes,
-            responseHeaders[Headers.contentTypeHeader]?.firstOrNull,
+            _responseHeaderValue(responseHeaders, Headers.contentTypeHeader),
             responseComplete,
           );
     final exchange = _buildExchangePayload(requestBody, responseBody);
@@ -681,36 +892,57 @@ class _HttpExchange {
   }
 
   Future<Map<String, Object?>> _bodyAsync(
-    _BodyCapture builder,
+    _BodyCapture capture,
     String? contentType,
     bool complete,
   ) async {
-    final file = await builder.finish(contentType, complete);
-    if (file != null) {
-      final part = identical(builder, requestBytes) ? 'request' : 'response';
-      _bodyFiles[part] = file;
+    if (capture.isMetadataOnly) {
+      return _metadataOnlyPayload(capture, contentType, complete);
+    }
+    if (capture.isDisposed && capture.length > 0) {
       return {
-        'body_attachment': true,
-        'captured_bytes': file.length,
-        'complete': file.complete,
+        'captured_bytes': 0,
+        'byte_length': capture.length,
+        'complete': false,
         'content_type': contentType,
-        if (file.incompleteReason != null)
-          'incomplete_reason': file.incompleteReason,
+        'incomplete_reason': captureError != null
+            ? 'capture_serialization_failed'
+            : 'capture_buffer_disposed',
       };
     }
-    if (builder.error != null) {
+    final intact = complete && !capture.isOverflowed && captureError == null;
+    final attachmentBody = capture.buildAttachmentBody(
+      contentType,
+      complete && captureError == null,
+      incompleteReason: captureError != null ? 'capture_error' : null,
+    );
+    if (attachmentBody != null) {
+      final part = identical(capture, requestBytes) ? 'request' : 'response';
+      _bodyFiles[part] = attachmentBody;
+      return {
+        'body_attachment': true,
+        'captured_bytes': attachmentBody.length,
+        'complete': attachmentBody.complete && captureError == null,
+        'content_type': contentType,
+        if (capture.isOverflowed) ..._overflowMetadata(capture, contentType),
+      };
+    }
+    if (capture.isOverflowed && capture.capturedBytes == 0) {
       return {
         'captured_bytes': 0,
         'complete': false,
         'content_type': contentType,
-        'incomplete_reason': 'capture_spool_write_failed',
+        ..._overflowMetadata(capture, contentType),
       };
     }
-    final bytes = builder.peekBytes();
-    final intact = complete && captureError == null;
-    return bytes.length > 16 * 1024
+    final bytes = capture.peekBytes();
+    final described = bytes.length > 16 * 1024
         ? await _describeBodyInBackground(bytes, contentType, intact)
         : describeDiagnosticBody(bytes, contentType, intact);
+    if (capture.isOverflowed) {
+      return {...described, ..._overflowMetadata(capture, contentType)};
+    }
+    return described;
   }
 
   Map<String, Object?> _privateLibraryBody(
@@ -754,10 +986,28 @@ class _HttpExchange {
     };
   }
 
+  void abortOnAdapterClose({
+    String reason = 'HTTP 客户端在响应结束前强制关闭，已释放未消费缓冲',
+    String code = 'http_adapter_closed',
+  }) {
+    if (finished) return;
+    requestBytes.dispose();
+    responseBytes.dispose();
+    unawaited(
+      enqueueFinish(
+        error: DiagnosticException(reason, code: code, stage: 'response.read'),
+      ),
+    );
+  }
+
   Future<void> enqueueFinish({Object? error, StackTrace? stackTrace}) {
     if (_finishing != null) return _finishing!;
     finished = true;
+    onFinishEnqueued?.call();
+    onFinishEnqueued = null;
     watch.stop();
+    // 在入队后台整理之前固定 Trace、Span、单调序号与附件证据引用，
+    // 保证并发整理或缓冲过载时缺口记录与证据关联不会错位或丢失。
     final seq = _reservedSeq ??= AppLog.reserveSequence();
     span.run(
       () => AppLog.registerLazyEvidence(
@@ -765,21 +1015,12 @@ class _HttpExchange {
         _materializeTraceEvidenceEntry,
       ),
     );
-    final previous = _finishPipeline;
-    final next = previous == null
-        ? _finish(error: error, stackTrace: stackTrace)
-        : previous.then((_) => _finish(error: error, stackTrace: stackTrace));
-    late final Future<void> tail;
-    tail = next.then<void>(
-      (_) {
-        if (identical(_finishPipeline, tail)) _finishPipeline = null;
-      },
-      onError: (Object _, StackTrace _) {
-        if (identical(_finishPipeline, tail)) _finishPipeline = null;
-      },
-    );
-    _finishPipeline = tail;
-    return _finishing = next;
+    late final Future<void> task;
+    task = _finish(error: error, stackTrace: stackTrace).whenComplete(() {
+      _inFlightFinishes.remove(task);
+    });
+    _inFlightFinishes.add(task);
+    return _finishing = task;
   }
 
   Future<void> _finish({Object? error, StackTrace? stackTrace}) async {
@@ -805,7 +1046,7 @@ class _HttpExchange {
             )
           : await _bodyAsync(
               responseBytes,
-              responseHeaders[Headers.contentTypeHeader]?.firstOrNull,
+              _responseHeaderValue(responseHeaders, Headers.contentTypeHeader),
               responseComplete,
             );
       final exchange = _buildExchangePayload(requestBody, responseBody);
@@ -833,8 +1074,8 @@ class _HttpExchange {
         ),
       );
     } finally {
-      await requestBytes.dispose();
-      await responseBytes.dispose();
+      requestBytes.dispose();
+      responseBytes.dispose();
     }
   }
 }

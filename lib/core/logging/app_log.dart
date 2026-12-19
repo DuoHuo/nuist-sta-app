@@ -185,7 +185,16 @@ class AppLog {
   @visibleForTesting
   static Duration? flushIntervalForTesting;
 
+  /// 测试中强制启用 _write 的后台 Worker 异步脱敏路径，验证固定元数据与缺口兜底。
+  @visibleForTesting
+  static bool forceAsyncRedactionForTesting = false;
+
+  /// 测试中覆盖异步脱敏失败兜底时的堆栈清洗函数，用于验证二次异常回退与 persistence 不悬空。
+  @visibleForTesting
+  static String Function(String rawStack)? asyncFallbackStackRedactorForTesting;
+
   static final Set<Future<void> Function()> _pendingBarriers = {};
+  static final Set<Future<void>> _pendingAsyncWrites = <Future<void>>{};
 
   /// 注册异步诊断管线屏障；导出、精确查证或测试重置前会等待所有在途写入落盘。
   static void registerPendingBarrier(Future<void> Function() barrier) {
@@ -195,6 +204,9 @@ class AppLog {
   static Future<void> _waitPendingBarriers() async {
     for (final barrier in List<Future<void> Function()>.of(_pendingBarriers)) {
       await barrier();
+    }
+    while (_pendingAsyncWrites.isNotEmpty) {
+      await Future.wait(List<Future<void>>.of(_pendingAsyncWrites));
     }
   }
 
@@ -474,6 +486,7 @@ class AppLog {
     Object error,
     StackTrace? stackTrace, {
     bool secretContext = false,
+    bool sanitize = true,
   }) {
     final chain = <Map<String, Object?>>[];
     final seen = Set<Object>.identity();
@@ -503,20 +516,32 @@ class AppLog {
       }
       chain.add({
         'type': current.runtimeType.toString(),
-        'message': DiagnosticRedactor.text(message),
+        'message': sanitize ? DiagnosticRedactor.text(message) : message,
         if (current is FormatException) 'offset': current.offset,
-        if (stack != null) 'stack_trace': stack.toString(),
+        if (stack != null)
+          'stack_trace': sanitize
+              ? DiagnosticRedactor.text(stack.toString())
+              : stack.toString(),
         if (current is DiagnosticError)
-          'context': DiagnosticRedactor.value(current.diagnosticContext),
+          'context': sanitize
+              ? DiagnosticRedactor.value(current.diagnosticContext)
+              : current.diagnosticContext,
         if (current is PlatformException) ...{
           'code': current.code,
-          'details': DiagnosticRedactor.value(current.details),
-          if (current.stacktrace != null) 'native_stack': current.stacktrace,
+          'details': sanitize
+              ? DiagnosticRedactor.value(current.details)
+              : current.details,
+          if (current.stacktrace != null)
+            'native_stack': sanitize
+                ? DiagnosticRedactor.text(current.stacktrace!)
+                : current.stacktrace,
         },
         if (current is SocketException && current.osError != null)
           'os_error': {
             'code': current.osError!.errorCode,
-            'message': DiagnosticRedactor.text(current.osError!.message),
+            'message': sanitize
+                ? DiagnosticRedactor.text(current.osError!.message)
+                : current.osError!.message,
           },
       });
       if (current is DiagnosticError) {
@@ -1058,38 +1083,116 @@ class AppLog {
       final diagnosticFields = error == null
           ? const <String, Object?>{}
           : _errorFields(error);
-      final attrs = _sanitizeFields({
-        ...?fields,
-        for (final entry in diagnosticFields.entries)
-          if (entry.value != null) entry.key: entry.value,
-        // 故障上下文已在原因链中完整保留，不能覆盖同一条记录的请求/响应原文。
-        if (fields?['details'] != null) 'details': fields!['details'],
-        if (error != null) 'error_type': error.runtimeType.toString(),
-        if (error != null)
-          'error_chain': _errorChain(
-            error,
-            stackTrace,
-            secretContext: fields?['secret_context'] == true,
-          ),
-        'error_kind': ?errorKind,
-      }, sanitizedDetails: sanitizedDetails);
-      if (level.index >= AppLogLevel.warning.index &&
-          !event.startsWith('http.exchange')) {
-        final evidence =
-            context?.evidence?.forContext(context) ??
-            const <Map<String, Object?>>[];
-        if (evidence.isNotEmpty) {
-          final details = attrs['details'];
-          attrs['details'] = {
-            if (details is Map) ...details,
-            if (details != null && details is! Map) 'original_details': details,
-            'evidence': evidence,
-          };
-        }
+      final evidence =
+          level.index >= AppLogLevel.warning.index &&
+              !event.startsWith('http.exchange')
+          ? (context?.evidence?.forContext(context) ??
+                const <Map<String, Object?>>[])
+          : const <Map<String, Object?>>[];
+      final hasExplicitDetails = fields?['details'] != null;
+      final rawDetails = hasExplicitDetails
+          ? fields!['details']
+          : diagnosticFields['details'];
+      final detailsAlreadySanitized = hasExplicitDetails && sanitizedDetails;
+      final rawStack = stackTrace?.toString();
+      final canOffload =
+          onRecord == null &&
+          recordListenerForTesting == null &&
+          (!_inFlutterTest || forceAsyncRedactionForTesting);
+      final needsOffload =
+          canOffload &&
+          ((!detailsAlreadySanitized &&
+                  rawDetails != null &&
+                  _diagnosticSize(rawDetails, limit: 4096) >= 4096) ||
+              (rawStack != null && rawStack.length >= 4096) ||
+              (forceAsyncRedactionForTesting &&
+                  (rawDetails != null || error != null || rawStack != null)));
+      if (needsOffload) {
+        // 入队前同步固定全部追踪上下文、单调序号与时间戳，防止异步脱敏后丢失或错位。
+        final fixedSeq = reservedSequence ?? ++_sequence;
+        final fixedScope = _sanitizeName(scope);
+        final fixedEvent = _sanitizeName(event);
+        final fixedSession = _sessionId;
+        final fixedTraceId = context?.traceId;
+        final fixedSpanId = context?.spanId;
+        final fixedParentSpanId = context?.parentSpanId;
+        final lightFields = <String, Object?>{
+          if (fields != null)
+            for (final entry in fields.entries)
+              if (entry.key != 'details') entry.key: entry.value,
+          for (final entry in diagnosticFields.entries)
+            if (entry.value != null && entry.key != 'details')
+              entry.key: entry.value,
+          if (error != null) 'error_type': error.runtimeType.toString(),
+          'error_kind': ?errorKind,
+        };
+        final baseAttrs = _sanitizeFields(lightFields);
+        final rawErrorChain = error == null
+            ? null
+            : _errorChain(
+                error,
+                stackTrace,
+                secretContext: fields?['secret_context'] == true,
+                sanitize: false,
+              );
+        final detailsToRedact = detailsAlreadySanitized ? null : rawDetails;
+        final preSanitizedDetails = detailsAlreadySanitized ? rawDetails : null;
+        late final Future<void> task;
+        task =
+            _completeAsyncWrite(
+              ts: now.toIso8601String(),
+              seq: fixedSeq,
+              level: level,
+              scope: fixedScope,
+              event: fixedEvent,
+              sessionId: fixedSession,
+              traceId: fixedTraceId,
+              spanId: fixedSpanId,
+              parentSpanId: fixedParentSpanId,
+              baseAttrs: baseAttrs,
+              preSanitizedDetails: preSanitizedDetails,
+              detailsToRedact: detailsToRedact,
+              rawErrorChain: rawErrorChain,
+              rawStack: rawStack,
+              evidence: evidence,
+              bodyFiles: bodyFiles,
+              persistence: persistence,
+            ).whenComplete(() {
+              _pendingAsyncWrites.remove(task);
+            });
+        _pendingAsyncWrites.add(task);
+        return;
       }
-      if (stackTrace != null) {
+      final attrs = _sanitizeFields(
+        {
+          ...?fields,
+          for (final entry in diagnosticFields.entries)
+            if (entry.value != null) entry.key: entry.value,
+          // 故障上下文已在原因链中完整保留，不能覆盖同一条记录的请求/响应原文。
+          'details': ?rawDetails,
+          if (error != null) 'error_type': error.runtimeType.toString(),
+          if (error != null)
+            'error_chain': _errorChain(
+              error,
+              stackTrace,
+              secretContext: fields?['secret_context'] == true,
+            ),
+          'error_kind': ?errorKind,
+        },
+        sanitizedDetails: detailsAlreadySanitized,
+        sanitizedErrorChain: error != null,
+      );
+      if (evidence.isNotEmpty) {
+        final details = attrs['details'];
+        attrs['details'] = {
+          if (details is Map) ...details,
+          if (details != null && details is! Map) 'original_details': details,
+          'evidence': evidence,
+        };
+      }
+      if (rawStack != null) {
         // 原样保留堆栈，避免丢失 AOT、原生帧和完整的代码定位信息。
-        attrs['stack_trace'] = DiagnosticRedactor.text(stackTrace.toString());
+        attrs['stack_trace'] = DiagnosticRedactor.text(rawStack);
       }
       final record = <String, Object?>{
         'ts': now.toIso8601String(),
@@ -1106,83 +1209,222 @@ class AppLog {
       };
       recordListenerForTesting?.call(Map.unmodifiable(record));
       onRecord?.call(record);
-      if ((!kReleaseMode || verboseEnabled.value) &&
-          (level != AppLogLevel.debug || verboseEnabled.value) &&
-          (!_inFlutterTest || consoleEnabledForTesting)) {
-        final summary = formatSummary(
-          record,
-          includeScope: true,
-          includeLevel: true,
-        );
-        _emitConsole(summary, level, record);
-      }
-      const shouldPersist = true;
-      if (shouldPersist) {
-        if (_store == null) {
-          // 启动日志只短暂留存；主界面不等待磁盘维护，仍有明确容量和缺口记录。
-          final size = _diagnosticSize(record, limit: 64 * 1024);
-          if (size >= 64 * 1024) {
-            unawaited(
-              () async {
-                await initialize();
-                final store = _store;
-                if (store == null) {
-                  _startupDropped++;
-                  return;
-                }
-                // 复用已经脱敏的原始记录及 seq，已有证据引用才能精确找到正文。
-                await store.appendRecord(record, background: true);
-              }().catchError(_handleWriteError),
-            );
-            persistence?.complete(false);
-            return;
-          }
-          while (_startupRecords.isNotEmpty &&
-              (_startupRecords.length >= 128 ||
-                  _startupRecordBytes + size > 2 * 1024 * 1024)) {
-            final removed = _startupRecords.removeAt(0);
-            _startupRecordBytes -= _diagnosticSize(removed, limit: 64 * 1024);
-            _startupDropped++;
-          }
-          _startupRecords.add(record);
-          _startupRecordBytes += size;
-          persistence?.complete(false);
-          return;
-        }
-        final immediateFlush =
-            level.index >= AppLogLevel.warning.index ||
-            persistence != null ||
-            bodyFiles != null;
-        unawaited(
-          _store
-                  ?.appendRecord(
-                    record,
-                    background: _hasLargeDiagnostic(record),
-                    bodyFiles: bodyFiles,
-                    immediateFlush: immediateFlush,
-                  )
-                  .then((_) {
-                    storageAvailable.value = true;
-                    persistence?.complete(true);
-                  })
-                  .catchError((Object error, StackTrace stack) {
-                    _handleWriteError(error);
-                    if (bodyFiles != null) {
-                      logger('app.logging').warning(
-                        'attachment.write_failed',
-                        error: error,
-                        stackTrace: stack,
-                      );
-                    }
-                    persistence?.complete(false);
-                  }) ??
-              Future.value(),
-        );
-      }
+      _finalizeRecord(
+        record,
+        level,
+        bodyFiles: bodyFiles,
+        persistence: persistence,
+      );
     } catch (writeError) {
       if (persistence?.isCompleted == false) persistence!.complete(false);
       _consoleFallback('日志编码失败', writeError);
     }
+  }
+
+  static Future<void> _completeAsyncWrite({
+    required String ts,
+    required int seq,
+    required AppLogLevel level,
+    required String scope,
+    required String event,
+    required String sessionId,
+    required String? traceId,
+    required String? spanId,
+    required String? parentSpanId,
+    required Map<String, Object?> baseAttrs,
+    required Object? preSanitizedDetails,
+    required Object? detailsToRedact,
+    required List<Map<String, Object?>>? rawErrorChain,
+    required String? rawStack,
+    required List<Map<String, Object?>> evidence,
+    required Map<String, DiagnosticBodyFile>? bodyFiles,
+    required Completer<bool>? persistence,
+  }) async {
+    var finalized = false;
+    try {
+      final (
+        cleanedDetails,
+        cleanedChain,
+        cleanedStack,
+      ) = await DiagnosticWorker.redactWritePayload(
+        details: detailsToRedact,
+        errorChain: rawErrorChain,
+        stackTrace: rawStack,
+      );
+      final attrs = Map<String, Object?>.of(baseAttrs);
+      final resolvedDetails = preSanitizedDetails ?? cleanedDetails;
+      if (resolvedDetails != null) attrs['details'] = resolvedDetails;
+      if (cleanedChain != null) attrs['error_chain'] = cleanedChain;
+      if (evidence.isNotEmpty) {
+        final details = attrs['details'];
+        attrs['details'] = {
+          if (details is Map) ...details,
+          if (details != null && details is! Map) 'original_details': details,
+          'evidence': evidence,
+        };
+      }
+      if (cleanedStack != null) attrs['stack_trace'] = cleanedStack;
+      final record = <String, Object?>{
+        'ts': ts,
+        'seq': seq,
+        'level': level.name.toUpperCase(),
+        'scope': scope,
+        'event': event,
+        'session_id': sessionId,
+        'trace_id': ?traceId,
+        'span_id': ?spanId,
+        'parent_span_id': ?parentSpanId,
+        if (attrs.isNotEmpty) 'attrs': attrs,
+      };
+      _finalizeRecord(
+        record,
+        level,
+        bodyFiles: bodyFiles,
+        persistence: persistence,
+      );
+      finalized = true;
+    } catch (workerError) {
+      // 后台脱敏失败（如不可跨 isolate 传输的对象或 Worker 异常）时，保留已固定的
+      // Trace/Span/序号写入明确缺口记录，绝不静默丢弃或泄露原文。
+      try {
+        final attrs = Map<String, Object?>.of(baseAttrs);
+        attrs['details'] = {
+          'capture': {
+            'complete': false,
+            'reason': 'async_redaction_failed',
+            'error_type': workerError.runtimeType.toString(),
+          },
+          if (evidence.isNotEmpty) 'evidence': evidence,
+        };
+        if (rawStack != null) {
+          attrs['stack_trace'] =
+              (asyncFallbackStackRedactorForTesting ?? DiagnosticRedactor.text)(
+                rawStack,
+              );
+        }
+        final gapRecord = <String, Object?>{
+          'ts': ts,
+          'seq': seq,
+          'level': level.name.toUpperCase(),
+          'scope': scope,
+          'event': event,
+          'session_id': sessionId,
+          'trace_id': ?traceId,
+          'span_id': ?spanId,
+          'parent_span_id': ?parentSpanId,
+          'attrs': attrs,
+        };
+        _finalizeRecord(gapRecord, level, persistence: persistence);
+        finalized = true;
+      } catch (_) {
+        // 兜底逻辑本身发生二次异常时，回退为不含 rawStack 的最小缺口记录，
+        // 避免向 _pendingAsyncWrites 抛出 rejected Future。
+        try {
+          final minimalAttrs = Map<String, Object?>.of(baseAttrs);
+          minimalAttrs['details'] = {
+            'capture': {'complete': false, 'reason': 'async_redaction_failed'},
+          };
+          final minimalGapRecord = <String, Object?>{
+            'ts': ts,
+            'seq': seq,
+            'level': level.name.toUpperCase(),
+            'scope': scope,
+            'event': event,
+            'session_id': sessionId,
+            'trace_id': ?traceId,
+            'span_id': ?spanId,
+            'parent_span_id': ?parentSpanId,
+            'attrs': minimalAttrs,
+          };
+          _finalizeRecord(minimalGapRecord, level, persistence: persistence);
+          finalized = true;
+        } catch (minimalError) {
+          _consoleFallback('异步脱敏兜底记录写入失败', minimalError);
+        }
+      }
+    } finally {
+      if (!finalized && persistence != null && !persistence.isCompleted) {
+        persistence.complete(false);
+      }
+    }
+  }
+
+  static void _finalizeRecord(
+    Map<String, Object?> record,
+    AppLogLevel level, {
+    Map<String, DiagnosticBodyFile>? bodyFiles,
+    Completer<bool>? persistence,
+  }) {
+    if ((!kReleaseMode || verboseEnabled.value) &&
+        (level != AppLogLevel.debug || verboseEnabled.value) &&
+        (!_inFlutterTest || consoleEnabledForTesting)) {
+      final summary = formatSummary(
+        record,
+        includeScope: true,
+        includeLevel: true,
+      );
+      _emitConsole(summary, level, record);
+    }
+    if (_store == null) {
+      // 启动日志只短暂留存；主界面不等待磁盘维护，仍有明确容量和缺口记录。
+      final size = _diagnosticSize(record, limit: 64 * 1024);
+      if (size >= 64 * 1024) {
+        unawaited(
+          () async {
+            await initialize();
+            final store = _store;
+            if (store == null) {
+              _startupDropped++;
+              return;
+            }
+            // 复用已经脱敏的原始记录及 seq，已有证据引用才能精确找到正文。
+            await store.appendRecord(record, background: true);
+          }().catchError(_handleWriteError),
+        );
+        persistence?.complete(false);
+        return;
+      }
+      while (_startupRecords.isNotEmpty &&
+          (_startupRecords.length >= 128 ||
+              _startupRecordBytes + size > 2 * 1024 * 1024)) {
+        final removed = _startupRecords.removeAt(0);
+        _startupRecordBytes -= _diagnosticSize(removed, limit: 64 * 1024);
+        _startupDropped++;
+      }
+      _startupRecords.add(record);
+      _startupRecordBytes += size;
+      persistence?.complete(false);
+      return;
+    }
+    final immediateFlush =
+        level.index >= AppLogLevel.warning.index ||
+        persistence != null ||
+        bodyFiles != null;
+    unawaited(
+      _store
+              ?.appendRecord(
+                record,
+                background: _hasLargeDiagnostic(record),
+                bodyFiles: bodyFiles,
+                immediateFlush: immediateFlush,
+              )
+              .then((_) {
+                storageAvailable.value = true;
+                persistence?.complete(true);
+              })
+              .catchError((Object error, StackTrace stack) {
+                _handleWriteError(error);
+                if (bodyFiles != null) {
+                  logger('app.logging').warning(
+                    'attachment.write_failed',
+                    error: error,
+                    stackTrace: stack,
+                  );
+                }
+                persistence?.complete(false);
+              }) ??
+          Future.value(),
+    );
   }
 
   static void _handleWriteError(Object error) {
@@ -1815,13 +2057,16 @@ class AppLog {
   static Map<String, Object?> _sanitizeFields(
     Map<String, Object?>? fields, {
     bool sanitizedDetails = false,
+    bool sanitizedErrorChain = false,
   }) {
     if (fields == null || fields.isEmpty) return <String, Object?>{};
     final result = <String, Object?>{};
     final discarded = <String>[];
     for (final entry in fields.entries) {
       final key = _sanitizeName(entry.key);
-      final value = key == 'details' && sanitizedDetails
+      final value =
+          (key == 'details' && sanitizedDetails) ||
+              (key == 'error_chain' && sanitizedErrorChain)
           ? entry.value
           : _sanitizeField(key, entry.value);
       if (value != null) result[key] = value;
@@ -2426,6 +2671,28 @@ class AppLog {
   @visibleForTesting
   static String sanitizeTextForTesting(String value) => _sanitizeText(value);
 
+  /// 仅测试中调用内部写入入口，覆盖 sanitizedDetails 与 persistence 边界。
+  @visibleForTesting
+  static void writeForTesting(
+    String scope,
+    AppLogLevel level,
+    String event, {
+    Map<String, Object?>? fields,
+    Object? error,
+    StackTrace? stackTrace,
+    Completer<bool>? persistence,
+    bool sanitizedDetails = false,
+  }) => _write(
+    scope,
+    level,
+    event,
+    fields: fields,
+    error: error,
+    stackTrace: stackTrace,
+    persistence: persistence,
+    sanitizedDetails: sanitizedDetails,
+  );
+
   @visibleForTesting
   static Future<void> resetForTesting() async {
     await _waitPendingBarriers();
@@ -2455,6 +2722,8 @@ class AppLog {
     _startupDropped = 0;
     recordListenerForTesting = null;
     consoleEnabledForTesting = false;
+    forceAsyncRedactionForTesting = false;
+    asyncFallbackStackRedactorForTesting = null;
   }
 }
 

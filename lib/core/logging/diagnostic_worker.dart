@@ -6,30 +6,47 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:pointycastle/api.dart';
-import 'package:pointycastle/block/aes.dart';
-import 'package:pointycastle/stream/sic.dart';
 
 import 'diagnostic_redactor.dart';
 
-/// 尚未进入日志附件的正文文件；临时采集只写密文，密钥仅存在于进程内。
+/// 尚未进入日志附件的正文数据源；可为可信磁盘文件或内存分片（零拷贝移交 Worker）。
 class DiagnosticBodyFile {
   const DiagnosticBodyFile({
-    required this.path,
+    required String this.path,
     required this.length,
     required this.complete,
     this.contentType,
-    this.key,
-    this.iv,
     this.deleteAfterRead = false,
     this.incompleteReason,
-  });
-  final String path;
+  }) : chunks = null,
+       bytes = null;
+
+  const DiagnosticBodyFile.memory({
+    required List<Uint8List> this.chunks,
+    required this.length,
+    required this.complete,
+    this.contentType,
+    this.incompleteReason,
+  }) : path = null,
+       bytes = null,
+       deleteAfterRead = false;
+
+  const DiagnosticBodyFile._materialized({
+    required Uint8List this.bytes,
+    required this.length,
+    required this.complete,
+    this.contentType,
+    this.incompleteReason,
+  }) : path = null,
+       chunks = null,
+       deleteAfterRead = false;
+
+  final String? path;
+  final List<Uint8List>? chunks;
+  final Uint8List? bytes;
   final int length;
   final bool complete;
   final String? contentType;
-  final Uint8List? key;
-  final Uint8List? iv;
   final bool deleteAfterRead;
   final String? incompleteReason;
 }
@@ -57,16 +74,19 @@ Map<String, Object?> describeDiagnosticBody(
       type.contains('javascript') ||
       type.contains('x-www-form-urlencoded');
   if (textual) {
-    try {
+    final decoded = DiagnosticRedactor.decodeStrictUtf8(
+      bytes,
+      allowTruncatedTail: !complete,
+    );
+    if (decoded != null) {
       return {
-        'body': utf8.decode(bytes),
+        'body': decoded,
         'encoding': 'utf-8',
         'captured_bytes': bytes.length,
         'complete': complete,
       };
-    } on FormatException {
-      // 保留非 UTF-8 实体原始字节，避免损坏正文冒充有效文本。
     }
+    // 保留非 UTF-8 实体原始字节，避免损坏正文冒充有效文本。
   }
   return {
     'body_base64': base64Encode(bytes),
@@ -78,11 +98,29 @@ Map<String, Object?> describeDiagnosticBody(
 }
 
 Iterable<Uint8List> _bodyChunks(DiagnosticBodyFile body) sync* {
-  final file = File(body.path).openSync();
-  final cipher = body.key == null
-      ? null
-      : (SICStreamCipher(AESEngine())
-          ..init(false, ParametersWithIV(KeyParameter(body.key!), body.iv!)));
+  if (body.bytes case final data?) {
+    final limit = body.length < data.length ? body.length : data.length;
+    for (var offset = 0; offset < limit; offset += 64 * 1024) {
+      final end = offset + 64 * 1024 < limit ? offset + 64 * 1024 : limit;
+      yield Uint8List.sublistView(data, offset, end);
+    }
+    return;
+  }
+  if (body.chunks case final chunks?) {
+    var remaining = body.length;
+    for (final chunk in chunks) {
+      if (remaining <= 0) break;
+      if (chunk.length <= remaining) {
+        yield chunk;
+        remaining -= chunk.length;
+      } else {
+        yield Uint8List.sublistView(chunk, 0, remaining);
+        remaining = 0;
+      }
+    }
+    return;
+  }
+  final file = File(body.path!).openSync();
   var remaining = body.length;
   try {
     while (remaining > 0) {
@@ -91,13 +129,7 @@ Iterable<Uint8List> _bodyChunks(DiagnosticBodyFile body) sync* {
       );
       if (bytes.isEmpty) throw const FormatException('诊断正文文件被截断');
       remaining -= bytes.length;
-      if (cipher == null) {
-        yield bytes;
-      } else {
-        final plain = Uint8List(bytes.length);
-        cipher.processBytes(bytes, 0, bytes.length, plain, 0);
-        yield plain;
-      }
+      yield bytes;
     }
   } finally {
     file.closeSync();
@@ -150,7 +182,46 @@ class _TextCounter implements StringSink {
   void writeln([Object? object = '']) => write('$object\n');
 }
 
-String? _bodyTextEncoding(DiagnosticBodyFile body) {
+({String? encoding, String? decodedText}) _detectBodyText(
+  DiagnosticBodyFile body,
+) {
+  if (body.bytes case final raw?) {
+    final bytes = raw.length == body.length
+        ? raw
+        : Uint8List.sublistView(
+            raw,
+            0,
+            body.length < raw.length ? body.length : raw.length,
+          );
+    final decoded = DiagnosticRedactor.decodeStrictUtf8(
+      bytes,
+      allowTruncatedTail: !body.complete,
+    );
+    if (decoded != null) {
+      var controls = 0;
+      for (var i = 0; i < decoded.length; i++) {
+        final u = decoded.codeUnitAt(i);
+        if ((u < 32 && u != 9 && u != 10 && u != 13) || u == 127) {
+          controls++;
+        }
+      }
+      if (decoded.isEmpty || controls / decoded.length < 0.05) {
+        return (encoding: 'utf-8', decodedText: decoded);
+      }
+    }
+    var printable = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      final b = bytes[i];
+      if ((b >= 32 && b <= 126) || b == 9 || b == 10 || b == 13) {
+        printable++;
+      }
+    }
+    if (bytes.isEmpty || printable / bytes.length >= 0.85) {
+      return (encoding: 'latin1', decodedText: latin1.decode(bytes));
+    }
+    return (encoding: null, decodedText: null);
+  }
+
   var printable = 0;
   var controls = 0;
   var units = 0;
@@ -159,16 +230,22 @@ String? _bodyTextEncoding(DiagnosticBodyFile body) {
     StringConversionSink.fromStringSink(
       _TextCounter((text) {
         units += text.length;
-        controls += text.codeUnits
-            .where((u) => u < 32 && u != 9 && u != 10 && u != 13 || u == 127)
-            .length;
+        for (var i = 0; i < text.length; i++) {
+          final u = text.codeUnitAt(i);
+          if ((u < 32 && u != 9 && u != 10 && u != 13) || u == 127) {
+            controls++;
+          }
+        }
       }),
     ),
   );
   for (final bytes in _bodyChunks(body)) {
-    printable += bytes
-        .where((b) => b >= 32 && b <= 126 || b == 9 || b == 10 || b == 13)
-        .length;
+    for (var i = 0; i < bytes.length; i++) {
+      final b = bytes[i];
+      if ((b >= 32 && b <= 126) || b == 9 || b == 10 || b == 13) {
+        printable++;
+      }
+    }
     if (validUtf8) {
       try {
         decoder.add(bytes);
@@ -181,15 +258,21 @@ String? _bodyTextEncoding(DiagnosticBodyFile body) {
     try {
       decoder.close();
     } on FormatException {
-      validUtf8 = false;
+      // 仅当正文本身未完整采集且所有前序分片均为严格合法 UTF-8 时，
+      // 允许忽略末尾 1–3 字节被截断的残缺多字节序列，避免敏感文本退化为未脱敏 base64。
+      if (body.complete) validUtf8 = false;
     }
   }
-  if (validUtf8 && (units == 0 || controls / units < .05)) return 'utf-8';
-  if (body.length == 0 || printable / body.length >= .85) return 'latin1';
-  return null;
+  if (validUtf8 && (units == 0 || controls / units < .05)) {
+    return (encoding: 'utf-8', decodedText: null);
+  }
+  if (body.length == 0 || printable / body.length >= .85) {
+    return (encoding: 'latin1', decodedText: null);
+  }
+  return (encoding: null, decodedText: null);
 }
 
-/// 同步流式解压/解密临时正文文件并写入脱敏压缩附件，返回未压缩记录字节数。
+/// 同步流式读取正文数据并直接写入脱敏压缩附件，返回未压缩记录字节数。
 int writeBodyAttachmentSync(
   String path,
   Map<String, Object?> record,
@@ -220,27 +303,42 @@ int writeBodyAttachmentSync(
         ? bodies[route[2]]
         : null;
     if (part != null && value is Map) {
-      final encoding = _bodyTextEncoding(part);
+      final detected = _detectBodyText(part);
+      final encoding = detected.encoding;
       final metadata = Map<String, Object?>.from(value)
         ..remove('body_attachment');
       metadata['encoding'] = encoding ?? 'base64';
       metadata['captured_bytes'] = part.length;
       metadata['complete'] = part.complete;
+      if (part.incompleteReason != null) {
+        metadata['incomplete_reason'] = part.incompleteReason;
+      }
       final prefix = jsonEncode(metadata);
       write(prefix.substring(0, prefix.length - 1));
       write(',');
       if (encoding != null) {
-        final buffer = StringBuffer();
-        final converter = (encoding == 'utf-8' ? utf8.decoder : latin1.decoder)
-            .startChunkedConversion(
-              StringConversionSink.fromStringSink(buffer),
-            );
-        for (final chunk in _bodyChunks(part)) {
-          converter.add(chunk);
+        final String rawText;
+        if (detected.decodedText != null) {
+          rawText = detected.decodedText!;
+        } else {
+          final buffer = StringBuffer();
+          final converter =
+              (encoding == 'utf-8' ? utf8.decoder : latin1.decoder)
+                  .startChunkedConversion(
+                    StringConversionSink.fromStringSink(buffer),
+                  );
+          for (final chunk in _bodyChunks(part)) {
+            converter.add(chunk);
+          }
+          try {
+            converter.close();
+          } on FormatException {
+            if (part.complete) rethrow;
+          }
+          rawText = buffer.toString();
         }
-        converter.close();
         final text = DiagnosticRedactor.text(
-          buffer.toString(),
+          rawText,
           credentialContext: credentials,
         );
         write('"body":${jsonEncode(text)}}');
@@ -289,12 +387,11 @@ int writeBodyAttachmentSync(
   } finally {
     output.closeSync();
     for (final body in bodies.values) {
-      if (body.deleteAfterRead) {
+      if (body.deleteAfterRead && body.path != null) {
         try {
-          File(body.path).deleteSync();
+          File(body.path!).deleteSync();
         } catch (_) {}
       }
-      body.key?.fillRange(0, body.key!.length, 0);
     }
   }
 }
@@ -362,37 +459,18 @@ PreparedLogRecord prepareLogRecordSync(
   return PreparedLogRecord(record, encoded, compressed);
 }
 
-class _SpoolSession {
-  _SpoolSession(
-    this.path,
-    this.file,
-    this.key,
-    this.cipher, {
-    this.failAfterBytes,
-  });
-  final String path;
-  final RandomAccessFile file;
-  final Uint8List key;
-  final SICStreamCipher cipher;
-  final int? failAfterBytes;
-  int writtenBytes = 0;
-  bool failed = false;
-  bool closed = false;
-
-  void close() {
-    if (closed) return;
-    closed = true;
-    try {
-      file.closeSync();
-    } finally {
-      key.fillRange(0, key.length, 0);
-    }
-  }
-}
+typedef _WireBodyDescriptor = (
+  String? path,
+  TransferableTypedData? data,
+  int length,
+  bool complete,
+  String? contentType,
+  bool deleteAfterRead,
+  String? incompleteReason,
+);
 
 void _workerEntry(SendPort replyPort) {
   final commands = ReceivePort();
-  final sessions = <int, _SpoolSession>{};
   replyPort.send(commands.sendPort);
 
   void sendOk(int reqId, Object? payload) =>
@@ -412,65 +490,6 @@ void _workerEntry(SendPort replyPort) {
     final (op, reqId, arg) = message;
     try {
       switch (op) {
-        case 'spool_open':
-          final (spoolId, path, key, iv, failAfterBytes) =
-              arg! as (int, String, Uint8List, Uint8List, int?);
-          final file = File(path).openSync(mode: FileMode.write);
-          final keyCopy = Uint8List.fromList(key);
-          final cipher = SICStreamCipher(AESEngine())
-            ..init(true, ParametersWithIV(KeyParameter(keyCopy), iv));
-          sessions[spoolId] = _SpoolSession(
-            path,
-            file,
-            keyCopy,
-            cipher,
-            failAfterBytes: failAfterBytes,
-          );
-          sendOk(reqId, null);
-        case 'spool_write':
-          final (spoolId, data) = arg! as (int, TransferableTypedData);
-          final session = sessions[spoolId];
-          if (session == null || session.closed) {
-            throw const FileSystemException('诊断正文写入会话已关闭');
-          }
-          if (session.failed) {
-            throw const FileSystemException('诊断正文写入会话已失败');
-          }
-          try {
-            final bytes = data.materialize().asUint8List();
-            if (session.failAfterBytes != null &&
-                session.writtenBytes >= session.failAfterBytes!) {
-              throw FileSystemException('诊断正文测试注入写入失败', session.path);
-            }
-            final encrypted = Uint8List(bytes.length);
-            session.cipher.processBytes(bytes, 0, bytes.length, encrypted, 0);
-            session.file.writeFromSync(encrypted);
-            session.writtenBytes += bytes.length;
-            sendOk(reqId, null);
-          } catch (_) {
-            session.failed = true;
-            rethrow;
-          }
-        case 'spool_close':
-          final spoolId = arg! as int;
-          final session = sessions.remove(spoolId);
-          session?.close();
-          sendOk(reqId, null);
-        case 'spool_abort':
-          final (spoolId, fallbackPath) = arg! as (int, String?);
-          final session = sessions.remove(spoolId);
-          final path = session?.path ?? fallbackPath;
-          try {
-            session?.close();
-          } catch (_) {}
-          if (path != null) {
-            try {
-              final file = File(path);
-              if (file.existsSync()) file.deleteSync();
-              file.parent.deleteSync();
-            } catch (_) {}
-          }
-          sendOk(reqId, null);
         case 'describe_body':
           final (data, contentType, complete) =
               arg! as (TransferableTypedData, String?, bool);
@@ -478,14 +497,46 @@ void _workerEntry(SendPort replyPort) {
           sendOk(reqId, describeDiagnosticBody(bytes, contentType, complete));
         case 'redact_value':
           sendOk(reqId, DiagnosticRedactor.value(arg));
+        case 'redact_write':
+          final (details, errorChain, stackTrace) =
+              arg! as (Object?, List<Map<String, Object?>>?, String?);
+          final cleanedDetails = details == null
+              ? null
+              : DiagnosticRedactor.value(details);
+          final cleanedChain = errorChain == null
+              ? null
+              : DiagnosticRedactor.value(errorChain);
+          final cleanedStack = stackTrace == null
+              ? null
+              : DiagnosticRedactor.text(stackTrace);
+          sendOk(reqId, (cleanedDetails, cleanedChain, cleanedStack));
         case 'write_body_attachment':
-          final (path, record, bodies) =
+          final (path, record, wireBodies) =
               arg!
                   as (
                     String,
                     Map<String, Object?>,
-                    Map<String, DiagnosticBodyFile>,
+                    Map<String, _WireBodyDescriptor>,
                   );
+          final bodies = <String, DiagnosticBodyFile>{
+            for (final entry in wireBodies.entries)
+              entry.key: entry.value.$2 != null
+                  ? DiagnosticBodyFile._materialized(
+                      bytes: entry.value.$2!.materialize().asUint8List(),
+                      length: entry.value.$3,
+                      complete: entry.value.$4,
+                      contentType: entry.value.$5,
+                      incompleteReason: entry.value.$7,
+                    )
+                  : DiagnosticBodyFile(
+                      path: entry.value.$1!,
+                      length: entry.value.$3,
+                      complete: entry.value.$4,
+                      contentType: entry.value.$5,
+                      deleteAfterRead: entry.value.$6,
+                      incompleteReason: entry.value.$7,
+                    ),
+          };
           sendOk(reqId, writeBodyAttachmentSync(path, record, bodies));
         case 'prepare_record':
           final (line, input, evictedTraces, attachmentsEnabled) =
@@ -506,12 +557,6 @@ void _workerEntry(SendPort replyPort) {
                 ]);
           sendOk(reqId, (prepared.record, bytesData, compressedData));
         case 'shutdown':
-          for (final session in sessions.values) {
-            try {
-              session.close();
-            } catch (_) {}
-          }
-          sessions.clear();
           sendOk(reqId, null);
           commands.close();
       }
@@ -521,7 +566,7 @@ void _workerEntry(SendPort replyPort) {
   });
 }
 
-/// 常驻后台诊断 Isolate 通道，复用单一工作线程执行加密暂存、脱敏、压缩与编解码。
+/// 常驻后台诊断 Isolate 通道，复用单一工作线程执行脱敏、压缩与编解码。
 class DiagnosticWorker {
   DiagnosticWorker._();
 
@@ -641,29 +686,6 @@ class DiagnosticWorker {
     return result as T;
   }
 
-  /// 打开一条加密暂存写入会话。
-  static Future<void> spoolOpen(
-    int spoolId,
-    String path,
-    Uint8List key,
-    Uint8List iv, {
-    int? failAfterBytes,
-  }) => _call<void>('spool_open', (spoolId, path, key, iv, failAfterBytes));
-
-  /// 向指定暂存会话写入一块字节（使用零拷贝 TransferableTypedData）。
-  static Future<void> spoolWrite(int spoolId, Uint8List bytes) => _call<void>(
-    'spool_write',
-    (spoolId, TransferableTypedData.fromList([bytes])),
-  );
-
-  /// 结束并关闭指定暂存会话，同时擦除 Worker 侧密钥副本。
-  static Future<void> spoolClose(int spoolId) =>
-      _call<void>('spool_close', spoolId);
-
-  /// 异常或取消时中止并删除临时文件。
-  static Future<void> spoolAbort(int spoolId, String? path) =>
-      _call<void>('spool_abort', (spoolId, path));
-
   /// 在后台描述 16 KiB–64 KiB 内存正文。
   static Future<Map<String, Object?>> describeBody(
     Uint8List bytes,
@@ -681,12 +703,41 @@ class DiagnosticWorker {
   ) async =>
       await _call<Object?>('redact_value', value) as Map<String, Object?>;
 
-  /// 在后台将临时加密正文解密、再次脱敏并压缩写入附件文件。
+  /// 在后台一次性完成日志写入载荷的详情、异常链与堆栈脱敏。
+  static Future<(Object?, Object?, String?)> redactWritePayload({
+    Object? details,
+    List<Map<String, Object?>>? errorChain,
+    String? stackTrace,
+  }) => _call<(Object?, Object?, String?)>('redact_write', (
+    details,
+    errorChain,
+    stackTrace,
+  ));
+
+  /// 在后台将内存分片（零拷贝）或磁盘文件脱敏并流式压缩写入附件文件。
   static Future<int> writeBodyAttachment(
     String path,
     Map<String, Object?> record,
     Map<String, DiagnosticBodyFile> bodies,
-  ) => _call<int>('write_body_attachment', (path, record, bodies));
+  ) {
+    final wireBodies = <String, _WireBodyDescriptor>{
+      for (final entry in bodies.entries)
+        entry.key: (
+          entry.value.path,
+          entry.value.chunks != null
+              ? TransferableTypedData.fromList(entry.value.chunks!)
+              : entry.value.bytes != null
+              ? TransferableTypedData.fromList([entry.value.bytes!])
+              : null,
+          entry.value.length,
+          entry.value.complete,
+          entry.value.contentType,
+          entry.value.deleteAfterRead,
+          entry.value.incompleteReason,
+        ),
+    };
+    return _call<int>('write_body_attachment', (path, record, wireBodies));
+  }
 
   /// 在后台准备日志记录并完成 UTF-8 编码与可选 gzip 压缩。
   static Future<PreparedLogRecord> prepareRecord(
