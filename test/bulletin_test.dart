@@ -217,6 +217,384 @@ void main() {
     expect((await store.read()).toJson(), data.toJson());
   });
 
+  test('公告列表按分类分片存储，翻页只写变更分类并合并连续写入', () async {
+    final directory = await Directory.systemTemp.createTemp('bulletin-shards-');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = BulletinStore(resolveDirectory: () async => directory);
+
+    Bulletin makeItem(String id, String category) => Bulletin(
+      id: id,
+      title: '公告 $id',
+      url: 'https://bulletin.campus.invalid/info/1/$id.htm',
+      officialCategory: category,
+      publisher: '测试单位',
+      publishedAt: '2026-10-01',
+    );
+
+    final allPage1 = BulletinListPage(
+      items: [makeItem('all-1', '全部公告')],
+      pageNumber: 1,
+      nextUrl: 'https://bulletin.campus.invalid/index/1.htm',
+    );
+    final wjggPage1 = BulletinListPage(
+      items: [makeItem('wj-1', '文件公告')],
+      pageNumber: 1,
+      nextUrl: 'https://bulletin.campus.invalid/wjgg/1.htm',
+    );
+    final wjggPage2 = BulletinListPage(
+      items: [makeItem('wj-2', '文件公告')],
+      pageNumber: 2,
+    );
+
+    final initial = BulletinLocalData(
+      subscription: const BulletinSubscription(
+        enabled: true,
+        topics: {BulletinTopic.academicTalks},
+      ),
+      pages: {'all|1': allPage1, 'wjgg.htm|1': wjggPage1},
+      feed: [allPage1.items.first],
+    );
+    await store.save(initial);
+    expect(store.shardWriteCountForTesting, 2);
+    expect(store.metaWriteCountForTesting, 1);
+
+    final storageDir = Directory(
+      '${directory.path}${Platform.pathSeparator}announcements',
+    );
+    final fileNames = storageDir
+        .listSync()
+        .whereType<File>()
+        .map((file) => file.uri.pathSegments.last)
+        .toSet();
+    expect(
+      fileNames,
+      containsAll([
+        'meta.json',
+        'announcements_${BulletinStore.shardFileSlugForTesting('all')}.json',
+        'announcements_${BulletinStore.shardFileSlugForTesting('wjgg.htm')}.json',
+      ]),
+    );
+    expect(fileNames, isNot(contains('announcements.json')));
+
+    // 仅 wjgg.htm 翻到第 2 页：只重写 wjgg.htm 分片，不碰 all 分片与 meta.json。
+    final paged = BulletinLocalData(
+      subscription: initial.subscription,
+      pages: {
+        'all|1': allPage1,
+        'wjgg.htm|1': wjggPage1,
+        'wjgg.htm|2': wjggPage2,
+      },
+      feed: initial.feed,
+    );
+    await store.save(paged);
+    expect(store.shardWriteCountForTesting, 3);
+    expect(store.metaWriteCountForTesting, 1);
+
+    // 仅更新订阅设置：只写 meta.json，0 次分片写入。
+    final resubscribed = BulletinLocalData(
+      subscription: const BulletinSubscription(
+        enabled: true,
+        topics: {BulletinTopic.academicTalks, BulletinTopic.exams},
+      ),
+      pages: paged.pages,
+      feed: paged.feed,
+    );
+    await store.save(resubscribed);
+    expect(store.shardWriteCountForTesting, 3);
+    expect(store.metaWriteCountForTesting, 2);
+
+    // 同步连续多次保存合并落盘，只保留最新快照。
+    final shardBeforeBurst = store.shardWriteCountForTesting;
+    final burst1 = BulletinLocalData(
+      subscription: resubscribed.subscription,
+      pages: {
+        'all|1': allPage1,
+        'wjgg.htm|1': wjggPage1,
+        'wjgg.htm|2': BulletinListPage(
+          items: [makeItem('wj-2a', '文件公告')],
+          pageNumber: 2,
+        ),
+      },
+      feed: resubscribed.feed,
+    );
+    final burst2 = BulletinLocalData(
+      subscription: resubscribed.subscription,
+      pages: {
+        'all|1': allPage1,
+        'wjgg.htm|1': wjggPage1,
+        'wjgg.htm|2': BulletinListPage(
+          items: [makeItem('wj-2b', '文件公告')],
+          pageNumber: 2,
+        ),
+      },
+      feed: resubscribed.feed,
+    );
+    final burst3 = BulletinLocalData(
+      subscription: resubscribed.subscription,
+      pages: {
+        'all|1': allPage1,
+        'wjgg.htm|1': wjggPage1,
+        'wjgg.htm|2': BulletinListPage(
+          items: [makeItem('wj-2c', '文件公告')],
+          pageNumber: 2,
+        ),
+      },
+      feed: resubscribed.feed,
+    );
+    await Future.wait([
+      store.save(burst1),
+      store.save(burst2),
+      store.save(burst3),
+    ]);
+    expect(store.shardWriteCountForTesting - shardBeforeBurst, 1);
+
+    // 重建存储实例后完整恢复所有分片与订阅。
+    final reopened = BulletinStore(resolveDirectory: () async => directory);
+    expect((await reopened.read()).toJson(), burst3.toJson());
+
+    // 单个分片损坏时，其余分类和订阅仍可正常恢复。
+    final wjggShard = File(
+      '${storageDir.path}${Platform.pathSeparator}'
+      'announcements_${BulletinStore.shardFileSlugForTesting('wjgg.htm')}.json',
+    );
+    await wjggShard.writeAsString('{broken');
+    final degraded = await reopened.read();
+    expect(degraded.subscription.toJson(), burst3.subscription.toJson());
+    expect(degraded.pages.keys, ['all|1']);
+  });
+
+  test('公告缓存平滑兼容旧版 announcements.json 并在保存后自动迁移到分片', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'bulletin-migrate-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final storageDir = Directory(
+      '${directory.path}${Platform.pathSeparator}announcements',
+    )..createSync(recursive: true);
+
+    const legacyItemAll = Bulletin(
+      id: 'legacy-all',
+      title: '旧版全部公告',
+      url: 'https://bulletin.campus.invalid/info/1/10.htm',
+      officialCategory: '全部公告',
+      publisher: '党政办',
+      publishedAt: '2026-09-10',
+    );
+    const legacyItemTalk = Bulletin(
+      id: 'legacy-talk',
+      title: '旧版学术报告',
+      url: 'https://bulletin.campus.invalid/info/1/11.htm',
+      officialCategory: '学术报告',
+      publisher: '科技处',
+      publishedAt: '2026-09-11',
+    );
+    final legacyData = BulletinLocalData(
+      subscription: const BulletinSubscription(
+        enabled: true,
+        topics: {BulletinTopic.importantNotices},
+      ),
+      pages: {
+        'all|1': BulletinListPage(items: [legacyItemAll], pageNumber: 1),
+        'xsbg.htm|1': BulletinListPage(items: [legacyItemTalk], pageNumber: 1),
+      },
+      feed: [legacyItemAll],
+    );
+    final legacyFile = File(
+      '${storageDir.path}${Platform.pathSeparator}announcements.json',
+    );
+    await legacyFile.writeAsString(jsonEncode(legacyData.toJson()));
+
+    final store = BulletinStore(resolveDirectory: () async => directory);
+    expect((await store.read()).toJson(), legacyData.toJson());
+
+    // 保存新数据时将全部已有分类一并迁移为分片并移除旧单文件。
+    final updated = BulletinLocalData(
+      subscription: legacyData.subscription,
+      pages: {
+        ...legacyData.pages,
+        'all|2': BulletinListPage(
+          items: [
+            const Bulletin(
+              id: 'new-all-2',
+              title: '新翻页公告',
+              url: 'https://bulletin.campus.invalid/info/1/12.htm',
+              officialCategory: '全部公告',
+              publisher: '党政办',
+              publishedAt: '2026-09-12',
+            ),
+          ],
+          pageNumber: 2,
+        ),
+      },
+      feed: legacyData.feed,
+    );
+    await store.save(updated);
+    expect(await legacyFile.exists(), isFalse);
+
+    final reopened = BulletinStore(resolveDirectory: () async => directory);
+    expect((await reopened.read()).toJson(), updated.toJson());
+  });
+
+  test('公告分片文件名对大小写分类单射转义，News 与 news 独立读写删除互不碰撞', () async {
+    final upperSlug = BulletinStore.shardFileSlugForTesting('News');
+    final lowerSlug = BulletinStore.shardFileSlugForTesting('news');
+    final lowerOnlyPattern = RegExp(r'^[a-z0-9_-]+$');
+    expect(lowerOnlyPattern.hasMatch(upperSlug), isTrue);
+    expect(lowerOnlyPattern.hasMatch(lowerSlug), isTrue);
+    expect(upperSlug, '_4e_ews');
+    expect(lowerSlug, 'news');
+    expect(upperSlug.toLowerCase(), isNot(lowerSlug.toLowerCase()));
+
+    final directory = await Directory.systemTemp.createTemp('bulletin-case-');
+    addTearDown(() => directory.delete(recursive: true));
+    final store = BulletinStore(resolveDirectory: () async => directory);
+
+    const upperItem = Bulletin(
+      id: 'upper-1',
+      title: '大写分类公告',
+      url: 'https://bulletin.campus.invalid/info/1/upper.htm',
+      officialCategory: 'News',
+      publisher: '测试单位',
+      publishedAt: '2026-10-01',
+    );
+    const lowerItem = Bulletin(
+      id: 'lower-1',
+      title: '小写分类公告',
+      url: 'https://bulletin.campus.invalid/info/1/lower.htm',
+      officialCategory: 'news',
+      publisher: '测试单位',
+      publishedAt: '2026-10-02',
+    );
+    final both = BulletinLocalData(
+      pages: {
+        'News|1': const BulletinListPage(items: [upperItem], pageNumber: 1),
+        'news|1': const BulletinListPage(items: [lowerItem], pageNumber: 1),
+      },
+    );
+    await store.save(both);
+
+    final storageDir = Directory(
+      '${directory.path}${Platform.pathSeparator}announcements',
+    );
+    final upperFile = File(
+      '${storageDir.path}${Platform.pathSeparator}announcements_$upperSlug.json',
+    );
+    final lowerFile = File(
+      '${storageDir.path}${Platform.pathSeparator}announcements_$lowerSlug.json',
+    );
+    expect(await upperFile.exists(), isTrue);
+    expect(await lowerFile.exists(), isTrue);
+
+    final reopened = BulletinStore(resolveDirectory: () async => directory);
+    expect((await reopened.read()).toJson(), both.toJson());
+
+    // 仅删除 News 分类：只删大写转义分片，小写 news 分片不受影响。
+    final onlyLower = BulletinLocalData(
+      pages: {
+        'news|1': const BulletinListPage(items: [lowerItem], pageNumber: 1),
+      },
+    );
+    await store.save(onlyLower);
+    expect(await upperFile.exists(), isFalse);
+    expect(await lowerFile.exists(), isTrue);
+    expect((await reopened.read()).toJson(), onlyLower.toJson());
+  });
+
+  test('慢 read 与并发 save 重叠时不污染增量基线，后续回退写入不会被跳过', () async {
+    final directory = await Directory.systemTemp.createTemp('bulletin-race-');
+    addTearDown(() => directory.delete(recursive: true));
+
+    const itemA = Bulletin(
+      id: 'a-1',
+      title: '快照 A',
+      url: 'https://bulletin.campus.invalid/info/1/a1.htm',
+      officialCategory: '全部公告',
+      publisher: '测试单位',
+      publishedAt: '2026-10-01',
+    );
+    const itemB = Bulletin(
+      id: 'b-1',
+      title: '快照 B',
+      url: 'https://bulletin.campus.invalid/info/1/b1.htm',
+      officialCategory: '全部公告',
+      publisher: '测试单位',
+      publishedAt: '2026-10-02',
+    );
+    final snapshotA = BulletinLocalData(
+      subscription: const BulletinSubscription(
+        enabled: false,
+        topics: {BulletinTopic.courses},
+      ),
+      pages: {
+        'all|1': const BulletinListPage(items: [itemA], pageNumber: 1),
+      },
+      feed: const [itemA],
+    );
+    final snapshotB = BulletinLocalData(
+      subscription: const BulletinSubscription(
+        enabled: true,
+        topics: {BulletinTopic.exams},
+      ),
+      pages: {
+        'all|1': const BulletinListPage(items: [itemB], pageNumber: 1),
+      },
+      feed: const [itemB],
+    );
+
+    final seed = BulletinStore(resolveDirectory: () async => directory);
+    await seed.save(snapshotA);
+
+    final targetShardPath =
+        '${directory.path}${Platform.pathSeparator}announcements'
+        '${Platform.pathSeparator}'
+        'announcements_${BulletinStore.shardFileSlugForTesting('all')}.json';
+    final outerZone = Zone.current;
+    File createRealFile(String path) => outerZone.run(() => File(path));
+
+    final readCaptured = Completer<void>();
+    final allowReadFinish = Completer<void>();
+    var armed = true;
+
+    await IOOverrides.runZoned(
+      () async {
+        final store = BulletinStore(resolveDirectory: () async => directory);
+
+        // 1) 启动 read，在读完旧快照 A 分片后暂停，等待并发 save(B) 落盘。
+        final slowRead = store.read();
+        await readCaptured.future;
+
+        // 2) 并发 save(B) 落盘并建立 B 的增量基线。
+        await store.save(snapshotB);
+
+        // 3) 放行慢 read，其返回的旧快照 A 不得覆写掉 B 的增量基线。
+        allowReadFinish.complete();
+        expect((await slowRead).toJson(), snapshotA.toJson());
+
+        // 4) 回退写入 snapshotA：必须真正写盘，不可被错误基线静默跳过。
+        final shardsBeforeRevert = store.shardWriteCountForTesting;
+        final metaBeforeRevert = store.metaWriteCountForTesting;
+        await store.save(snapshotA);
+        expect(store.shardWriteCountForTesting, shardsBeforeRevert + 1);
+        expect(store.metaWriteCountForTesting, metaBeforeRevert + 1);
+      },
+      createFile: (path) {
+        final real = createRealFile(path);
+        if (armed && path == targetShardPath) {
+          armed = false;
+          return _DelayedReadFile(
+            real,
+            onReadCaptured: readCaptured.complete,
+            gate: allowReadFinish.future,
+          );
+        }
+        return real;
+      },
+    );
+
+    final reopened = BulletinStore(resolveDirectory: () async => directory);
+    expect((await reopened.read()).toJson(), snapshotA.toJson());
+  });
+
   group('公告附件下载文件名', () {
     late Directory directory;
 
@@ -884,6 +1262,98 @@ void main() {
             .text,
         '正文 24',
       );
+      // 首次懒加载目录索引后，后续连续写入与淘汰不再扫盘。
+      expect(store.directoryScanCountForTesting, 1);
+    });
+
+    test('正文缓存内存索引支持过期精准淘汰、大文档往返与外部删档自愈，且不重复扫盘', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'bulletin-index-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      var now = DateTime.utc(2026, 11, 14, 12);
+      final store = BulletinDetailStore(
+        resolveDirectory: () async => directory,
+        now: () => now,
+      );
+
+      // 保存超过 compute 阈值（> 32 KiB）的大文档以及多篇普通文档。
+      final largeText = '长公告正文' * 9000;
+      final largeUri = Uri.parse(detailBulletin(100).url);
+      await store.save(largeUri, doc(largeText));
+      for (var i = 0; i < 10; i++) {
+        now = now.add(const Duration(minutes: 1));
+        await store.save(Uri.parse(detailBulletin(i).url), doc('正文 $i'));
+      }
+      expect(store.directoryScanCountForTesting, 1);
+      expect(
+        (await store.read(largeUri))!.document.blocks.single.text,
+        largeText,
+      );
+
+      // 推进 7 天后写入新篇：通过内存索引直接精准删除全部过期文件，无需再次扫盘。
+      now = now.add(const Duration(days: 7));
+      final freshUri = Uri.parse(detailBulletin(200).url);
+      await store.save(freshUri, doc('最新正文'));
+      expect(store.directoryScanCountForTesting, 1);
+      expect(snapshots(directory), hasLength(1));
+      expect(await store.read(largeUri), isNull);
+      expect((await store.read(freshUri))!.document.blocks.single.text, '最新正文');
+
+      // 模拟系统清理缓存目录删除底层文件，读取安静未命中并自愈。
+      await snapshots(directory).single.delete();
+      expect(await store.read(freshUri), isNull);
+    });
+
+    test('缓存目录被外部整目录删除后再次 save 仍成功且不残留幽灵索引', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'bulletin-dir-purged-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      var now = DateTime.utc(2026, 11, 14, 12);
+      final store = BulletinDetailStore(
+        resolveDirectory: () async => directory,
+        now: () => now,
+      );
+
+      for (var i = 0; i < 24; i++) {
+        await store.save(Uri.parse(detailBulletin(i).url), doc('旧正文 $i'));
+        now = now.add(const Duration(minutes: 1));
+      }
+      expect(snapshots(directory), hasLength(24));
+      expect(store.directoryScanCountForTesting, 1);
+
+      // 模拟系统直接清理整个临时缓存子目录。
+      final cacheDir = Directory(
+        '${directory.path}${Platform.pathSeparator}bulletin_details_v1',
+      );
+      await cacheDir.delete(recursive: true);
+      expect(await cacheDir.exists(), isFalse);
+
+      // 整目录消失后的首次写入必须自动重建目录并成功落盘。
+      final firstAfterPurge = Uri.parse(detailBulletin(100).url);
+      await store.save(firstAfterPurge, doc('重建后正文 100'));
+      expect(await cacheDir.exists(), isTrue);
+      expect(snapshots(directory), hasLength(1));
+      expect(store.directoryScanCountForTesting, 2);
+      expect(
+        (await store.read(firstAfterPurge))!.document.blocks.single.text,
+        '重建后正文 100',
+      );
+      // 已被外部清空的旧条目不再残留于内存索引。
+      expect(await store.read(Uri.parse(detailBulletin(0).url)), isNull);
+      expect(await store.read(Uri.parse(detailBulletin(23).url)), isNull);
+
+      // 再写入 23 篇（共 24 篇）不应因残留幽灵索引而提前淘汰重建后的第一篇。
+      for (var i = 101; i < 124; i++) {
+        now = now.add(const Duration(minutes: 1));
+        await store.save(Uri.parse(detailBulletin(i).url), doc('重建后正文 $i'));
+      }
+      expect(snapshots(directory), hasLength(24));
+      expect(
+        (await store.read(firstAfterPurge))!.document.blocks.single.text,
+        '重建后正文 100',
+      );
     });
 
     test('预加载与主动打开同一篇共用请求，离开后不发下一篇', () async {
@@ -1144,4 +1614,36 @@ class _HomeCardFakeApi extends BulletinApi {
     }
     return page;
   }
+}
+
+class _DelayedReadFile implements File {
+  _DelayedReadFile(
+    this._inner, {
+    required this.onReadCaptured,
+    required this.gate,
+  });
+
+  final File _inner;
+  final void Function() onReadCaptured;
+  final Future<void> gate;
+
+  @override
+  String get path => _inner.path;
+
+  @override
+  Uri get uri => _inner.uri;
+
+  @override
+  Future<bool> exists() => _inner.exists();
+
+  @override
+  Future<String> readAsString({Encoding encoding = utf8}) async {
+    final content = await _inner.readAsString(encoding: encoding);
+    onReadCaptured();
+    await gate;
+    return content;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
