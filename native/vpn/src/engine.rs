@@ -4,18 +4,18 @@ use crate::{frame, link::IpLink};
 use mio::{Events, Interest, Poll, Token, Waker};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{json, Value};
-use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
+use smoltcp::iface::{Config, Interface, PollResult, SocketHandle, SocketSet};
 use smoltcp::socket::{dns, tcp};
 use smoltcp::time::{Duration as NetDuration, Instant as NetInstant};
 use smoltcp::wire::{DnsQueryType, HardwareAddress, IpAddress, IpCidr};
 use socket2::{SockRef, TcpKeepalive};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 #[cfg(test)]
 use std::net::TcpListener;
 use std::net::{Ipv4Addr, Shutdown, TcpStream, ToSocketAddrs};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -25,6 +25,10 @@ use std::time::{Duration, Instant};
 const MAX_CONNECTIONS: usize = 128;
 /// 尚未发出目标请求的本地连接上限，防止突发连接在握手阶段占满文件描述符。
 const MAX_HANDSHAKES: usize = 32;
+/// Runner 级 DNS 缓存容量上限（按过期优先 + 最旧访问淘汰）。
+const DNS_CACHE_CAPACITY: usize = 128;
+/// Runner 级 DNS 正缓存 TTL（单调时钟）。
+const DNS_CACHE_TTL: Duration = Duration::from_secs(240);
 /// 本地客户端发出完整 CONNECT 或 SOCKS5 请求的期限。
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const BUFFER_SIZE: usize = 64 * 1024;
@@ -210,16 +214,203 @@ fn resolve(
     }
 }
 
+/// 引擎健康状态：全原子无锁维护，热循环更新进度与收包统计不触发 Mutex 锁竞争。
 struct Health {
-    progress: Instant,
-    received: Instant,
-    heartbeats: u32,
-    received_bytes: u64,
-    recovering: bool,
-    draining: bool,
-    dns_timeouts: u64,
-    tcp_timeouts: u64,
-    loop_iterations: u64,
+    epoch: Instant,
+    progress_us: AtomicI64,
+    received_us: AtomicI64,
+    heartbeats: AtomicU32,
+    received_bytes: AtomicU64,
+    recovering: AtomicBool,
+    draining: AtomicBool,
+    dns_timeouts: AtomicU64,
+    tcp_timeouts: AtomicU64,
+    loop_iterations: AtomicU64,
+}
+
+impl Health {
+    fn new(now: Instant) -> Self {
+        Self {
+            epoch: now,
+            progress_us: AtomicI64::new(0),
+            received_us: AtomicI64::new(0),
+            heartbeats: AtomicU32::new(0),
+            received_bytes: AtomicU64::new(0),
+            recovering: AtomicBool::new(false),
+            draining: AtomicBool::new(false),
+            dns_timeouts: AtomicU64::new(0),
+            tcp_timeouts: AtomicU64::new(0),
+            loop_iterations: AtomicU64::new(0),
+        }
+    }
+
+    fn offset_us(&self, now: Instant) -> i64 {
+        now.saturating_duration_since(self.epoch)
+            .as_micros()
+            .min(i64::MAX as u128) as i64
+    }
+
+    fn elapsed_since_us(&self, recorded_us: i64, now: Instant) -> Duration {
+        let diff = self.offset_us(now).saturating_sub(recorded_us).max(0) as u64;
+        Duration::from_micros(diff)
+    }
+
+    fn record_progress(&self, now: Instant) {
+        self.progress_us
+            .store(self.offset_us(now), Ordering::Relaxed);
+        self.loop_iterations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn record_received_bytes(&self, count: u64) {
+        self.received_bytes.fetch_add(count, Ordering::Relaxed);
+    }
+
+    /// 记录收到完整协议帧并清除恢复状态，返回此前是否处于恢复中。
+    fn record_complete_frame(&self, now: Instant) -> bool {
+        self.received_us
+            .store(self.offset_us(now), Ordering::Release);
+        self.recovering.swap(false, Ordering::AcqRel)
+    }
+
+    fn set_heartbeats(&self, count: u32) {
+        self.heartbeats.store(count, Ordering::Relaxed);
+    }
+
+    fn set_recovering(&self, value: bool) {
+        self.recovering.store(value, Ordering::Release);
+    }
+
+    fn set_draining(&self, value: bool) {
+        self.draining.store(value, Ordering::Release);
+    }
+
+    fn inc_dns_timeouts(&self) {
+        self.dns_timeouts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn inc_tcp_timeouts(&self) {
+        self.tcp_timeouts.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    fn set_received_ago(&self, now: Instant, ago: Duration) {
+        let target = self
+            .offset_us(now)
+            .saturating_sub(ago.as_micros().min(i64::MAX as u128) as i64);
+        self.received_us.store(target, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    fn received_us(&self) -> i64 {
+        self.received_us.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    fn received_bytes(&self) -> u64 {
+        self.received_bytes.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    fn is_recovering(&self) -> bool {
+        self.recovering.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::Acquire)
+    }
+}
+
+/// 归一化 DNS 查询域名（忽略大小写与末尾根点）。
+fn normalize_dns_host(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+struct CachedDnsEntry {
+    ip: IpAddress,
+    expires_at: Instant,
+    last_accessed: Instant,
+}
+
+/// Runner 级轻量有界 TTL DNS 缓存：使用单调时钟，满容时优先清理过期条目，再淘汰最旧访问条目。
+/// 仅缓存成功解析的 A 记录，解析失败不写入缓存，避免瞬断污染。
+struct DnsCache {
+    entries: HashMap<String, CachedDnsEntry>,
+    capacity: usize,
+    ttl: Duration,
+}
+
+impl DnsCache {
+    fn new(capacity: usize, ttl: Duration) -> Self {
+        Self {
+            entries: HashMap::with_capacity(capacity.min(16)),
+            capacity,
+            ttl,
+        }
+    }
+
+    fn get(&mut self, key: &str, now: Instant) -> Option<IpAddress> {
+        let expired = self
+            .entries
+            .get(key)
+            .is_some_and(|entry| now >= entry.expires_at);
+        if expired {
+            self.entries.remove(key);
+            return None;
+        }
+        let entry = self.entries.get_mut(key)?;
+        entry.last_accessed = now;
+        Some(entry.ip)
+    }
+
+    fn insert(&mut self, key: String, ip: IpAddress, now: Instant) {
+        if self.capacity == 0 {
+            return;
+        }
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.ip = ip;
+            entry.expires_at = now + self.ttl;
+            entry.last_accessed = now;
+            return;
+        }
+        if self.entries.len() >= self.capacity {
+            // 先清理全部已过期条目；仍满时淘汰最旧访问条目。
+            self.entries.retain(|_, entry| now < entry.expires_at);
+            if self.entries.len() >= self.capacity {
+                if let Some(oldest_key) = self
+                    .entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_accessed)
+                    .map(|(k, _)| k.clone())
+                {
+                    self.entries.remove(&oldest_key);
+                }
+            }
+        }
+        self.entries.insert(
+            key,
+            CachedDnsEntry {
+                ip,
+                expires_at: now + self.ttl,
+                last_accessed: now,
+            },
+        );
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// 单飞 DNS 查询状态：同域名并发查询复用一个 smoltcp DNS 槽，完成后统一唤醒等待流。
+struct InFlightDns {
+    query: dns::QueryHandle,
+    waiters: Vec<Token>,
 }
 
 fn error(kind: io::ErrorKind, message: &str) -> io::Error {
@@ -267,6 +458,7 @@ fn configure_keepalive(mut apply: impl FnMut(&TcpKeepalive) -> io::Result<()>) {
 
 enum Command {
     Probe(String, Duration, SyncSender<io::Result<()>>),
+    ClearDnsCache(Option<SyncSender<()>>),
     #[cfg(test)]
     SimulateSuspend(SyncSender<()>),
 }
@@ -276,7 +468,7 @@ pub struct Handle {
     commands: SyncSender<Command>,
     running: Arc<AtomicBool>,
     exit_reason: Arc<Mutex<Option<String>>>,
-    health: Arc<Mutex<Health>>,
+    health: Arc<Health>,
     socket: Arc<TcpStream>,
     waker: Arc<Waker>,
     engine_id: Arc<AtomicU64>,
@@ -306,15 +498,26 @@ impl Handle {
         let _ = self.waker.wake();
     }
     pub fn status(&self) -> Value {
-        let health = self.health.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
         let alive = self.alive();
-        json!({"alive": alive, "healthy": alive && !health.recovering && !health.draining,
-            "needsProbe": alive && (health.received.elapsed() >= RECEIVE_TIMEOUT || health.recovering),
-            "exitReason": self.exit_reason(), "loopIdleMs": health.progress.elapsed().as_millis(),
-            "rxIdleMs": health.received.elapsed().as_millis(), "heartbeats": health.heartbeats,
-            "receivedBytes": health.received_bytes, "recovering": health.recovering, "draining": health.draining,
-            "dnsTimeouts": health.dns_timeouts, "tcpTimeouts": health.tcp_timeouts,
-            "loopIterations": health.loop_iterations})
+        let recovering = self.health.recovering.load(Ordering::Acquire);
+        let draining = self.health.draining.load(Ordering::Acquire);
+        let progress_elapsed = self
+            .health
+            .elapsed_since_us(self.health.progress_us.load(Ordering::Relaxed), now);
+        let received_elapsed = self
+            .health
+            .elapsed_since_us(self.health.received_us.load(Ordering::Acquire), now);
+        json!({"alive": alive, "healthy": alive && !recovering && !draining,
+            "needsProbe": alive && (received_elapsed >= RECEIVE_TIMEOUT || recovering),
+            "exitReason": self.exit_reason(), "loopIdleMs": progress_elapsed.as_millis(),
+            "rxIdleMs": received_elapsed.as_millis(),
+            "heartbeats": self.health.heartbeats.load(Ordering::Relaxed),
+            "receivedBytes": self.health.received_bytes.load(Ordering::Relaxed),
+            "recovering": recovering, "draining": draining,
+            "dnsTimeouts": self.health.dns_timeouts.load(Ordering::Relaxed),
+            "tcpTimeouts": self.health.tcp_timeouts.load(Ordering::Relaxed),
+            "loopIterations": self.health.loop_iterations.load(Ordering::Relaxed)})
     }
     pub fn probe(&self, host: String, timeout: Duration) -> io::Result<()> {
         if !self.alive() {
@@ -337,6 +540,21 @@ impl Handle {
                     "VPN 探测未完成",
                 )
             })?
+    }
+    /// 通知事件循环清空 Runner 级 DNS 缓存（例如网络变化或手动刷新时）。
+    #[allow(dead_code)]
+    pub fn clear_dns_cache(&self) -> io::Result<()> {
+        if !self.alive() {
+            return Err(error(io::ErrorKind::NotConnected, "VPN 隧道已关闭"));
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.commands
+            .try_send(Command::ClearDnsCache(Some(sender)))
+            .map_err(|_| error(io::ErrorKind::WouldBlock, "VPN 控制队列不可用"))?;
+        self.waker.wake()?;
+        receiver
+            .recv_timeout(Duration::from_secs(1))
+            .map_err(|_| error(io::ErrorKind::TimedOut, "清空 DNS 缓存未完成"))
     }
 }
 
@@ -481,17 +699,7 @@ fn start_inner(
     let running = Arc::new(AtomicBool::new(true));
     let exit_reason = Arc::new(Mutex::new(None));
     let now = Instant::now();
-    let health = Arc::new(Mutex::new(Health {
-        progress: now,
-        received: now,
-        heartbeats: 0,
-        received_bytes: 0,
-        recovering: false,
-        draining: false,
-        dns_timeouts: 0,
-        tcp_timeouts: 0,
-        loop_iterations: 0,
-    }));
+    let health = Arc::new(Health::new(now));
     let control_socket = Arc::new(tunnel.sock.try_clone()?);
     let tunnel = StreamOwned::new(tunnel.conn, mio::net::TcpStream::from_std(tunnel.sock));
     let mut runner = Runner::new(
@@ -548,7 +756,8 @@ fn start_inner(
 }
 
 struct Flow {
-    query: Option<dns::QueryHandle>,
+    /// 正在等待单飞 DNS 查询的归一化域名；为空表示不在 DNS 等待阶段。
+    dns_host: Option<String>,
     tcp: Option<SocketHandle>,
     port: u16,
     deadline: Instant,
@@ -567,6 +776,12 @@ struct Flow {
     reject: bool,
     local_eof: bool,
     remote_eof: bool,
+    /// 已在当前或下一轮待推进队列中，避免重复入队。
+    queued: bool,
+    /// 本地回环 Socket 仍有可读数据或上次读取未触达 WouldBlock（受发送窗口/预算限制暂停）。
+    local_readable: bool,
+    /// 本地回环 Socket 写入已触达 WouldBlock，等待 WRITABLE 事件解除。
+    local_write_blocked: bool,
     touched: Instant,
 }
 
@@ -587,7 +802,7 @@ struct Runner {
     waker: Arc<Waker>,
     listener: Option<mio::net::TcpListener>,
     probe_host: String,
-    /// 已发出目标请求的连接数；主循环处理时 `flows` 会被临时取走，因此单独计数。
+    /// 已发出目标请求的连接数；用于在接收新连接与校验配额时 O(1) 计数。
     tunnel_flows: usize,
     next_token: usize,
     engine_id: Arc<AtomicU64>,
@@ -595,9 +810,24 @@ struct Runner {
     interface: Interface,
     sockets: SocketSet<'static>,
     dns: SocketHandle,
+    dns_cache: DnsCache,
+    in_flight_dns: HashMap<String, InFlightDns>,
     commands: Receiver<Command>,
     running: Arc<AtomicBool>,
-    flows: Vec<Flow>,
+    flows: HashMap<Token, Flow>,
+    /// 本轮或下轮需要推进的活跃流 Token 队列。
+    pending_flows: Vec<Token>,
+    pending_accept: bool,
+    pending_tls: bool,
+    pending_commands: bool,
+    /// TLS 读循环因预算上限或接收背压提前退出，未触达 WouldBlock，需继续读取。
+    tls_read_pending: bool,
+    /// 用户态协议栈被写入/新建/关闭操作修改，需要执行 interface.poll()。
+    stack_dirty: bool,
+    /// smoltcp 下一次定时器到期时间缓存：None 表示未计算或已失效，Some(None) 表示已确认无待触发定时器。
+    next_iface_poll: Option<Option<NetInstant>>,
+    /// 全部活跃流中最早的超时时间（用于跳过无到期流时的扫描）。
+    next_flow_deadline: Option<Instant>,
     local_port: u16,
     decoder: frame::Decoder,
     output: VecDeque<Vec<u8>>,
@@ -607,7 +837,7 @@ struct Runner {
     last_received: Instant,
     last_heartbeat: Instant,
     heartbeat: u32,
-    health: Arc<Mutex<Health>>,
+    health: Arc<Health>,
     last_progress: Instant,
     recovery_deadline: Option<Instant>,
     io_progress: u64,
@@ -622,6 +852,8 @@ struct Runner {
     io_budget: usize,
     #[cfg(test)]
     io_chunk_limit: usize,
+    #[cfg(test)]
+    local_read_syscalls: u64,
 }
 
 /// 本地连接使用的代理协议；首字节为 0x05 时按 SOCKS5，否则按 HTTP CONNECT。
@@ -767,10 +999,10 @@ impl Runner {
         info: &frame::AuthInfo,
         commands: Receiver<Command>,
         running: Arc<AtomicBool>,
-        health: Arc<Mutex<Health>>,
+        health: Arc<Health>,
         probe_host: String,
     ) -> io::Result<Self> {
-        let mut device = IpLink::default();
+        let mut device = IpLink::with_tx_headroom(frame::DATA_HEADER_LEN);
         let mut config = Config::new(HardwareAddress::Ip);
         config.random_seed = u64::from_le_bytes(random()?);
         let mut interface = Interface::new(config, &mut device, NetInstant::from_millis(0));
@@ -809,9 +1041,19 @@ impl Runner {
             interface,
             sockets,
             dns,
+            dns_cache: DnsCache::new(DNS_CACHE_CAPACITY, DNS_CACHE_TTL),
+            in_flight_dns: HashMap::new(),
             commands,
             running,
-            flows: Vec::new(),
+            flows: HashMap::new(),
+            pending_flows: Vec::new(),
+            pending_accept: true,
+            pending_tls: true,
+            pending_commands: true,
+            tls_read_pending: true,
+            stack_dirty: true,
+            next_iface_poll: None,
+            next_flow_deadline: None,
             local_port: 49152 + (u16::from_le_bytes(random()?) % 16384),
             decoder: frame::Decoder::default(),
             output: VecDeque::new(),
@@ -836,7 +1078,299 @@ impl Runner {
             io_budget: IO_BUDGET,
             #[cfg(test)]
             io_chunk_limit: usize::MAX,
+            #[cfg(test)]
+            local_read_syscalls: 0,
         })
+    }
+
+    fn flow_deadline(flow: &Flow) -> Instant {
+        if flow.established || flow.reject {
+            flow.touched + Duration::from_secs(180)
+        } else {
+            flow.deadline
+        }
+    }
+
+    fn note_flow_deadline(&mut self, deadline: Instant) {
+        self.next_flow_deadline = Some(match self.next_flow_deadline {
+            Some(existing) => existing.min(deadline),
+            None => deadline,
+        });
+    }
+
+    fn enqueue_flow(&mut self, token: Token) {
+        if let Some(flow) = self.flows.get_mut(&token) {
+            if !flow.queued {
+                flow.queued = true;
+                self.pending_flows.push(token);
+            }
+        }
+    }
+
+    fn enqueue_all_flows(&mut self) {
+        for (&token, flow) in &mut self.flows {
+            if !flow.queued {
+                flow.queued = true;
+                self.pending_flows.push(token);
+            }
+        }
+    }
+
+    fn enqueue_expired_flows(&mut self, now: Instant) {
+        let mut next_deadline: Option<Instant> = None;
+        for (&token, flow) in &mut self.flows {
+            let deadline = Self::flow_deadline(flow);
+            if now >= deadline {
+                if !flow.queued {
+                    flow.queued = true;
+                    self.pending_flows.push(token);
+                }
+            } else {
+                next_deadline = Some(match next_deadline {
+                    Some(existing) => existing.min(deadline),
+                    None => deadline,
+                });
+            }
+        }
+        self.next_flow_deadline = next_deadline;
+    }
+
+    /// 将某条流从单飞 DNS 等待列表移除；仅当最后一个等待者离开时才取消底层查询。
+    fn detach_flow_from_dns(&mut self, token: Token, host: &str) {
+        let remove = if let Some(entry) = self.in_flight_dns.get_mut(host) {
+            entry.waiters.retain(|&waiter| waiter != token);
+            entry.waiters.is_empty()
+        } else {
+            false
+        };
+        if remove {
+            if let Some(entry) = self.in_flight_dns.remove(host) {
+                self.sockets
+                    .get_mut::<dns::Socket>(self.dns)
+                    .cancel_query(entry.query);
+                self.mark_stack_dirty();
+            }
+        }
+    }
+
+    fn cancel_all_in_flight_dns(&mut self) {
+        if self.in_flight_dns.is_empty() {
+            return;
+        }
+        let dns_socket = self.sockets.get_mut::<dns::Socket>(self.dns);
+        for (_, entry) in self.in_flight_dns.drain() {
+            dns_socket.cancel_query(entry.query);
+        }
+        for flow in self.flows.values_mut() {
+            flow.dns_host = None;
+        }
+        self.mark_stack_dirty();
+    }
+
+    fn poll_in_flight_dns(&mut self, now: Instant) {
+        if self.in_flight_dns.is_empty() {
+            return;
+        }
+        let mut completed = Vec::new();
+        {
+            let dns_socket = self.sockets.get_mut::<dns::Socket>(self.dns);
+            for (host, entry) in &self.in_flight_dns {
+                match dns_socket.get_query_result(entry.query) {
+                    Ok(addresses) => {
+                        completed.push((host.clone(), Ok(addresses.first().copied())));
+                    }
+                    Err(dns::GetQueryResultError::Pending) => {}
+                    Err(_) => {
+                        completed.push((host.clone(), Err(())));
+                    }
+                }
+            }
+        }
+        for (host, outcome) in completed {
+            let Some(entry) = self.in_flight_dns.remove(&host) else {
+                continue;
+            };
+            let resolved_ip = match outcome {
+                Ok(Some(ip)) => {
+                    self.dns_cache.insert(host, ip, now);
+                    Some(ip)
+                }
+                _ => None,
+            };
+            for token in entry.waiters {
+                let port = {
+                    let Some(flow) = self.flows.get_mut(&token) else {
+                        continue;
+                    };
+                    flow.dns_host = None;
+                    if flow.reject || flow.established || self.terminal.is_some() {
+                        None
+                    } else {
+                        Some(flow.port)
+                    }
+                };
+                if let Some(port) = port {
+                    match resolved_ip {
+                        Some(ip) => {
+                            let connect_result = self.connect_tcp(ip, port);
+                            let tcp_deadline = now + TCP_OPEN_TIMEOUT;
+                            self.note_flow_deadline(tcp_deadline);
+                            if let Some(flow) = self.flows.get_mut(&token) {
+                                flow.deadline = tcp_deadline;
+                                match connect_result {
+                                    Ok(tcp) => {
+                                        flow.tcp = Some(tcp);
+                                        self.mark_stack_dirty();
+                                    }
+                                    Err(_) => Self::respond(flow, Reply::Failure),
+                                }
+                            }
+                        }
+                        None => {
+                            if let Some(flow) = self.flows.get_mut(&token) {
+                                Self::respond(flow, Reply::Unreachable);
+                            }
+                        }
+                    }
+                }
+                self.enqueue_flow(token);
+            }
+        }
+    }
+
+    fn enqueue_stack_ready_flows(&mut self) {
+        for (&token, flow) in &mut self.flows {
+            if flow.queued {
+                continue;
+            }
+            let Some(handle) = flow.tcp else {
+                continue;
+            };
+            let socket = self.sockets.get::<tcp::Socket>(handle);
+            let ready = if !flow.established {
+                matches!(
+                    socket.state(),
+                    tcp::State::Established | tcp::State::CloseWait | tcp::State::Closed
+                )
+            } else {
+                (!flow.local_write_blocked && socket.can_recv())
+                    || (!flow.remote_eof && !socket.may_recv() && !socket.can_recv())
+                    || socket.state() == tcp::State::Closed
+                    || (self.terminal.is_none()
+                        && !flow.local_eof
+                        && (flow.local_readable || !flow.ingress.is_empty())
+                        && socket.can_send()
+                        && socket.send_queue() < socket.send_capacity())
+            };
+            if ready {
+                flow.queued = true;
+                self.pending_flows.push(token);
+            }
+        }
+    }
+
+    /// 标记用户态协议栈已被修改，同时使已缓存的下次 poll 定时器失效。
+    fn mark_stack_dirty(&mut self) {
+        self.stack_dirty = true;
+        self.next_iface_poll = None;
+    }
+
+    fn poll_interface(&mut self, timestamp: NetInstant, now: Instant) {
+        if !self.device.can_transmit() {
+            return;
+        }
+        let was_dirty = self.stack_dirty;
+        let had_incoming = !self.device.incoming.is_empty();
+        let timer_due = self
+            .next_iface_poll
+            .flatten()
+            .is_some_and(|due| timestamp >= due);
+        if !was_dirty && !had_incoming && !timer_due {
+            return;
+        }
+        self.stack_dirty = false;
+        let result = self
+            .interface
+            .poll(timestamp, &mut self.device, &mut self.sockets);
+        self.next_iface_poll = Some(
+            self.interface
+                .poll_delay(timestamp, &self.sockets)
+                .map(|delay| timestamp + delay),
+        );
+        if !self.device.outgoing.is_empty() {
+            self.pending_tls = true;
+        }
+        let state_changed = matches!(result, PollResult::SocketStateChanged);
+        if state_changed || timer_due || (was_dirty && !self.in_flight_dns.is_empty()) {
+            self.poll_in_flight_dns(now);
+        }
+        if state_changed || timer_due {
+            self.enqueue_stack_ready_flows();
+        }
+    }
+
+    fn dispatch_events(&mut self) {
+        for event in self.events.iter() {
+            match event.token() {
+                TUNNEL => {
+                    self.pending_tls = true;
+                    if event.is_readable() || event.is_read_closed() || event.is_error() {
+                        self.tls_read_pending = true;
+                    }
+                    if event.is_writable() || event.is_write_closed() || event.is_error() {
+                        self.tls_write_blocked = false;
+                    }
+                }
+                LISTENER => {
+                    self.pending_accept = true;
+                }
+                CONTROL => {
+                    self.pending_commands = true;
+                }
+                token => {
+                    if let Some(flow) = self.flows.get_mut(&token) {
+                        if event.is_readable() || event.is_read_closed() || event.is_error() {
+                            flow.local_readable = true;
+                        }
+                        if event.is_writable() || event.is_write_closed() || event.is_error() {
+                            flow.local_write_blocked = false;
+                        }
+                        if !flow.queued {
+                            flow.queued = true;
+                            self.pending_flows.push(token);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn advance_pending_flows(&mut self) {
+        if self.pending_flows.is_empty() {
+            return;
+        }
+        let mut batch = std::mem::take(&mut self.pending_flows);
+        for token in batch.drain(..) {
+            let Some(mut flow) = self.flows.remove(&token) else {
+                continue;
+            };
+            flow.queued = false;
+            match self.advance(&mut flow) {
+                Ok(true) => {
+                    let re_enqueue = flow.queued;
+                    let deadline = Self::flow_deadline(&flow);
+                    self.flows.insert(token, flow);
+                    self.note_flow_deadline(deadline);
+                    if re_enqueue {
+                        self.pending_flows.push(token);
+                    }
+                }
+                Ok(false) | Err(_) => self.remove(flow),
+            }
+        }
+        if self.pending_flows.is_empty() {
+            self.pending_flows = batch;
+        }
     }
 
     fn io_budget(&self) -> usize {
@@ -905,32 +1439,46 @@ impl Runner {
                         continue;
                     }
                     local.set_nodelay(true)?;
-                    let token = Token(self.next_token);
+                    let mut token = Token(self.next_token);
+                    while self.flows.contains_key(&token) {
+                        self.next_token = self.next_token.wrapping_add(1).max(3);
+                        token = Token(self.next_token);
+                    }
                     self.next_token = self.next_token.wrapping_add(1).max(3);
                     self.poll
                         .registry()
                         .register(&mut local, token, Interest::READABLE)?;
-                    self.flows.push(Flow {
-                        query: None,
-                        tcp: None,
-                        port: 0,
-                        deadline: Instant::now() + HANDSHAKE_TIMEOUT,
-                        connect_started: None,
-                        local,
+                    let now = Instant::now();
+                    let deadline = now + HANDSHAKE_TIMEOUT;
+                    self.flows.insert(
                         token,
-                        interest: Interest::READABLE,
-                        headers: Vec::new(),
-                        pending: Vec::new(),
-                        pending_offset: 0,
-                        ingress: Vec::new(),
-                        protocol: Protocol::Unknown,
-                        requested: false,
-                        established: false,
-                        reject: false,
-                        local_eof: false,
-                        remote_eof: false,
-                        touched: Instant::now(),
-                    });
+                        Flow {
+                            dns_host: None,
+                            tcp: None,
+                            port: 0,
+                            deadline,
+                            connect_started: None,
+                            local,
+                            token,
+                            interest: Interest::READABLE,
+                            headers: Vec::new(),
+                            pending: Vec::new(),
+                            pending_offset: 0,
+                            ingress: Vec::new(),
+                            protocol: Protocol::Unknown,
+                            requested: false,
+                            established: false,
+                            reject: false,
+                            local_eof: false,
+                            remote_eof: false,
+                            queued: true,
+                            local_readable: true,
+                            local_write_blocked: false,
+                            touched: now,
+                        },
+                    );
+                    self.pending_flows.push(token);
+                    self.note_flow_deadline(deadline);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e),
@@ -1046,20 +1594,55 @@ impl Runner {
         flow.connect_started = Some(now);
         if let Ok(ip) = host.parse::<Ipv4Addr>() {
             flow.deadline = now + TCP_OPEN_TIMEOUT;
+            self.note_flow_deadline(flow.deadline);
             match self.connect_tcp(ip.into(), port) {
-                Ok(tcp) => flow.tcp = Some(tcp),
+                Ok(tcp) => {
+                    flow.tcp = Some(tcp);
+                    self.mark_stack_dirty();
+                }
                 Err(_) => Self::respond(flow, Reply::Failure),
             }
-        } else {
-            flow.deadline = now + DNS_OPEN_TIMEOUT;
-            match self.sockets.get_mut::<dns::Socket>(self.dns).start_query(
-                self.interface.context(),
-                host,
-                DnsQueryType::A,
-            ) {
-                Ok(query) => flow.query = Some(query),
+            return;
+        }
+        let key = normalize_dns_host(host);
+        if let Some(ip) = self.dns_cache.get(&key, now) {
+            flow.deadline = now + TCP_OPEN_TIMEOUT;
+            self.note_flow_deadline(flow.deadline);
+            match self.connect_tcp(ip, port) {
+                Ok(tcp) => {
+                    flow.tcp = Some(tcp);
+                    self.mark_stack_dirty();
+                }
                 Err(_) => Self::respond(flow, Reply::Failure),
             }
+            return;
+        }
+        flow.deadline = now + DNS_OPEN_TIMEOUT;
+        self.note_flow_deadline(flow.deadline);
+        if let Some(in_flight) = self.in_flight_dns.get_mut(&key) {
+            if !in_flight.waiters.contains(&flow.token) {
+                in_flight.waiters.push(flow.token);
+            }
+            flow.dns_host = Some(key);
+            return;
+        }
+        match self.sockets.get_mut::<dns::Socket>(self.dns).start_query(
+            self.interface.context(),
+            &key,
+            DnsQueryType::A,
+        ) {
+            Ok(query) => {
+                self.in_flight_dns.insert(
+                    key.clone(),
+                    InFlightDns {
+                        query,
+                        waiters: vec![flow.token],
+                    },
+                );
+                flow.dns_host = Some(key);
+                self.mark_stack_dirty();
+            }
+            Err(_) => Self::respond(flow, Reply::Failure),
         }
     }
 
@@ -1088,12 +1671,14 @@ impl Runner {
             }
             return Ok(());
         }
+        // 探活始终绕过 DNS 缓存直接发包，避免命中缓存掩盖隧道黑洞。
         match self.sockets.get_mut::<dns::Socket>(self.dns).start_query(
             self.interface.context(),
             host,
             DnsQueryType::A,
         ) {
             Ok(query) => {
+                self.mark_stack_dirty();
                 self.probe = Some(Probe {
                     query,
                     deadline: Instant::now() + timeout,
@@ -1128,19 +1713,20 @@ impl Runner {
 
     /// 黑洞判定属于引擎主循环，不能被单条目标连接的错误处理吞掉。
     fn check_blackhole(&mut self) -> io::Result<()> {
+        if self.probe.is_some() || self.last_received.elapsed() < BLACKHOLE_IDLE {
+            return Ok(());
+        }
         let now = Instant::now();
-        let stalled_connection = self.flows.iter().any(|flow| {
-            flow.requested
-                && !flow.established
-                && !flow.reject
-                && flow
-                    .connect_started
-                    .is_some_and(|started| now.duration_since(started) >= BLACKHOLE_IDLE)
-        });
-        if self.probe.is_none()
-            && self.last_received.elapsed() >= BLACKHOLE_IDLE
-            && (stalled_connection || self.consecutive_timeouts >= 2)
-        {
+        let stalled_connection = self.consecutive_timeouts >= 2
+            || self.flows.values().any(|flow| {
+                flow.requested
+                    && !flow.established
+                    && !flow.reject
+                    && flow
+                        .connect_started
+                        .is_some_and(|started| now.duration_since(started) >= BLACKHOLE_IDLE)
+            });
+        if stalled_connection {
             self.start_probe(
                 &self.probe_host.clone(),
                 BLACKHOLE_PROBE_TIMEOUT,
@@ -1158,13 +1744,12 @@ impl Runner {
         let chunk_limit = self.io_chunk_limit();
         if !flow.established && !flow.reject && now >= flow.deadline {
             if flow.requested {
-                let mut health = self.health.lock().unwrap_or_else(|e| e.into_inner());
-                if flow.query.is_some() {
-                    health.dns_timeouts += 1;
+                if let Some(host) = flow.dns_host.take() {
+                    self.health.inc_dns_timeouts();
+                    self.detach_flow_from_dns(flow.token, &host);
                 } else {
-                    health.tcp_timeouts += 1;
+                    self.health.inc_tcp_timeouts();
                 }
-                drop(health);
                 self.consecutive_timeouts += 1;
             }
             Self::respond(flow, Reply::Timeout);
@@ -1172,56 +1757,56 @@ impl Runner {
         if self.terminal.is_some() && !flow.established {
             return Ok(false);
         }
-        if !flow.requested && !flow.reject {
+        if !flow.requested && !flow.reject && flow.local_readable {
             let mut bytes = [0u8; 1024];
             // SOCKS5 方法协商需要先回复再收请求，每轮读完已到达的字节后统一解析。
             while flow.headers.len() < 8192 {
+                #[cfg(test)]
+                {
+                    self.local_read_syscalls += 1;
+                }
                 match flow.local.read(&mut bytes) {
-                    Ok(0) => return Ok(false),
+                    Ok(0) => {
+                        flow.local_readable = false;
+                        return Ok(false);
+                    }
                     Ok(count) => flow.headers.extend_from_slice(&bytes[..count]),
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        flow.local_readable = false;
+                        break;
+                    }
                     Err(e) => return Err(e),
                 }
             }
             self.handshake(flow, now);
         }
-        if flow.requested && !flow.established && !flow.reject {
+        if flow.requested
+            && !flow.established
+            && !flow.reject
+            && flow.local_readable
+            && flow.ingress.len() < BUFFER_SIZE
+        {
             let mut bytes = [0u8; 1024];
             while flow.ingress.len() < BUFFER_SIZE {
+                #[cfg(test)]
+                {
+                    self.local_read_syscalls += 1;
+                }
                 match flow.local.read(&mut bytes) {
-                    Ok(0) => return Ok(false),
+                    Ok(0) => {
+                        flow.local_readable = false;
+                        return Ok(false);
+                    }
                     Ok(count) => flow.ingress.extend_from_slice(&bytes[..count]),
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        flow.local_readable = false;
+                        break;
+                    }
                     Err(e) => return Err(e),
                 }
             }
         }
         if !flow.reject {
-            if let Some(query) = flow.query {
-                match self
-                    .sockets
-                    .get_mut::<dns::Socket>(self.dns)
-                    .get_query_result(query)
-                {
-                    Ok(addresses) => {
-                        flow.query = None;
-                        if let Some(ip) = addresses.first() {
-                            flow.deadline = now + TCP_OPEN_TIMEOUT;
-                            match self.connect_tcp(*ip, flow.port) {
-                                Ok(tcp) => flow.tcp = Some(tcp),
-                                Err(_) => Self::respond(flow, Reply::Failure),
-                            }
-                        } else {
-                            Self::respond(flow, Reply::Unreachable);
-                        }
-                    }
-                    Err(dns::GetQueryResultError::Pending) => {}
-                    Err(_) => {
-                        flow.query = None;
-                        Self::respond(flow, Reply::Unreachable);
-                    }
-                }
-            }
             if let Some(tcp) = flow.tcp {
                 let socket = self.sockets.get_mut::<tcp::Socket>(tcp);
                 if socket.state() == tcp::State::Closed
@@ -1233,7 +1818,12 @@ impl Runner {
                         return Err(error(io::ErrorKind::ConnectionAborted, "隧道内 TCP 已关闭"));
                     }
                     Self::respond(flow, Reply::Refused);
-                } else if !flow.established && socket.state() == tcp::State::Established {
+                } else if !flow.established
+                    && matches!(
+                        socket.state(),
+                        tcp::State::Established | tcp::State::CloseWait
+                    )
+                {
                     flow.established = true;
                     self.consecutive_timeouts = 0;
                     Self::respond(flow, Reply::Ok);
@@ -1244,10 +1834,14 @@ impl Runner {
             match flow.local.write(&flow.pending[flow.pending_offset..]) {
                 Ok(0) => return Ok(false),
                 Ok(count) => {
+                    flow.local_write_blocked = false;
                     flow.pending_offset += count;
                     self.io_progress = self.io_progress.wrapping_add(1);
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    flow.local_write_blocked = true;
+                    break;
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -1259,6 +1853,7 @@ impl Runner {
             }
         }
         if flow.established && flow.pending.is_empty() {
+            let mut stack_touched = false;
             let socket = self
                 .sockets
                 .get_mut::<tcp::Socket>(flow.tcp.expect("建连后 TCP 存在"));
@@ -1267,40 +1862,58 @@ impl Runner {
                     let sent = socket
                         .send_slice(&flow.ingress)
                         .map_err(|_| error(io::ErrorKind::BrokenPipe, "隧道发送失败"))?;
-                    flow.ingress.drain(..sent);
+                    if sent > 0 {
+                        flow.ingress.drain(..sent);
+                        flow.touched = now;
+                        stack_touched = true;
+                        self.io_progress = self.io_progress.wrapping_add(1);
+                    }
                 }
                 let mut read_rounds = 0;
-                for _ in 0..budget {
-                    if !flow.ingress.is_empty() || !socket.can_send() {
-                        break;
-                    }
-                    let bytes = &mut self.io_buffer;
-                    let capacity = (socket.send_capacity() - socket.send_queue())
-                        .min(bytes.len())
-                        .min(chunk_limit);
-                    if capacity == 0 {
-                        break;
-                    }
-                    match flow.local.read(&mut bytes[..capacity]) {
-                        Ok(0) => {
-                            flow.local_eof = true;
-                            socket.close();
+                if flow.local_readable {
+                    for _ in 0..budget {
+                        if !flow.ingress.is_empty() || !socket.can_send() {
                             break;
                         }
-                        Ok(count) => {
-                            read_rounds += 1;
-                            socket
-                                .send_slice(&bytes[..count])
-                                .map_err(|_| error(io::ErrorKind::BrokenPipe, "隧道发送失败"))?;
-                            flow.touched = now;
-                            self.io_progress = self.io_progress.wrapping_add(1);
+                        let bytes = &mut self.io_buffer;
+                        let capacity = (socket.send_capacity() - socket.send_queue())
+                            .min(bytes.len())
+                            .min(chunk_limit);
+                        if capacity == 0 {
+                            break;
                         }
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(e) => return Err(e),
+                        #[cfg(test)]
+                        {
+                            self.local_read_syscalls += 1;
+                        }
+                        match flow.local.read(&mut bytes[..capacity]) {
+                            Ok(0) => {
+                                flow.local_eof = true;
+                                flow.local_readable = false;
+                                socket.close();
+                                stack_touched = true;
+                                break;
+                            }
+                            Ok(count) => {
+                                read_rounds += 1;
+                                socket
+                                    .send_slice(&bytes[..count])
+                                    .map_err(|_| error(io::ErrorKind::BrokenPipe, "隧道发送失败"))?;
+                                flow.touched = now;
+                                stack_touched = true;
+                                self.io_progress = self.io_progress.wrapping_add(1);
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                                flow.local_readable = false;
+                                break;
+                            }
+                            Err(e) => return Err(e),
+                        }
                     }
                 }
                 if read_rounds == budget {
                     self.budget_exhausted = true;
+                    flow.queued = true;
                 }
             }
             let mut write_rounds = 0;
@@ -1308,24 +1921,35 @@ impl Runner {
                 if !socket.can_recv() {
                     break;
                 }
+                let mut blocked = false;
                 let written = socket
                     .recv(
                         |bytes| match flow.local.write(&bytes[..bytes.len().min(chunk_limit)]) {
                             Ok(count) => (count, Ok(count)),
-                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => (0, Ok(0)),
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                                blocked = true;
+                                (0, Ok(0))
+                            }
                             Err(e) => (0, Err(e)),
                         },
                     )
                     .map_err(|_| error(io::ErrorKind::BrokenPipe, "隧道接收失败"))??;
+                if blocked {
+                    flow.local_write_blocked = true;
+                    break;
+                }
                 if written == 0 {
                     break;
                 }
+                flow.local_write_blocked = false;
                 write_rounds += 1;
                 flow.touched = now;
+                stack_touched = true;
                 self.io_progress = self.io_progress.wrapping_add(1);
             }
-            if write_rounds == budget {
+            if write_rounds == budget && socket.can_recv() && !flow.local_write_blocked {
                 self.budget_exhausted = true;
+                flow.queued = true;
             }
             if !socket.may_recv() && !socket.can_recv() && !flow.remote_eof {
                 let _ = flow.local.shutdown(Shutdown::Write);
@@ -1337,15 +1961,20 @@ impl Runner {
                     return Ok(false);
                 }
                 self.budget_exhausted = true;
+                flow.queued = true;
             }
             if socket.state() == tcp::State::Closed && !socket.can_recv() {
                 return Ok(false);
             }
+            if stack_touched {
+                self.mark_stack_dirty();
+            }
         }
         let wants_write = !flow.pending.is_empty()
-            || flow
-                .tcp
-                .is_some_and(|tcp| self.sockets.get::<tcp::Socket>(tcp).can_recv());
+            || (flow.local_write_blocked
+                && flow
+                    .tcp
+                    .is_some_and(|tcp| self.sockets.get::<tcp::Socket>(tcp).can_recv()));
         let interest = if wants_write {
             Interest::READABLE.add(Interest::WRITABLE)
         } else {
@@ -1382,14 +2011,16 @@ impl Runner {
             let _ = Self::drain_local(&mut flow, &mut self.io_buffer);
         }
         let _ = self.poll.registry().deregister(&mut flow.local);
-        if let Some(query) = flow.query.take() {
-            self.sockets
-                .get_mut::<dns::Socket>(self.dns)
-                .cancel_query(query);
+        if let Some(host) = flow.dns_host.take() {
+            self.detach_flow_from_dns(flow.token, &host);
         }
         if let Some(handle) = flow.tcp.take() {
             self.sockets.get_mut::<tcp::Socket>(handle).abort();
             self.sockets.remove(handle);
+            self.mark_stack_dirty();
+        }
+        if self.flows.is_empty() {
+            self.next_flow_deadline = None;
         }
     }
 
@@ -1400,6 +2031,8 @@ impl Runner {
         // 每轮设上限，防止一条大下载饿死连接命令和心跳。
         let budget = self.io_budget();
         let mut read_rounds = 0;
+        let mut read_would_block = false;
+        let mut backpressured = false;
         for _ in 0..budget {
             // 先消耗已解密的数据：握手读取可能已把后续报文一并收进 rustls。
             loop {
@@ -1407,6 +2040,7 @@ impl Runner {
                 // 已有的半帧预留一个槽，不从可靠 TLS 流主动读出随后要丢弃的包。
                 let capacity = self.device.receive_capacity();
                 if capacity < 2 {
+                    backpressured = true;
                     break;
                 }
                 let limit = self.io_buffer.len().min((capacity - 1) * 28);
@@ -1423,18 +2057,19 @@ impl Runner {
                     Ok(count) => {
                         self.io_progress = self.io_progress.wrapping_add(1);
                         let completed = self.decoder.completed_frames();
+                        let mut injected = false;
                         for packet in self.decoder.push(&self.io_buffer[..count])? {
                             self.device.inject(packet);
+                            injected = true;
                         }
-                        let mut health = self.health.lock().unwrap_or_else(|e| e.into_inner());
-                        health.received_bytes += count as u64;
+                        if injected {
+                            self.mark_stack_dirty();
+                        }
+                        self.health.record_received_bytes(count as u64);
                         if completed != self.decoder.completed_frames() {
                             self.last_received = Instant::now();
-                            health.received = self.last_received;
-                            let recovered = health.recovering;
-                            health.recovering = false;
+                            let recovered = self.health.record_complete_frame(self.last_received);
                             self.recovery_deadline = None;
-                            drop(health);
                             if recovered {
                                 crate::emit_event(
                                     self.engine_id.load(Ordering::Acquire),
@@ -1453,6 +2088,7 @@ impl Runner {
                 }
             }
             if self.device.receive_capacity() < 2 {
+                backpressured = true;
                 break;
             }
             match self.tunnel.conn.read_tls(&mut self.tunnel.sock) {
@@ -1468,33 +2104,43 @@ impl Runner {
                         .process_new_packets()
                         .map_err(io::Error::other)?;
                 }
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    read_would_block = true;
+                    break;
+                }
                 Err(e) => return Err(e),
             }
         }
         if read_rounds == budget {
             self.budget_exhausted = true;
+            self.tls_read_pending = true;
+        } else if backpressured {
+            self.tls_read_pending = true;
+        } else if read_would_block {
+            self.tls_read_pending = false;
         }
         // 部分合法网关不回复保活帧；空闲无数据不等于关闭，留待请求/前台
         // 发起一次有界 DNS 探测。真正 TLS/TCP EOF 仍走终态清理。
         if self.last_heartbeat.elapsed() >= HEARTBEAT_INTERVAL {
             if self.output.len() < OUTPUT_CAPACITY {
                 self.heartbeat = self.heartbeat.wrapping_add(1);
-                self.health
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .heartbeats = self.heartbeat;
+                self.health.set_heartbeats(self.heartbeat);
                 self.output
                     .push_back(frame::heartbeat(self.heartbeat).to_vec());
             }
             // 背压跳过保活时也推迟下次检查，不能让已经过去的心跳截止时间造成 poll(0)。
             self.last_heartbeat = Instant::now();
         }
+        let was_tx_full = !self.device.can_transmit();
         while self.output.len() < OUTPUT_CAPACITY {
-            let Some(packet) = self.device.outgoing.pop_front() else {
+            let Some(mut packet) = self.device.outgoing.pop_front() else {
                 break;
             };
-            self.output.push_back(frame::data(&packet)?);
+            frame::seal_data_in_place(&mut packet)?;
+            self.output.push_back(packet);
+        }
+        if was_tx_full && self.device.can_transmit() {
+            self.mark_stack_dirty();
         }
         while let Some(bytes) = self.output.front() {
             let count = self
@@ -1507,7 +2153,9 @@ impl Runner {
             }
             self.output_offset += count;
             if self.output_offset == bytes.len() {
-                self.output.pop_front();
+                if let Some(buf) = self.output.pop_front() {
+                    self.device.recycle_tx_buf(buf);
+                }
                 self.output_offset = 0;
             }
         }
@@ -1532,7 +2180,9 @@ impl Runner {
         }
         if write_rounds == budget * 2
             || (!self.tls_write_blocked
-                && (!self.output.is_empty() || self.tunnel.conn.wants_write()))
+                && (!self.output.is_empty()
+                    || !self.device.outgoing.is_empty()
+                    || self.tunnel.conn.wants_write()))
         {
             self.budget_exhausted = true;
         }
@@ -1544,21 +2194,25 @@ impl Runner {
             return;
         }
         self.terminal = Some(failure);
+        self.cancel_all_in_flight_dns();
+        self.dns_cache.clear();
         self.output.clear();
         self.output_offset = 0;
         self.device.enter_draining();
-        // 进入终态前耗尽的TLS预算已无意义，不能用它继续零期限轮询。
+        // 进入终态前耗尽的 TLS 预算已无意义，不能用它继续零期限轮询。
         self.budget_exhausted = false;
+        self.tls_read_pending = false;
+        self.pending_tls = false;
+        self.pending_accept = false;
         let _ = self.poll.registry().deregister(&mut self.tunnel.sock);
         if let Some(mut listener) = self.listener.take() {
             let _ = self.poll.registry().deregister(&mut listener);
         }
         self.drain_deadline = Some(Instant::now() + TERMINAL_DRAIN_TIMEOUT);
-        let mut health = self.health.lock().unwrap_or_else(|e| e.into_inner());
-        health.draining = true;
-        health.recovering = false;
+        self.health.set_draining(true);
+        self.health.set_recovering(false);
         self.recovery_deadline = None;
-        drop(health);
+        self.enqueue_all_flows();
         crate::emit_diagnostic_event(
             self.engine_id.load(Ordering::Acquire),
             "draining",
@@ -1575,10 +2229,10 @@ impl Runner {
         {
             self.recovery_deadline = Some(now + RECOVERY_TIMEOUT);
             self.last_heartbeat = now - HEARTBEAT_INTERVAL;
-            self.health
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .recovering = true;
+            self.dns_cache.clear();
+            self.pending_tls = true;
+            self.mark_stack_dirty();
+            self.health.set_recovering(true);
             // 合法网关可以不回心跳；恢复必须发起实际 DNS 探活，不能仅等待心跳回复。
             self.start_probe(&self.probe_host.clone(), PROBE_TIMEOUT, None, false, true)?;
             crate::emit_event(
@@ -1588,9 +2242,7 @@ impl Runner {
             );
         }
         self.last_progress = now;
-        let mut health = self.health.lock().unwrap_or_else(|e| e.into_inner());
-        health.progress = now;
-        health.loop_iterations = health.loop_iterations.saturating_add(1);
+        self.health.record_progress(now);
         Ok(())
     }
 
@@ -1605,14 +2257,19 @@ impl Runner {
             Command::Probe(host, timeout, reply) => {
                 self.start_probe(&host, timeout, Some(reply), false, false)
             }
+            Command::ClearDnsCache(reply) => {
+                self.dns_cache.clear();
+                if let Some(reply) = reply {
+                    let _ = reply.send(());
+                }
+                Ok(())
+            }
             #[cfg(test)]
             Command::SimulateSuspend(reply) => {
-                self.last_received = Instant::now() - Duration::from_secs(40);
+                let now = Instant::now();
+                self.last_received = now - Duration::from_secs(40);
                 self.last_progress = self.last_received;
-                self.health
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .received = self.last_received;
+                self.health.set_received_ago(now, Duration::from_secs(40));
                 self.update_progress()?;
                 let _ = reply.send(());
                 Ok(())
@@ -1626,6 +2283,7 @@ impl Runner {
                 self.sockets
                     .get_mut::<dns::Socket>(self.dns)
                     .cancel_query(probe.query);
+                self.mark_stack_dirty();
                 for reply in probe.replies {
                     let _ = reply.send(Err(error(
                         io::ErrorKind::ConnectionAborted,
@@ -1649,6 +2307,7 @@ impl Runner {
                     self.sockets
                         .get_mut::<dns::Socket>(self.dns)
                         .cancel_query(probe.query);
+                    self.mark_stack_dirty();
                 }
                 for reply in probe.replies {
                     let _ = reply.send(if answered {
@@ -1692,21 +2351,20 @@ impl Runner {
         if let Some(probe) = self.probe.as_ref() {
             deadline = deadline.min(probe.deadline);
         }
-        for flow in &self.flows {
-            deadline = deadline.min(if flow.established || flow.reject {
-                flow.touched + Duration::from_secs(180)
-            } else {
-                flow.deadline
-            });
-            if self.terminal.is_none()
-                && self.probe.is_none()
-                && flow.requested
-                && !flow.established
-                && !flow.reject
-            {
-                if let Some(started) = flow.connect_started {
-                    deadline = deadline
-                        .min((started + BLACKHOLE_IDLE).max(self.last_received + BLACKHOLE_IDLE));
+        if let Some(flow_deadline) = self.next_flow_deadline {
+            deadline = deadline.min(flow_deadline);
+        }
+        if self.terminal.is_none() && self.probe.is_none() {
+            if self.consecutive_timeouts >= 2 {
+                deadline = deadline.min(self.last_received + BLACKHOLE_IDLE);
+            }
+            for flow in self.flows.values() {
+                if flow.requested && !flow.established && !flow.reject {
+                    if let Some(started) = flow.connect_started {
+                        deadline = deadline.min(
+                            (started + BLACKHOLE_IDLE).max(self.last_received + BLACKHOLE_IDLE),
+                        );
+                    }
                 }
             }
         }
@@ -1715,48 +2373,102 @@ impl Runner {
         if self.terminal.is_some() || !self.device.can_transmit() {
             return timer;
         }
-        self.interface
-            .poll_delay(timestamp, &self.sockets)
-            .map(|delay| Duration::from_millis(delay.total_millis()).min(timer))
-            .unwrap_or(timer)
+        let due = match self.next_iface_poll {
+            Some(cached) => cached,
+            None => {
+                let computed = self
+                    .interface
+                    .poll_delay(timestamp, &self.sockets)
+                    .map(|delay| timestamp + delay);
+                if !self.stack_dirty {
+                    self.next_iface_poll = Some(computed);
+                }
+                computed
+            }
+        };
+        let iface_delay = due.map(|due| {
+            let ms = due
+                .total_millis()
+                .saturating_sub(timestamp.total_millis())
+                .max(0) as u64;
+            Duration::from_millis(ms)
+        });
+        iface_delay.map(|delay| delay.min(timer)).unwrap_or(timer)
     }
 
     fn run(&mut self) -> io::Result<()> {
         while self.running.load(Ordering::Acquire) {
             self.budget_exhausted = false;
             self.update_progress()?;
+            let now = Instant::now();
             if self
                 .recovery_deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
+                .is_some_and(|deadline| now >= deadline)
             {
                 self.exit_code = Some("recovery_timeout".into());
                 return Err(error(io::ErrorKind::TimedOut, "VPN 恢复期限耗尽"));
             }
-            for _ in 0..MAX_CONNECTIONS {
-                match self.commands.try_recv() {
-                    Ok(command) => self.command(command)?,
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+            if self.pending_commands {
+                self.pending_commands = false;
+                for index in 0..=MAX_CONNECTIONS {
+                    if index == MAX_CONNECTIONS {
+                        self.pending_commands = true;
+                        break;
+                    }
+                    match self.commands.try_recv() {
+                        Ok(command) => self.command(command)?,
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
+                    }
                 }
             }
-            self.accept_clients()?;
-            self.pump_tls()?;
+            if self.pending_accept {
+                self.pending_accept = false;
+                self.accept_clients()?;
+            }
+            if self.terminal.is_none() {
+                let heartbeat_due = now >= self.last_heartbeat + HEARTBEAT_INTERVAL;
+                let can_continue_read =
+                    self.tls_read_pending && self.device.receive_capacity() >= 2;
+                let has_writable_output = !self.tls_write_blocked
+                    && (!self.output.is_empty()
+                        || !self.device.outgoing.is_empty()
+                        || self.tunnel.conn.wants_write());
+                if self.pending_tls || heartbeat_due || can_continue_read || has_writable_output {
+                    self.pending_tls = false;
+                    self.pump_tls()?;
+                }
+            }
             let timestamp = NetInstant::from_millis(self.started.elapsed().as_millis() as i64);
-            self.interface
-                .poll(timestamp, &mut self.device, &mut self.sockets);
+            let now = Instant::now();
+            self.poll_interface(timestamp, now);
             self.advance_probe()?;
             self.check_blackhole()?;
-            let mut flows = std::mem::take(&mut self.flows);
-            for index in (0..flows.len()).rev() {
-                match self.advance(&mut flows[index]) {
-                    Ok(true) => {}
-                    Ok(false) | Err(_) => self.remove(flows.swap_remove(index)),
+            if self
+                .next_flow_deadline
+                .is_some_and(|deadline| now >= deadline)
+            {
+                self.enqueue_expired_flows(now);
+            }
+            self.advance_pending_flows();
+            let timestamp = NetInstant::from_millis(self.started.elapsed().as_millis() as i64);
+            let now = Instant::now();
+            self.poll_interface(timestamp, now);
+            self.advance_probe()?;
+            if self.terminal.is_none()
+                && (self.pending_tls
+                    || (!self.tls_write_blocked
+                        && (!self.output.is_empty()
+                            || !self.device.outgoing.is_empty()
+                            || self.tunnel.conn.wants_write()))
+                    || (self.tls_read_pending && self.device.receive_capacity() >= 2))
+            {
+                self.pending_tls = false;
+                self.pump_tls()?;
+                if !self.device.incoming.is_empty() {
+                    self.mark_stack_dirty();
                 }
             }
-            self.flows = flows;
-            self.interface
-                .poll(timestamp, &mut self.device, &mut self.sockets);
-            self.pump_tls()?;
             if self.terminal.is_some()
                 && (self.flows.is_empty()
                     || self
@@ -1765,7 +2477,7 @@ impl Runner {
             {
                 return Err(self.terminal.take().expect("终态存在"));
             }
-            let interest = if self.tunnel.conn.wants_write() {
+            let interest = if self.tunnel.conn.wants_write() || !self.output.is_empty() {
                 Interest::READABLE.add(Interest::WRITABLE)
             } else {
                 Interest::READABLE
@@ -1776,14 +2488,24 @@ impl Runner {
                     .reregister(&mut self.tunnel.sock, TUNNEL, interest)?;
                 self.tunnel_interest = interest;
             }
-            // 接收队列还可被协议栈消费时继续驱动，不能把已解密的尾包留到下一次OS边沿。
-            if !self.device.incoming.is_empty() && self.device.can_transmit() {
+            // 接收队列还可被协议栈消费、或仍有待推进流/未消费事件时继续驱动，不能把尾包留到下次 OS 边沿。
+            if ((!self.device.incoming.is_empty() || self.stack_dirty)
+                && self.device.can_transmit())
+                || !self.pending_flows.is_empty()
+                || self.pending_commands
+                || self.pending_accept
+                || (self.terminal.is_none()
+                    && self.tls_read_pending
+                    && self.device.receive_capacity() >= 2)
+            {
                 self.budget_exhausted = true;
             }
             let timeout = self.poll_timeout(timestamp);
             let expected = Instant::now() + timeout;
             match self.poll.poll(&mut self.events, Some(timeout)) {
-                Ok(()) => {}
+                Ok(()) => {
+                    self.dispatch_events();
+                }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {
                     self.poll_finished(expected, true);
                     continue;
@@ -1800,7 +2522,7 @@ impl Runner {
 impl Drop for Runner {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Release);
-        for flow in &mut self.flows {
+        for flow in self.flows.values_mut() {
             let _ = Self::drain_local(flow, &mut self.io_buffer);
         }
         let _ = self.tunnel.sock.shutdown(Shutdown::Both);

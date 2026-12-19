@@ -48,6 +48,7 @@ const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 20, 30, 41);
 struct Gateway {
     port: u16,
     stop: Arc<AtomicBool>,
+    dns_queries: Arc<AtomicUsize>,
     worker: Option<thread::JoinHandle<(usize, bool)>>,
 }
 
@@ -56,15 +57,62 @@ impl Gateway {
         Self::with_terminal_after(None)
     }
 
+    fn with_dns_options(dns_delay: Duration, echo_listeners: usize) -> Self {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let dns_queries = Arc::new(AtomicUsize::new(0));
+        let dns_counter = dns_queries.clone();
+        let worker = thread::spawn(move || {
+            serve(
+                listener,
+                stopped,
+                None,
+                true,
+                false,
+                false,
+                dns_delay,
+                echo_listeners.max(1),
+                dns_counter,
+            )
+        });
+        Self {
+            port,
+            stop,
+            dns_queries,
+            worker: Some(worker),
+        }
+    }
+
+    fn dns_query_count(&self) -> usize {
+        self.dns_queries.load(Ordering::Acquire)
+    }
+
     fn without_heartbeat_replies() -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let worker = thread::spawn(move || serve(listener, stopped, None, false, false, false));
+        let dns_queries = Arc::new(AtomicUsize::new(0));
+        let dns_counter = dns_queries.clone();
+        let worker = thread::spawn(move || {
+            serve(
+                listener,
+                stopped,
+                None,
+                false,
+                false,
+                false,
+                Duration::ZERO,
+                1,
+                dns_counter,
+            )
+        });
         Self {
             port,
             stop,
+            dns_queries,
             worker: Some(worker),
         }
     }
@@ -74,11 +122,25 @@ impl Gateway {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let worker =
-            thread::spawn(move || serve(listener, stopped, terminal_after, true, false, false));
+        let dns_queries = Arc::new(AtomicUsize::new(0));
+        let dns_counter = dns_queries.clone();
+        let worker = thread::spawn(move || {
+            serve(
+                listener,
+                stopped,
+                terminal_after,
+                true,
+                false,
+                false,
+                Duration::ZERO,
+                1,
+                dns_counter,
+            )
+        });
         Self {
             port,
             stop,
+            dns_queries,
             worker: Some(worker),
         }
     }
@@ -88,10 +150,25 @@ impl Gateway {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let worker = thread::spawn(move || serve(listener, stopped, None, false, true, false));
+        let dns_queries = Arc::new(AtomicUsize::new(0));
+        let dns_counter = dns_queries.clone();
+        let worker = thread::spawn(move || {
+            serve(
+                listener,
+                stopped,
+                None,
+                false,
+                true,
+                false,
+                Duration::ZERO,
+                1,
+                dns_counter,
+            )
+        });
         Self {
             port,
             stop,
+            dns_queries,
             worker: Some(worker),
         }
     }
@@ -101,10 +178,25 @@ impl Gateway {
         let port = listener.local_addr().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
-        let worker = thread::spawn(move || serve(listener, stopped, None, false, false, true));
+        let dns_queries = Arc::new(AtomicUsize::new(0));
+        let dns_counter = dns_queries.clone();
+        let worker = thread::spawn(move || {
+            serve(
+                listener,
+                stopped,
+                None,
+                false,
+                false,
+                true,
+                Duration::ZERO,
+                1,
+                dns_counter,
+            )
+        });
         Self {
             port,
             stop,
+            dns_queries,
             worker: Some(worker),
         }
     }
@@ -124,6 +216,7 @@ impl Drop for Gateway {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serve(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
@@ -131,6 +224,9 @@ fn serve(
     heartbeat_replies: bool,
     blackhole: bool,
     tcp_blackhole: bool,
+    dns_delay: Duration,
+    echo_listeners: usize,
+    dns_queries: Arc<AtomicUsize>,
 ) -> (usize, bool) {
     listener.set_nonblocking(true).unwrap();
     let raw = loop {
@@ -192,16 +288,20 @@ fn serve(
             .unwrap();
     });
     let mut sockets = SocketSet::new(Vec::new());
-    let mut tcp = tcp::Socket::new(
-        tcp::SocketBuffer::new(vec![0; BUFFER_SIZE]),
-        tcp::SocketBuffer::new(vec![0; BUFFER_SIZE]),
-    );
-    tcp.listen((TARGET, 8080)).unwrap();
-    let echo = sockets.add(tcp);
-    let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 4], vec![0; 2048]);
+    let mut echos = Vec::with_capacity(echo_listeners);
+    for _ in 0..echo_listeners {
+        let mut tcp = tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; BUFFER_SIZE]),
+            tcp::SocketBuffer::new(vec![0; BUFFER_SIZE]),
+        );
+        tcp.listen((TARGET, 8080)).unwrap();
+        echos.push(sockets.add(tcp));
+    }
+    let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY; 16], vec![0; 4096]);
     let mut dns = udp::Socket::new(buffer(), buffer());
     dns.bind((Ipv4Addr::LOCALHOST, 53)).unwrap();
     let dns = sockets.add(dns);
+    let mut pending_dns: VecDeque<(Instant, Vec<u8>, smoltcp::wire::IpEndpoint)> = VecDeque::new();
     let started = Instant::now();
     let mut wire = Vec::new();
     let mut dropped_syn = false;
@@ -259,29 +359,52 @@ fn serve(
         }
         let now = NetInstant::from_millis(started.elapsed().as_millis() as i64);
         iface.poll(now, &mut device, &mut sockets);
-        let dns = sockets.get_mut::<udp::Socket>(dns);
-        if dns.can_recv() {
-            let (query, meta) = dns.recv().unwrap();
+        let dns_sock = sockets.get_mut::<udp::Socket>(dns);
+        while dns_sock.can_recv() {
+            let (query, meta) = dns_sock.recv().unwrap();
+            dns_queries.fetch_add(1, Ordering::AcqRel);
             let mut answer = query.to_vec();
             assert!(answer.windows(6).any(|s| s == b"campus"));
             answer[2..4].copy_from_slice(&[0x81, 0x80]);
             answer[6..8].copy_from_slice(&[0, 1]);
             answer.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
             answer.extend_from_slice(&TARGET.octets());
-            dns.send_slice(&answer, meta.endpoint).unwrap();
+            if dns_delay.is_zero() {
+                dns_sock.send_slice(&answer, meta.endpoint).unwrap();
+            } else {
+                pending_dns.push_back((Instant::now() + dns_delay, answer, meta.endpoint));
+            }
         }
-        let socket = sockets.get_mut::<tcp::Socket>(echo);
-        if socket.can_recv() && socket.can_send() {
-            let size = (socket.send_capacity() - socket.send_queue()).min(bytes.len());
-            let count = socket.recv_slice(&mut bytes[..size]).unwrap();
-            assert_eq!(socket.send_slice(&bytes[..count]).unwrap(), count);
-            received += count;
+        while let Some((due, _, _)) = pending_dns.front() {
+            if Instant::now() < *due {
+                break;
+            }
+            let (_, answer, endpoint) = pending_dns.pop_front().unwrap();
+            let _ = dns_sock.send_slice(&answer, endpoint);
         }
-        if !socket.may_recv() && !socket.can_recv() && socket.state() == tcp::State::CloseWait {
-            socket.close();
-        }
-        if socket.state() == tcp::State::Closed && received > 0 {
-            graceful = true;
+        let mut all_send_queues_empty = true;
+        for &echo in &echos {
+            let socket = sockets.get_mut::<tcp::Socket>(echo);
+            if socket.can_recv() && socket.can_send() {
+                let size = (socket.send_capacity() - socket.send_queue()).min(bytes.len());
+                let count = socket.recv_slice(&mut bytes[..size]).unwrap();
+                assert_eq!(socket.send_slice(&bytes[..count]).unwrap(), count);
+                received += count;
+            }
+            if !socket.may_recv() && !socket.can_recv() && socket.state() == tcp::State::CloseWait {
+                socket.close();
+            }
+            if socket.state() == tcp::State::Closed {
+                if received > 0 {
+                    graceful = true;
+                }
+                if echo_listeners > 1 {
+                    let _ = socket.listen((TARGET, 8080));
+                }
+            }
+            if socket.send_queue() != 0 {
+                all_send_queues_empty = false;
+            }
         }
         iface.poll(now, &mut device, &mut sockets);
         while let Some(packet) = device.outgoing.pop_front() {
@@ -299,7 +422,7 @@ fn serve(
             }
         }
         if let Some((target, orderly)) = terminal_after {
-            if received >= target && sockets.get::<tcp::Socket>(echo).send_queue() == 0 {
+            if received >= target && all_send_queues_empty {
                 if orderly {
                     tls.conn.send_close_notify();
                     // close_notify 和最后一批数据包同次写入，再保持 TCP 开放。
@@ -655,10 +778,10 @@ fn running_flag_does_not_hide_draining_or_recovery() {
     )
     .unwrap();
     assert_eq!(handle.status()["healthy"], true);
-    handle.health.lock().unwrap().recovering = true;
+    handle.health.set_recovering(true);
     assert_eq!(handle.status()["healthy"], false);
-    handle.health.lock().unwrap().recovering = false;
-    handle.health.lock().unwrap().draining = true;
+    handle.health.set_recovering(false);
+    handle.health.set_draining(true);
     assert_eq!(handle.status()["healthy"], false);
     handle.stop();
     gateway.finish();
@@ -733,17 +856,7 @@ fn coalesced_tls_burst_keeps_packets_until_ip_queue_has_capacity() {
     tls.sock.set_nonblocking(true).unwrap();
     let (_sender, receiver) = mpsc::sync_channel(MAX_CONNECTIONS);
     let now = Instant::now();
-    let health = Arc::new(Mutex::new(Health {
-        progress: now,
-        received: now,
-        heartbeats: 0,
-        received_bytes: 0,
-        recovering: false,
-        draining: false,
-        dns_timeouts: 0,
-        tcp_timeouts: 0,
-        loop_iterations: 0,
-    }));
+    let health = Arc::new(Health::new(now));
     let tls = StreamOwned::new(tls.conn, mio::net::TcpStream::from_std(tls.sock));
     let mut runner = Runner::new(
         tls,
@@ -761,15 +874,15 @@ fn coalesced_tls_burst_keeps_packets_until_ip_queue_has_capacity() {
     partial_received
         .recv_timeout(Duration::from_secs(2))
         .unwrap();
-    let healthy_at = runner.health.lock().unwrap().received;
+    let healthy_at = runner.health.received_us();
     let started_partial = Instant::now();
-    while runner.health.lock().unwrap().received_bytes < 3 {
+    while runner.health.received_bytes() < 3 {
         runner.pump_tls().unwrap();
         assert!(started_partial.elapsed() < Duration::from_secs(1));
         thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(runner.decoder.completed_frames(), 0);
-    assert_eq!(runner.health.lock().unwrap().received, healthy_at);
+    assert_eq!(runner.health.received_us(), healthy_at);
     release.send(()).unwrap();
     let mut actual = Vec::new();
     let started = Instant::now();
@@ -797,8 +910,8 @@ fn coalesced_tls_burst_keeps_packets_until_ip_queue_has_capacity() {
         thread::sleep(Duration::from_millis(2));
     };
     assert_eq!(failure.kind(), io::ErrorKind::UnexpectedEof);
-    assert!(runner.health.lock().unwrap().draining);
-    assert!(!runner.health.lock().unwrap().recovering);
+    assert!(runner.health.is_draining());
+    assert!(!runner.health.is_recovering());
     let _ = release.send(());
     worker.join().unwrap();
 }
@@ -1085,17 +1198,7 @@ impl Harness {
         let tls = StreamOwned::new(tls.conn, mio::net::TcpStream::from_std(tls.sock));
         let (commands, receiver) = mpsc::sync_channel(MAX_CONNECTIONS);
         let now = Instant::now();
-        let health = Arc::new(Mutex::new(Health {
-            progress: now,
-            received: now,
-            heartbeats: 0,
-            received_bytes: 0,
-            recovering: false,
-            draining: false,
-            dns_timeouts: 0,
-            tcp_timeouts: 0,
-            loop_iterations: 0,
-        }));
+        let health = Arc::new(Health::new(now));
         let mut runner = Runner::new(
             tls,
             &frame::AuthInfo {
@@ -1147,8 +1250,10 @@ impl Peer {
         runner
             .interface
             .poll(now, &mut runner.device, &mut runner.sockets);
+        let headroom = runner.device.tx_headroom();
         while let Some(packet) = runner.device.outgoing.pop_front() {
-            self.device.inject(packet);
+            self.device.inject(packet[headroom..].to_vec());
+            runner.device.recycle_tx_buf(packet);
         }
         self.interface
             .poll(now, &mut self.device, &mut self.sockets);
@@ -1207,7 +1312,7 @@ fn established_flow(runner: &mut Runner) -> (Flow, TcpStream, Peer) {
         .register(&mut local, token, Interest::READABLE)
         .unwrap();
     let flow = Flow {
-        query: None,
+        dns_host: None,
         tcp: Some(local_tcp),
         port: 8080,
         deadline: Instant::now() + TCP_OPEN_TIMEOUT,
@@ -1225,6 +1330,9 @@ fn established_flow(runner: &mut Runner) -> (Flow, TcpStream, Peer) {
         reject: false,
         local_eof: false,
         remote_eof: false,
+        queued: false,
+        local_readable: true,
+        local_write_blocked: false,
         touched: Instant::now(),
     };
     (flow, client, peer)
@@ -1234,14 +1342,12 @@ fn established_flow(runner: &mut Runner) -> (Flow, TcpStream, Peer) {
 fn drive(runner: &mut Runner) {
     for _ in 0..20 {
         runner.accept_clients().unwrap();
-        let mut flows = std::mem::take(&mut runner.flows);
-        for index in (0..flows.len()).rev() {
-            match runner.advance(&mut flows[index]) {
-                Ok(true) => {}
-                Ok(false) | Err(_) => runner.remove(flows.swap_remove(index)),
-            }
+        for flow in runner.flows.values_mut() {
+            flow.local_readable = true;
+            flow.local_write_blocked = false;
         }
-        runner.flows = flows;
+        runner.enqueue_all_flows();
+        runner.advance_pending_flows();
         thread::sleep(Duration::from_millis(2));
     }
 }
@@ -1580,7 +1686,7 @@ fn interrupted_poll_does_not_turn_waiting_time_into_scheduler_stall() {
     h.runner.update_progress().unwrap();
     assert!(h.runner.recovery_deadline.is_none());
     assert!(h.runner.probe.is_none());
-    assert!(!h.runner.health.lock().unwrap().recovering);
+    assert!(!h.runner.health.is_recovering());
 }
 
 #[test]
@@ -1763,4 +1869,395 @@ fn default_tls_config_is_shared_between_starts() {
     let first = default_client_config().unwrap();
     let second = default_client_config().unwrap();
     assert!(Arc::ptr_eq(&first, &second));
+}
+
+#[test]
+fn dns_cache_ttl_expiration_lru_eviction_normalization_and_clear() {
+    assert_eq!(normalize_dns_host("CAMPUS.Test."), "campus.test");
+    assert_eq!(normalize_dns_host("a.b.c..."), "a.b.c");
+
+    let base = Instant::now();
+    let mut cache = DnsCache::new(2, Duration::from_secs(10));
+    let ip_a: IpAddress = Ipv4Addr::new(10, 0, 0, 1).into();
+    let ip_b: IpAddress = Ipv4Addr::new(10, 0, 0, 2).into();
+    let ip_c: IpAddress = Ipv4Addr::new(10, 0, 0, 3).into();
+    let ip_d: IpAddress = Ipv4Addr::new(10, 0, 0, 4).into();
+
+    cache.insert("a.test".into(), ip_a, base);
+    cache.insert("b.test".into(), ip_b, base + Duration::from_secs(1));
+    assert_eq!(cache.len(), 2);
+
+    // 命中 a.test 刷新其最近访问时间，满容写入 c.test 应淘汰最旧访问的 b.test。
+    assert_eq!(cache.get("a.test", base + Duration::from_secs(2)), Some(ip_a));
+    cache.insert("c.test".into(), ip_c, base + Duration::from_secs(3));
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.get("b.test", base + Duration::from_secs(3)), None);
+    assert_eq!(cache.get("a.test", base + Duration::from_secs(3)), Some(ip_a));
+    assert_eq!(cache.get("c.test", base + Duration::from_secs(3)), Some(ip_c));
+
+    // 到 t+11s 时 a.test 已过期、c.test 未过期，写入 d.test 应优先清理过期条目而非淘汰 c.test。
+    cache.insert("d.test".into(), ip_d, base + Duration::from_secs(11));
+    assert_eq!(cache.len(), 2);
+    assert_eq!(cache.get("a.test", base + Duration::from_secs(11)), None);
+    assert_eq!(cache.get("c.test", base + Duration::from_secs(11)), Some(ip_c));
+    assert_eq!(cache.get("d.test", base + Duration::from_secs(11)), Some(ip_d));
+
+    // 全部过期后读取应自动清除。
+    assert_eq!(cache.get("c.test", base + Duration::from_secs(25)), None);
+    assert_eq!(cache.get("d.test", base + Duration::from_secs(25)), None);
+    assert_eq!(cache.len(), 0);
+
+    // clear() 立即清空缓存。
+    cache.insert("e.test".into(), ip_a, base + Duration::from_secs(30));
+    assert_eq!(cache.len(), 1);
+    cache.clear();
+    assert_eq!(cache.len(), 0);
+}
+
+#[test]
+fn dns_cache_hits_avoid_repeat_udp_queries_and_clear_or_reconnect_resets_cache() {
+    let gateway = Gateway::with_dns_options(Duration::ZERO, 4);
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(CERT)).unwrap();
+    let (handle, _) = start_with_roots(
+        &json!({"host":"localhost", "port":gateway.port, "user":"synthetic", "token":"test-token", "probeHost":"campus.test"}),
+        roots.clone(),
+    )
+    .unwrap();
+
+    // 首次解析触发 1 次 UDP DNS 查询。
+    let mut first = connect(&handle, "campus.test", 8080).unwrap();
+    first.write_all(b"first").unwrap();
+    let mut buf = [0u8; 5];
+    first.read_exact(&mut buf).unwrap();
+    assert_eq!(&buf, b"first");
+    drop(first);
+    assert_eq!(gateway.dns_query_count(), 1);
+
+    // 大小写和末尾根点归一化后命中缓存，不重复发 DNS。
+    let mut second = connect(&handle, "CAMPUS.TEST.", 8080).unwrap();
+    second.write_all(b"second").unwrap();
+    let mut buf2 = [0u8; 6];
+    second.read_exact(&mut buf2).unwrap();
+    assert_eq!(&buf2, b"second");
+    drop(second);
+    assert_eq!(gateway.dns_query_count(), 1);
+
+    // SOCKS5 同样共享 Runner 级 DNS 缓存。
+    let (mut third, rep) =
+        socks_connect(handle.proxy_port, &socks_domain_request("Campus.Test", 8080)).unwrap();
+    assert_eq!(rep, 0x00);
+    third.write_all(b"third").unwrap();
+    let mut buf3 = [0u8; 5];
+    third.read_exact(&mut buf3).unwrap();
+    assert_eq!(&buf3, b"third");
+    drop(third);
+    assert_eq!(gateway.dns_query_count(), 1);
+
+    // 显式清空缓存后再次连接必须重新查询 DNS。
+    handle.clear_dns_cache().unwrap();
+    let mut fourth = connect(&handle, "campus.test", 8080).unwrap();
+    fourth.write_all(b"fourth").unwrap();
+    let mut buf4 = [0u8; 6];
+    fourth.read_exact(&mut buf4).unwrap();
+    assert_eq!(&buf4, b"fourth");
+    drop(fourth);
+    assert_eq!(gateway.dns_query_count(), 2);
+
+    handle.stop();
+    gateway.finish();
+
+    // 重连（新 Runner 实例）默认空缓存，必须重新发起 DNS 查询。
+    let gateway2 = Gateway::with_dns_options(Duration::ZERO, 2);
+    let (handle2, _) = start_with_roots(
+        &json!({"host":"localhost", "port":gateway2.port, "user":"synthetic", "token":"test-token", "probeHost":"campus.test"}),
+        roots,
+    )
+    .unwrap();
+    let mut reconnected = connect(&handle2, "campus.test", 8080).unwrap();
+    reconnected.write_all(b"again").unwrap();
+    let mut buf5 = [0u8; 5];
+    reconnected.read_exact(&mut buf5).unwrap();
+    assert_eq!(&buf5, b"again");
+    drop(reconnected);
+    assert_eq!(gateway2.dns_query_count(), 1);
+    handle2.stop();
+    gateway2.finish();
+}
+
+#[test]
+fn inflight_dns_dedup_shares_single_query_and_cancelling_one_waiter_keeps_others() {
+    let gateway = Gateway::with_dns_options(Duration::from_millis(180), 4);
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(CERT)).unwrap();
+    let (handle, _) = start_with_roots(
+        &json!({"host":"localhost", "port":gateway.port, "user":"synthetic", "token":"test-token", "probeHost":"campus.test"}),
+        roots,
+    )
+    .unwrap();
+
+    // 第 1 条连接发起后中途主动取消（远早于 180ms DNS 响应到达）。
+    let cancel_port = handle.proxy_port;
+    let canceller = thread::spawn(move || {
+        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, cancel_port)).unwrap();
+        s.write_all(b"CONNECT campus.test:8080 HTTP/1.1\r\n\r\n")
+            .unwrap();
+        thread::sleep(Duration::from_millis(40));
+        let _ = s.shutdown(Shutdown::Both);
+    });
+
+    // 其余 3 条连接同时并发请求同一域名（含大小写变体），应共享同一次在途 DNS 查询。
+    let hosts = ["campus.test", "CAMPUS.TEST", "Campus.Test."];
+    let workers: Vec<_> = hosts
+        .into_iter()
+        .enumerate()
+        .map(|(index, host)| {
+            let handle = handle.clone();
+            thread::spawn(move || {
+                let mut stream = connect(&handle, host, 8080).unwrap();
+                let payload = format!("waiter-{index}");
+                stream.write_all(payload.as_bytes()).unwrap();
+                let mut echoed = vec![0u8; payload.len()];
+                stream.read_exact(&mut echoed).unwrap();
+                assert_eq!(echoed, payload.as_bytes());
+            })
+        })
+        .collect();
+
+    canceller.join().unwrap();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+    assert_eq!(
+        gateway.dns_query_count(),
+        1,
+        "并发同域名请求必须复用单飞 DNS 查询，且首条取消不能打断其他等待流"
+    );
+    handle.stop();
+    gateway.finish();
+
+    // 当全部等待者都取消时，底层 DNS 查询槽必须立即释放。
+    let mut h = Harness::new();
+    let port = h
+        .runner
+        .listener
+        .as_ref()
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut c1 = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let mut c2 = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    c1.write_all(b"CONNECT cancel-all.campus.test:8080 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    c2.write_all(b"CONNECT CANCEL-ALL.CAMPUS.TEST:8080 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    drive(&mut h.runner);
+    assert_eq!(h.runner.flows.len(), 2);
+    assert_eq!(h.runner.in_flight_dns.len(), 1);
+    assert_eq!(
+        h.runner.in_flight_dns["cancel-all.campus.test"]
+            .waiters
+            .len(),
+        2
+    );
+
+    let tokens: Vec<Token> = h.runner.flows.keys().copied().collect();
+    let f1 = h.runner.flows.remove(&tokens[0]).unwrap();
+    h.runner.remove(f1);
+    assert_eq!(
+        h.runner.in_flight_dns.len(),
+        1,
+        "仍有其他等待流时不能取消底层 DNS 查询"
+    );
+    assert_eq!(
+        h.runner.in_flight_dns["cancel-all.campus.test"]
+            .waiters
+            .len(),
+        1
+    );
+
+    let f2 = h.runner.flows.remove(&tokens[1]).unwrap();
+    h.runner.remove(f2);
+    assert!(
+        h.runner.in_flight_dns.is_empty(),
+        "最后一个等待流退出后必须取消并释放底层 DNS 查询"
+    );
+    drop((c1, c2));
+}
+
+#[test]
+fn event_driven_dispatch_skips_idle_flows_without_read_syscalls() {
+    let mut h = Harness::new();
+    let mut clients = Vec::new();
+    let mut peers = Vec::new();
+    let mut tokens = Vec::new();
+    for _ in 0..8 {
+        let (mut flow, client, peer) = established_flow(&mut h.runner);
+        // 模拟所有连接此前都已读至 WouldBlock 处于空闲态。
+        flow.local_readable = false;
+        let token = flow.token;
+        h.runner.flows.insert(token, flow);
+        tokens.push(token);
+        clients.push(client);
+        peers.push(peer);
+    }
+
+    h.runner.local_read_syscalls = 0;
+    clients[0].write_all(b"active-only").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        h.runner
+            .poll
+            .poll(&mut h.runner.events, Some(Duration::from_millis(50)))
+            .unwrap();
+        h.runner.dispatch_events();
+        if !h.runner.pending_flows.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "活跃流未收到可读事件");
+    }
+    assert_eq!(
+        h.runner.pending_flows,
+        vec![tokens[0]],
+        "事件驱动应仅将产生事件的 Token 入队，不扫描空闲流"
+    );
+    h.runner.advance_pending_flows();
+
+    let active_tcp = h.runner.flows[&tokens[0]].tcp.unwrap();
+    assert_eq!(
+        h.runner
+            .sockets
+            .get::<tcp::Socket>(active_tcp)
+            .send_queue(),
+        b"active-only".len()
+    );
+    assert!(
+        h.runner.local_read_syscalls <= 2,
+        "7 条空闲流不应触发任何 read 系统调用，实际调用次数：{}",
+        h.runner.local_read_syscalls
+    );
+
+    for token in tokens {
+        if let Some(flow) = h.runner.flows.remove(&token) {
+            h.runner.remove(flow);
+        }
+    }
+    drop((clients, peers));
+}
+
+#[test]
+fn pump_tls_seals_in_place_and_recycles_tx_buffers() {
+    use smoltcp::phy::{Device, TxToken};
+
+    let mut h = Harness::new();
+    assert_eq!(h.runner.device.tx_headroom(), frame::DATA_HEADER_LEN);
+    assert_eq!(h.runner.device.tx_pool_len(), 0);
+
+    let mut payload: Vec<u8> = (0..160).map(|i| (i % 251) as u8).collect();
+    payload[0] = 0x45;
+    for _ in 0..4 {
+        let token = h
+            .runner
+            .device
+            .transmit(NetInstant::from_millis(0))
+            .unwrap();
+        token.consume(payload.len(), |buf| buf.copy_from_slice(&payload));
+    }
+    assert_eq!(h.runner.device.outgoing.len(), 4);
+
+    // 同时触发一帧 16B 心跳，验证心跳不会污染发送帧缓冲复用池。
+    h.runner.last_heartbeat = Instant::now() - HEARTBEAT_INTERVAL * 2;
+    h.runner.pump_tls().unwrap();
+    assert!(h.runner.device.outgoing.is_empty());
+    assert!(h.runner.output.is_empty());
+    assert_eq!(
+        h.runner.device.tx_pool_len(),
+        4,
+        "4 个数据帧缓冲必须归还复用池且 16B 心跳帧不得入池"
+    );
+}
+
+#[test]
+fn time_wait_expiry_enqueues_and_reaps_flow_when_poll_returns_none() {
+    let mut h = Harness::new();
+    let (flow, client, mut peer) = established_flow(&mut h.runner);
+    let token = flow.token;
+    let tcp_handle = flow.tcp.expect("已建连流应绑定 TCP 句柄");
+    h.runner.tunnel_flows = 1;
+    h.runner.flows.insert(token, flow);
+
+    // 主动关闭后再由远端关闭，使本端 TCP 进入 TIME_WAIT。
+    h.runner.sockets.get_mut::<tcp::Socket>(tcp_handle).close();
+    peer.pump(&mut h.runner);
+    peer.sockets.get_mut::<tcp::Socket>(peer.tcp).close();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while h.runner.sockets.get::<tcp::Socket>(tcp_handle).state() != tcp::State::TimeWait {
+        peer.pump(&mut h.runner);
+        assert!(Instant::now() < deadline, "连接未能进入 TIME_WAIT");
+        thread::sleep(Duration::from_millis(1));
+    }
+    // 冲刷最后一个对远端 FIN 的 ACK，确保无残留 incoming/outgoing。
+    peer.pump(&mut h.runner);
+    assert_eq!(
+        h.runner.sockets.get::<tcp::Socket>(tcp_handle).state(),
+        tcp::State::TimeWait
+    );
+
+    // 模拟双向 EOF 且无本地可读事件的静止流。
+    if let Some(flow) = h.runner.flows.get_mut(&token) {
+        flow.local_eof = true;
+        flow.remote_eof = true;
+        flow.local_readable = false;
+        flow.queued = false;
+    }
+    h.runner.pending_flows.clear();
+
+    // 先刷新一次 poll_interface，缓存 TIME_WAIT 关闭定时器并清除 stack_dirty。
+    let t0 = NetInstant::from_millis(h.runner.started.elapsed().as_millis() as i64);
+    h.runner.mark_stack_dirty();
+    h.runner.poll_interface(t0, Instant::now());
+    let due = h
+        .runner
+        .next_iface_poll
+        .flatten()
+        .expect("TIME_WAIT 状态下应缓存关闭定时器到期时间");
+    assert!(!h.runner.stack_dirty);
+    assert!(h.runner.device.incoming.is_empty());
+    assert!(
+        h.runner.pending_flows.is_empty(),
+        "TIME_WAIT 未到期且已双向 EOF 的流不应提前入队"
+    );
+
+    // 推进协议栈时间超过 TIME_WAIT 到期：smoltcp 静默 reset 返回 PollResult::None，
+    // poll_interface 必须凭 timer_due 将已关闭流立即入队。
+    let after_time_wait = due + NetDuration::from_millis(1);
+    h.runner.poll_interface(after_time_wait, Instant::now());
+    assert_eq!(
+        h.runner.sockets.get::<tcp::Socket>(tcp_handle).state(),
+        tcp::State::Closed,
+        "超过 TIME_WAIT 到期时间后 TCP 套接字应转为 Closed"
+    );
+    assert_eq!(
+        h.runner.pending_flows,
+        vec![token],
+        "TIME_WAIT 到期触发 PollResult::None 时也必须立即入队"
+    );
+
+    h.runner.advance_pending_flows();
+    assert!(
+        h.runner.flows.is_empty(),
+        "TIME_WAIT 到期流应在 advance_pending_flows 后被回收"
+    );
+    assert_eq!(
+        h.runner.tunnel_flows, 0,
+        "流回收后 tunnel_flows 必须归零"
+    );
+
+    // 回收触发的 stack_dirty 消费完后，空闲协议栈应缓存为 Some(None) 避免重复扫描。
+    h.runner.poll_interface(after_time_wait, Instant::now());
+    assert_eq!(h.runner.next_iface_poll, Some(None));
+    assert!(h.runner.poll_timeout(after_time_wait) > Duration::ZERO);
+
+    drop((client, peer));
 }

@@ -5,6 +5,7 @@ use std::net::Ipv4Addr;
 
 pub const MTU: usize = 1500;
 pub const MAX_FRAME: usize = 65535;
+pub const DATA_HEADER_LEN: usize = 12;
 
 #[derive(Clone, Debug)]
 pub struct AuthInfo {
@@ -103,17 +104,32 @@ pub fn parse_auth(body: &[u8]) -> io::Result<AuthInfo> {
     })
 }
 
-pub fn data(packet: &[u8]) -> io::Result<Vec<u8>> {
-    if packet.len() < 20 || packet[0] >> 4 != 4 || packet.len() + 12 > MAX_FRAME {
+/// 在已预留前 `DATA_HEADER_LEN` 字节头部空间的缓冲中原地写入 EnAgent 数据帧头。
+/// `frame[DATA_HEADER_LEN..]` 必须是完整的 IPv4 数据包。
+pub fn seal_data_in_place(frame: &mut [u8]) -> io::Result<()> {
+    if frame.len() < DATA_HEADER_LEN + 20
+        || frame[DATA_HEADER_LEN] >> 4 != 4
+        || frame.len() > MAX_FRAME
+    {
         return Err(invalid("VPN 仅支持合法的 IPv4 数据包"));
     }
-    let mut bytes = vec![0; packet.len() + 12];
-    bytes[0] = 1;
-    bytes[1] = 4;
-    let length = bytes.len() as u16;
-    bytes[2..4].copy_from_slice(&length.to_be_bytes());
-    bytes[11] = 0x29;
-    bytes[12..].copy_from_slice(packet);
+    frame[..DATA_HEADER_LEN].fill(0);
+    frame[0] = 1;
+    frame[1] = 4;
+    let length = frame.len() as u16;
+    frame[2..4].copy_from_slice(&length.to_be_bytes());
+    frame[11] = 0x29;
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub fn data(packet: &[u8]) -> io::Result<Vec<u8>> {
+    if packet.len() < 20 || packet[0] >> 4 != 4 || packet.len() + DATA_HEADER_LEN > MAX_FRAME {
+        return Err(invalid("VPN 仅支持合法的 IPv4 数据包"));
+    }
+    let mut bytes = vec![0; packet.len() + DATA_HEADER_LEN];
+    bytes[DATA_HEADER_LEN..].copy_from_slice(packet);
+    seal_data_in_place(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -211,5 +227,27 @@ mod tests {
         assert_eq!(info.dns, Ipv4Addr::LOCALHOST);
         assert!(parse_auth(&body[..15]).is_err());
         assert!(parse_auth(&[255]).is_err());
+    }
+
+    #[test]
+    fn seal_data_in_place_matches_data_byte_for_byte() {
+        for payload_len in [20usize, 64, 512, MTU] {
+            let mut packet: Vec<u8> = (0..payload_len).map(|i| (i % 251) as u8).collect();
+            packet[0] = 0x45;
+            let expected = data(&packet).unwrap();
+
+            // 预填脏前缀，验证原地封装会清零头部保留字节并写出完全一致的帧。
+            let mut in_place = vec![0xaa; DATA_HEADER_LEN + payload_len];
+            in_place[DATA_HEADER_LEN..].copy_from_slice(&packet);
+            seal_data_in_place(&mut in_place).unwrap();
+            assert_eq!(in_place, expected);
+        }
+
+        // 长度过短或非 IPv4 必须拒绝。
+        let mut short = vec![0x45; DATA_HEADER_LEN + 19];
+        assert!(seal_data_in_place(&mut short).is_err());
+        let mut ipv6 = vec![0; DATA_HEADER_LEN + 20];
+        ipv6[DATA_HEADER_LEN] = 0x60;
+        assert!(seal_data_in_place(&mut ipv6).is_err());
     }
 }
