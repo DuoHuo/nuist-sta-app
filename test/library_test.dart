@@ -312,6 +312,384 @@ void main() {
     expect(paddedCoverSourceRect(pixels, side), isNull);
   });
 
+  test('封面裁剪缓存按字节内容指纹隔离，换图立即失效并支持负缓存、并发去重与 LRU 淘汰', () async {
+    final cache = LibraryCoverCropCache(maxEntries: 2);
+    final coverV1 = Uint8List.fromList(List<int>.generate(64, (i) => i));
+    final coverV1Copy = Uint8List.fromList(List<int>.generate(64, (i) => i));
+    // 模拟同一 ISBN 封面换图：仅改动 1 个字节。
+    final coverV2 = Uint8List.fromList(List<int>.generate(64, (i) => i))
+      ..[63] = 255;
+    final coverNoCrop = Uint8List.fromList(List<int>.filled(64, 7));
+
+    expect(
+      coverContentFingerprint(coverV1),
+      coverContentFingerprint(coverV1Copy),
+    );
+    expect(
+      coverContentFingerprint(coverV1),
+      isNot(coverContentFingerprint(coverV2)),
+    );
+
+    var probeCalls = 0;
+    const rectV1 = Rect.fromLTRB(46, 0, 434, 480);
+    const rectV2 = Rect.fromLTRB(60, 0, 420, 480);
+
+    // 1) 同内容不同字节数组命中缓存，probe 仅调用 1 次。
+    final first = await cache.resolve(
+      bytes: coverV1,
+      width: 480,
+      height: 480,
+      probe: () async {
+        probeCalls++;
+        return (cacheable: true, sourceRect: rectV1);
+      },
+    );
+    final second = await cache.resolve(
+      bytes: coverV1Copy,
+      width: 480,
+      height: 480,
+      probe: () async {
+        probeCalls++;
+        return (cacheable: true, sourceRect: rectV2);
+      },
+    );
+    expect(first, rectV1);
+    expect(second, rectV1);
+    expect(probeCalls, 1);
+
+    // 2) 换图后指纹变化立即重新探测，绝不误复用旧图裁剪结果。
+    final updated = await cache.resolve(
+      bytes: coverV2,
+      width: 480,
+      height: 480,
+      probe: () async {
+        probeCalls++;
+        return (cacheable: true, sourceRect: rectV2);
+      },
+    );
+    expect(updated, rectV2);
+    expect(probeCalls, 2);
+
+    // 3) 刷新 coverV1 活跃度后写入第 3 项（负缓存 null），LRU 淘汰最久未用的 coverV2。
+    await cache.resolve(
+      bytes: coverV1,
+      width: 480,
+      height: 480,
+      probe: () async {
+        probeCalls++;
+        return (cacheable: true, sourceRect: rectV1);
+      },
+    );
+    expect(probeCalls, 2);
+
+    final noCrop1 = await cache.resolve(
+      bytes: coverNoCrop,
+      width: 480,
+      height: 480,
+      probe: () async {
+        probeCalls++;
+        return (cacheable: true, sourceRect: null);
+      },
+    );
+    final noCrop2 = await cache.resolve(
+      bytes: coverNoCrop,
+      width: 480,
+      height: 480,
+      probe: () async {
+        probeCalls++;
+        return (cacheable: true, sourceRect: rectV1);
+      },
+    );
+    expect(noCrop1, isNull);
+    expect(noCrop2, isNull);
+    expect(cache.length, 2);
+    expect(probeCalls, 3);
+
+    // coverV2 已被淘汰，再次请求会触发重新探测；同时验证并发去重与不可缓存失败不污染缓存。
+    final gate = Completer<CoverCropProbeResult>();
+    var concurrentProbes = 0;
+    final pendingA = cache.resolve(
+      bytes: coverV2,
+      width: 480,
+      height: 480,
+      probe: () {
+        concurrentProbes++;
+        return gate.future;
+      },
+    );
+    final pendingB = cache.resolve(
+      bytes: coverV2,
+      width: 480,
+      height: 480,
+      probe: () {
+        concurrentProbes++;
+        return gate.future;
+      },
+    );
+    gate.complete((cacheable: false, sourceRect: null));
+    expect(await Future.wait([pendingA, pendingB]), [null, null]);
+    expect(concurrentProbes, 1);
+
+    // cacheable: false 不应写入缓存，下次会重试探测。
+    final retried = await cache.resolve(
+      bytes: coverV2,
+      width: 480,
+      height: 480,
+      probe: () async {
+        concurrentProbes++;
+        return (cacheable: true, sourceRect: rectV2);
+      },
+    );
+    expect(retried, rectV2);
+    expect(concurrentProbes, 2);
+  });
+
+  test('封面裁剪缓存同步抛异常后同 key 可恢复，且 clear 并发竞态不污染新代次或误删新任务', () async {
+    final cache = LibraryCoverCropCache(maxEntries: 4);
+    final coverA = Uint8List.fromList(List<int>.generate(48, (i) => i + 1));
+    final coverB = Uint8List.fromList(List<int>.generate(48, (i) => i + 10));
+    const rectA = Rect.fromLTRB(40, 0, 440, 480);
+    const rectOld = Rect.fromLTRB(50, 0, 430, 480);
+    const rectNew = Rect.fromLTRB(64, 0, 416, 480);
+
+    // 1) probe 同步抛异常后，不得永久滞留在 _inFlight 中，同 key 后续应可重新成功解析。
+    await expectLater(
+      cache.resolve(
+        bytes: coverA,
+        width: 480,
+        height: 480,
+        probe: () => throw StateError('sync probe failure'),
+      ),
+      throwsStateError,
+    );
+    expect(cache.length, 0);
+
+    var recoveryCalls = 0;
+    final recovered = await cache.resolve(
+      bytes: coverA,
+      width: 480,
+      height: 480,
+      probe: () async {
+        recoveryCalls++;
+        return (cacheable: true, sourceRect: rectA);
+      },
+    );
+    expect(recovered, rectA);
+    expect(recoveryCalls, 1);
+    expect(cache.length, 1);
+
+    // 2) 在途探测遇到 clear() 后完成：不得把旧代次结果写回已清空缓存。
+    final staleGate = Completer<CoverCropProbeResult>();
+    final staleTask = cache.resolve(
+      bytes: coverB,
+      width: 480,
+      height: 480,
+      probe: () => staleGate.future,
+    );
+    cache.clear();
+    staleGate.complete((cacheable: true, sourceRect: rectOld));
+    expect(await staleTask, rectOld);
+    expect(cache.length, 0);
+
+    // 3) clear() 后同 key 启动新任务，旧任务先完成不得误删新任务的 _inFlight 也不得覆写缓存。
+    final oldGate = Completer<CoverCropProbeResult>();
+    final newGate = Completer<CoverCropProbeResult>();
+    final oldTask = cache.resolve(
+      bytes: coverB,
+      width: 480,
+      height: 480,
+      probe: () => oldGate.future,
+    );
+    cache.clear();
+
+    var newProbeCalls = 0;
+    final newTask1 = cache.resolve(
+      bytes: coverB,
+      width: 480,
+      height: 480,
+      probe: () {
+        newProbeCalls++;
+        return newGate.future;
+      },
+    );
+
+    oldGate.complete((cacheable: true, sourceRect: rectOld));
+    expect(await oldTask, rectOld);
+    expect(cache.length, 0);
+
+    // 新任务仍在 _inFlight 中，再次请求同 key 必须复用新任务而非重复触发 probe。
+    final newTask2 = cache.resolve(
+      bytes: coverB,
+      width: 480,
+      height: 480,
+      probe: () {
+        newProbeCalls++;
+        return Future.value((cacheable: true, sourceRect: rectOld));
+      },
+    );
+    expect(newProbeCalls, 1);
+
+    newGate.complete((cacheable: true, sourceRect: rectNew));
+    expect(await Future.wait([newTask1, newTask2]), [rectNew, rectNew]);
+    expect(cache.length, 1);
+
+    // 最终缓存保留新代次结果。
+    final cached = await cache.resolve(
+      bytes: coverB,
+      width: 480,
+      height: 480,
+      probe: () {
+        newProbeCalls++;
+        return Future.value((cacheable: true, sourceRect: rectOld));
+      },
+    );
+    expect(cached, rectNew);
+    expect(newProbeCalls, 1);
+  });
+
+  test('优化版白边裁剪算法在所有边界场景下与原逐像素算法完全一致', () {
+    // 参考原算法实现，用于逐像素核验优化版早退逻辑零精度偏差。
+    Rect? referencePaddedCoverSourceRect(ByteData pixels, int side) {
+      bool isBlank(int x, int y) {
+        final index = (y * side + x) * 4;
+        return pixels.getUint8(index + 3) < 8 ||
+            (pixels.getUint8(index) >= 248 &&
+                pixels.getUint8(index + 1) >= 248 &&
+                pixels.getUint8(index + 2) >= 248);
+      }
+
+      int blankColumns({required bool fromLeft}) {
+        for (var inset = 0; inset < side ~/ 4; inset++) {
+          final x = fromLeft ? inset : side - inset - 1;
+          for (var y = 0; y < side; y++) {
+            if (!isBlank(x, y)) return inset;
+          }
+        }
+        return side ~/ 4;
+      }
+
+      final left = blankColumns(fromLeft: true);
+      final right = blankColumns(fromLeft: false);
+      if (left < side / 10 ||
+          right < side / 10 ||
+          (left - right).abs() > side / 20) {
+        return null;
+      }
+
+      bool hasArtworkAtEdge(int y) {
+        var content = 0;
+        for (var x = left; x < side - right; x++) {
+          if (!isBlank(x, y)) content++;
+        }
+        return content >= (side - left - right) / 2;
+      }
+
+      if (!hasArtworkAtEdge(0) || !hasArtworkAtEdge(side - 1)) return null;
+      return Rect.fromLTRB(
+        (left - 2).toDouble(),
+        0,
+        (side - right + 2).toDouble(),
+        side.toDouble(),
+      );
+    }
+
+    ByteData buildSquare(int side, int Function(int x, int y) rgbaAt) {
+      final pixels = ByteData(side * side * 4);
+      for (var y = 0; y < side; y++) {
+        for (var x = 0; x < side; x++) {
+          pixels.setUint32((y * side + x) * 4, rgbaAt(x, y));
+        }
+      }
+      return pixels;
+    }
+
+    final fixtures = <(String, int, ByteData)>[
+      (
+        '480 精确 10% 对称白边边界',
+        480,
+        buildSquare(
+          480,
+          (x, y) => x >= 48 && x < 432 ? 0x102030ff : 0xffffffff,
+        ),
+      ),
+      (
+        '480 略低于 10% 白边拒绝',
+        480,
+        buildSquare(
+          480,
+          (x, y) => x >= 47 && x < 433 ? 0x102030ff : 0xffffffff,
+        ),
+      ),
+      (
+        '100 精确不对称上限 (left=15, right=20)',
+        100,
+        buildSquare(100, (x, y) => x >= 15 && x < 80 ? 0x102030ff : 0xffffffff),
+      ),
+      (
+        '100 超出不对称上限 (left=14, right=20)',
+        100,
+        buildSquare(100, (x, y) => x >= 14 && x < 80 ? 0x102030ff : 0xffffffff),
+      ),
+      (
+        '100 中间行噪点收缩左边界',
+        100,
+        buildSquare(100, (x, y) {
+          if (x == 16 && y == 50) return 0x000000ff;
+          return x >= 20 && x < 80 ? 0x203040ff : 0xffffffff;
+        }),
+      ),
+      (
+        '100 临界灰度 247(内容) 与 248(空白) 以及 alpha 7/8',
+        100,
+        buildSquare(100, (x, y) {
+          if (x < 18) return 0xf8f8f8ff; // 空白
+          if (x >= 82) return 0x00000007; // 透明空白
+          return 0xf7f8f808; // 恰好判定为内容
+        }),
+      ),
+      (
+        '33 奇数尺寸边界',
+        33,
+        buildSquare(33, (x, y) => x >= 5 && x < 28 ? 0x334455ff : 0xffffffff),
+      ),
+      (
+        '100 顶边覆盖率恰等于一半(30/60)通过',
+        100,
+        buildSquare(100, (x, y) {
+          if (x < 20 || x >= 80) return 0xffffffff;
+          if (y == 0) return x < 50 ? 0x203040ff : 0xffffffff;
+          return 0x203040ff;
+        }),
+      ),
+      (
+        '100 顶边覆盖率少 1 像素(29/60)拒绝',
+        100,
+        buildSquare(100, (x, y) {
+          if (x < 20 || x >= 80) return 0xffffffff;
+          if (y == 0) return x < 49 ? 0x203040ff : 0xffffffff;
+          return 0x203040ff;
+        }),
+      ),
+      ('100 全白空图', 100, buildSquare(100, (x, y) => 0xffffffff)),
+    ];
+
+    for (final (label, side, pixels) in fixtures) {
+      expect(
+        paddedCoverSourceRect(pixels, side),
+        referencePaddedCoverSourceRect(pixels, side),
+        reason: label,
+      );
+    }
+
+    // 确认 480 精确 10% 白边用例实际返回了精确裁剪框。
+    expect(
+      paddedCoverSourceRect(fixtures.first.$3, 480),
+      const Rect.fromLTRB(46, 0, 434, 480),
+    );
+    expect(paddedCoverSourceRect(ByteData(0), 100), isNull);
+    expect(paddedCoverSourceRect(ByteData(16), 0), isNull);
+  });
+
   testWidgets('能打开馆藏详情，未绑定时只请求公开馆藏且复制原始 ISBN', (tester) async {
     tester.view.physicalSize = const Size(800, 1000);
     tester.view.devicePixelRatio = 1;
