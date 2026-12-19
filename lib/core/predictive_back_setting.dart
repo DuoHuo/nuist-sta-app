@@ -21,9 +21,9 @@ class AppPredictiveBack extends ValueNotifier<bool> {
   static Future<File?> _file() async {
     try {
       final base = await AppDirectories.applicationSupport();
-      final dir = Directory('${base.path}${Platform.pathSeparator}settings');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return File('${dir.path}${Platform.pathSeparator}$_fileName');
+      return File(
+        '${base.path}${Platform.pathSeparator}settings${Platform.pathSeparator}$_fileName',
+      );
     } catch (error) {
       _log.debug(
         'storage.unavailable',
@@ -34,6 +34,15 @@ class AppPredictiveBack extends ValueNotifier<bool> {
     }
   }
 
+  static Future<void> _write(File file, String content) async {
+    try {
+      await file.writeAsString(content);
+    } on PathNotFoundException {
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
+    }
+  }
+
   Future<void>? _loading;
 
   /// 冷启动读一次本地选择；读不到保持开启。重复调用共用同一次读取。
@@ -41,9 +50,11 @@ class AppPredictiveBack extends ValueNotifier<bool> {
 
   Future<void> _load() async {
     final file = await _file();
-    if (file == null || !await file.exists()) return;
+    if (file == null) return;
     try {
       value = (await file.readAsString()).trim() != 'off';
+    } on PathNotFoundException {
+      // 尚未落盘过配置，保持默认。
     } catch (error, stackTrace) {
       _log.warning('load_failed', error: error, stackTrace: stackTrace);
       // 文件损坏就当没选过。
@@ -57,10 +68,17 @@ class AppPredictiveBack extends ValueNotifier<bool> {
     final file = await _file();
     if (file == null) return;
     try {
-      await file.writeAsString(enabled ? 'on' : 'off', flush: true);
+      await _write(file, enabled ? 'on' : 'off');
     } catch (error, stackTrace) {
       _log.warning('save_failed', error: error, stackTrace: stackTrace);
     }
+  }
+
+  /// 仅测试用：重置内存状态与加载门控，便于重复验证持久化读取。
+  @visibleForTesting
+  void resetForTest({bool enabled = true}) {
+    _loading = null;
+    value = enabled;
   }
 }
 
@@ -101,9 +119,9 @@ class AppBackAnimationSpeed extends ValueNotifier<BackAnimationSpeed> {
   static Future<File?> _file() async {
     try {
       final base = await AppDirectories.applicationSupport();
-      final dir = Directory('${base.path}${Platform.pathSeparator}settings');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return File('${dir.path}${Platform.pathSeparator}$_fileName');
+      return File(
+        '${base.path}${Platform.pathSeparator}settings${Platform.pathSeparator}$_fileName',
+      );
     } catch (error) {
       _log.debug(
         'storage.unavailable',
@@ -114,6 +132,15 @@ class AppBackAnimationSpeed extends ValueNotifier<BackAnimationSpeed> {
     }
   }
 
+  static Future<void> _write(File file, String content) async {
+    try {
+      await file.writeAsString(content);
+    } on PathNotFoundException {
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
+    }
+  }
+
   Future<void>? _loading;
 
   /// 冷启动读一次本地选择；读不到保持默认。重复调用共用同一次读取。
@@ -121,13 +148,15 @@ class AppBackAnimationSpeed extends ValueNotifier<BackAnimationSpeed> {
 
   Future<void> _load() async {
     final file = await _file();
-    if (file == null || !await file.exists()) return;
+    if (file == null) return;
     try {
       final name = (await file.readAsString()).trim();
       value = BackAnimationSpeed.values.firstWhere(
         (s) => s.name == name,
         orElse: () => BackAnimationSpeed.graceful,
       );
+    } on PathNotFoundException {
+      // 尚未落盘过配置，保持默认。
     } catch (error, stackTrace) {
       _log.warning('load_failed', error: error, stackTrace: stackTrace);
       // 文件损坏就当没选过。
@@ -141,9 +170,16 @@ class AppBackAnimationSpeed extends ValueNotifier<BackAnimationSpeed> {
     final file = await _file();
     if (file == null) return;
     try {
-      await file.writeAsString(speed.name, flush: true);
+      await _write(file, speed.name);
     } catch (error, stackTrace) {
       _log.warning('save_failed', error: error, stackTrace: stackTrace);
     }
+  }
+
+  /// 仅测试用：重置内存状态与加载门控，便于重复验证持久化读取。
+  @visibleForTesting
+  void resetForTest({BackAnimationSpeed speed = BackAnimationSpeed.graceful}) {
+    _loading = null;
+    value = speed;
   }
 }

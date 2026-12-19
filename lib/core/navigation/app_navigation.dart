@@ -118,6 +118,13 @@ class AppNavigationController extends ChangeNotifier {
     _notifyLater();
   }
 
+  /// 可见分支是否需要通过交互更新活动栏、焦点栏或清除待定落点。
+  bool needsInteraction(int index) =>
+      _visible.contains(index) &&
+      (_activeIndex != index ||
+          _focusedIndex != index ||
+          _pendingIndex != null);
+
   /// 点击或聚焦面板时记录最近操作栏。
   void interact(int index) {
     if (!_visible.contains(index)) return;

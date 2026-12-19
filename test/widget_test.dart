@@ -7,9 +7,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:nuist_sta_app/app.dart';
+import 'package:nuist_sta_app/core/app_manifest.dart';
+import 'package:nuist_sta_app/core/app_registry.dart';
+import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
+import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
 import 'package:nuist_sta_app/core/predictive_back_setting.dart';
 import 'package:nuist_sta_app/core/navigation/app_page.dart';
+import 'package:nuist_sta_app/router.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_api.dart';
+import 'package:nuist_sta_app/shell/announcement/announcement_controller.dart';
 import 'package:nuist_sta_app/shell/profile/settings/app_icon_page.dart';
 import 'package:nuist_sta_app/mini_apps/registry.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -802,5 +809,139 @@ void main() {
         tester.getTopLeft(find.byWidget(scaffold.bottomNavigationBar!)).dy,
       ),
     );
+  });
+
+  testWidgets('主壳状态变化与宽屏栏间切换不触发无关分支根页重建', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 900);
+    addTearDown(tester.view.reset);
+
+    var homeBuilds = 0;
+    var studyBuilds = 0;
+    final navigation = AppNavigationController();
+    final announcements = AnnouncementController.test(
+      fetch: ({etag, lastModified}) async =>
+          const AnnouncementFetchResult(notModified: false, items: []),
+    );
+    final router = buildRouter(
+      navigation: navigation,
+      announcementController: announcements,
+      ignorePlatformInitialRoute: true,
+      registry: AppRegistry([
+        AppManifest(
+          id: 'probe-app',
+          label: '探针小程序',
+          color: Colors.blue,
+          entry: (_) => Scaffold(
+            appBar: AppBar(title: const Text('探针详情')),
+            body: const Text('详情内容'),
+          ),
+          homeCard: (_) => Builder(
+            builder: (_) {
+              homeBuilds++;
+              return const TextField(key: Key('home-focus-probe'));
+            },
+          ),
+          studyCard: StudyCardContribution(
+            builder: (_) => Builder(
+              builder: (_) {
+                studyBuilds++;
+                return const TextField(key: Key('study-focus-probe'));
+              },
+            ),
+            order: 0,
+          ),
+        ),
+      ]),
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      navigation.dispose();
+      router.dispose();
+      announcements.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp.router(theme: appLightTheme(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+    final baseHomeBuilds = homeBuilds;
+    final baseStudyBuilds = studyBuilds;
+    expect(baseHomeBuilds, greaterThan(0));
+    expect(baseStudyBuilds, greaterThan(0));
+
+    // 宽屏下在左栏和右栏之间切换输入焦点，应更新活动栏且不引发两栏根页重建。
+    await tester.tap(find.byKey(const Key('study-focus-probe')));
+    await tester.pumpAndSettle();
+    expect(navigation.activeIndex, 1);
+    expect(homeBuilds, baseHomeBuilds);
+    expect(studyBuilds, baseStudyBuilds);
+
+    await tester.tap(find.byKey(const Key('home-focus-probe')));
+    await tester.pumpAndSettle();
+    expect(navigation.activeIndex, 0);
+    expect(homeBuilds, baseHomeBuilds);
+    expect(studyBuilds, baseStudyBuilds);
+
+    // 首页分支 push 详情再返回，学习分支不发生无效重建。
+    await tester.tap(find.text('探针小程序'));
+    await tester.pumpAndSettle();
+    expect(find.text('详情内容'), findsOneWidget);
+    expect(studyBuilds, baseStudyBuilds);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('详情内容'), findsNothing);
+    expect(studyBuilds, baseStudyBuilds);
+  });
+
+  testWidgets('仅切换明暗模式复用已缓存的主题实例，修改返回动效配置时才重建主题', (tester) async {
+    final originalThemeMode = AppThemeMode.instance.value;
+    final originalPredictiveBack = AppPredictiveBack.instance.value;
+    final originalSpeed = AppBackAnimationSpeed.instance.value;
+    addTearDown(() {
+      AppThemeMode.instance.value = originalThemeMode;
+      AppPredictiveBack.instance.value = originalPredictiveBack;
+      AppBackAnimationSpeed.instance.value = originalSpeed;
+    });
+
+    await _pumpPhone(tester);
+    await tester.pump();
+    final initialApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    final initialLight = initialApp.theme;
+    final initialDark = initialApp.darkTheme;
+
+    AppThemeMode.instance.value = ThemeMode.dark;
+    await tester.pump();
+    final darkModeApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(darkModeApp.themeMode, ThemeMode.dark);
+    expect(identical(darkModeApp.theme, initialLight), isTrue);
+    expect(identical(darkModeApp.darkTheme, initialDark), isTrue);
+
+    AppThemeMode.instance.value = ThemeMode.light;
+    await tester.pump();
+    final lightModeApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(lightModeApp.themeMode, ThemeMode.light);
+    expect(identical(lightModeApp.theme, initialLight), isTrue);
+    expect(identical(lightModeApp.darkTheme, initialDark), isTrue);
+
+    AppPredictiveBack.instance.value = !originalPredictiveBack;
+    await tester.pump();
+    final afterBackToggle = tester.widget<MaterialApp>(
+      find.byType(MaterialApp),
+    );
+    expect(identical(afterBackToggle.theme, initialLight), isFalse);
+    expect(identical(afterBackToggle.darkTheme, initialDark), isFalse);
+
+    final speedBefore = afterBackToggle.theme;
+    AppBackAnimationSpeed.instance.value =
+        originalSpeed == BackAnimationSpeed.swift
+        ? BackAnimationSpeed.balanced
+        : BackAnimationSpeed.swift;
+    await tester.pump();
+    final afterSpeedChange = tester.widget<MaterialApp>(
+      find.byType(MaterialApp),
+    );
+    expect(identical(afterSpeedChange.theme, speedBefore), isFalse);
   });
 }

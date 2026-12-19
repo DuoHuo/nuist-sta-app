@@ -21,15 +21,24 @@ class AppHomeWeatherBanner extends ValueNotifier<bool> {
   static Future<File?> _file() async {
     try {
       final base = await AppDirectories.applicationSupport();
-      final dir = Directory('${base.path}${Platform.pathSeparator}settings');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return File('${dir.path}${Platform.pathSeparator}$_fileName');
+      return File(
+        '${base.path}${Platform.pathSeparator}settings${Platform.pathSeparator}$_fileName',
+      );
     } catch (error) {
       _log.debug(
         'storage.unavailable',
         fields: {'error_type': error.runtimeType.toString()},
       );
       return null;
+    }
+  }
+
+  static Future<void> _write(File file, String content) async {
+    try {
+      await file.writeAsString(content);
+    } on PathNotFoundException {
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
     }
   }
 
@@ -40,9 +49,11 @@ class AppHomeWeatherBanner extends ValueNotifier<bool> {
 
   Future<void> _load() async {
     final file = await _file();
-    if (file == null || !await file.exists()) return;
+    if (file == null) return;
     try {
       value = (await file.readAsString()).trim() != 'off';
+    } on PathNotFoundException {
+      // 尚未落盘过配置，保持默认。
     } catch (error, stackTrace) {
       _log.warning('load_failed', error: error, stackTrace: stackTrace);
     }
@@ -55,7 +66,7 @@ class AppHomeWeatherBanner extends ValueNotifier<bool> {
     final file = await _file();
     if (file == null) return;
     try {
-      await file.writeAsString(enabled ? 'on' : 'off', flush: true);
+      await _write(file, enabled ? 'on' : 'off');
     } catch (error, stackTrace) {
       _log.warning('save_failed', error: error, stackTrace: stackTrace);
     }

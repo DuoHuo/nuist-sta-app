@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/colors.dart';
@@ -35,6 +37,7 @@ class RootPage extends StatefulWidget {
 
 class _RootPageState extends State<RootPage> {
   final _lastRects = <int, Rect>{};
+  final _lastBarSpecs = <int, _BranchBarSpec>{};
 
   @override
   void initState() {
@@ -52,16 +55,34 @@ class _RootPageState extends State<RootPage> {
       return;
     }
     final scope = AppNavigationScope.readOf(focusContext);
-    if (scope == null || scope.navigation != widget.navigation) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (scope == null ||
+        scope.navigation != widget.navigation ||
+        !widget.navigation.needsInteraction(scope.branch)) {
+      return;
+    }
+    void apply() {
       if (!mounted ||
           !focusContext.mounted ||
           FocusManager.instance.primaryFocus != focus) {
         return;
       }
-      widget.navigation.interact(scope.branch);
-    });
-    WidgetsBinding.instance.scheduleFrame();
+      final currentScope = AppNavigationScope.readOf(focusContext);
+      if (currentScope == null ||
+          currentScope.navigation != widget.navigation ||
+          !widget.navigation.needsInteraction(currentScope.branch)) {
+        return;
+      }
+      widget.navigation.interact(currentScope.branch);
+    }
+
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      scheduleMicrotask(apply);
+    } else {
+      // 当前已在帧执行管线中，帧尾自然触发，无需额外 scheduleFrame()。
+      WidgetsBinding.instance.addPostFrameCallback((_) => apply());
+    }
   }
 
   @override
@@ -99,13 +120,9 @@ class _RootPageState extends State<RootPage> {
             final navigation = widget.navigation;
             final current = navigation.updateLayout(wide: layout.wide);
             final combined = layout.wide && current != 2;
-            Widget tabButton(_TabItem item) => _TabButton(
-              item: item,
-              selected: layout.wide
-                  ? (item.branch == 2) == (current == 2)
-                  : item.branch == current,
-              onTap: () => navigation.showBranch(item.branch),
-            );
+            final selectedBranch = layout.wide
+                ? (current == 2 ? 2 : 0)
+                : current;
             final region = current == 2
                 ? layout.windowRegion
                 : combined
@@ -139,38 +156,31 @@ class _RootPageState extends State<RootPage> {
             final barFillHeight = region.bottom >= layout.windowRegion.bottom
                 ? barSlotHeight
                 : barHeight;
-            Widget paneBar(int index) => SizedBox(
-              height: barSlotHeight,
-              child: Material(
-                color: palette.surface,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: palette.divider)),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    bottom: false,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: SizedBox(
-                        height: barHeight,
-                        child: Row(
-                          children: [
-                            for (final item
-                                in combined && index < 2
-                                    ? [_wideItems[index]]
-                                    : layout.wide
-                                    ? _wideItems
-                                    : _phoneItems)
-                              Expanded(child: tabButton(item)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
+            _BranchBarSpec barSpecFor(
+              int index,
+              Rect paneRect, {
+              required bool visible,
+            }) {
+              final next = _BranchBarSpec(
+                branch: index,
+                wide: layout.wide,
+                combined: combined,
+                selectedBranch: selectedBranch,
+                barHeight: barHeight,
+                barSlotHeight: barSlotHeight,
+              );
+              if (visible) {
+                _lastBarSpecs[index] = next;
+                return next;
+              }
+              final cached = _lastBarSpecs[index];
+              if (cached != null && cached.barSlotHeight <= paneRect.height) {
+                return cached;
+              }
+              _lastBarSpecs[index] = next;
+              return next;
+            }
+
             final barBackground = IgnorePointer(
               child: Stack(
                 children: [
@@ -209,7 +219,11 @@ class _RootPageState extends State<RootPage> {
                       size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
-                      bottomBar: paneBar(index),
+                      barSpec: barSpecFor(
+                        index,
+                        rects[index] ?? _lastRects[index] ?? singleRect,
+                        visible: rects.containsKey(index),
+                      ),
                     ),
                   if (combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
@@ -253,7 +267,7 @@ class _RootPageState extends State<RootPage> {
     Size windowSize, {
     required bool visible,
     required bool wide,
-    required Widget bottomBar,
+    required _BranchBarSpec barSpec,
   }) => Positioned.fromRect(
     key: ValueKey('app-pane-$index'),
     rect: rect,
@@ -283,7 +297,8 @@ class _RootPageState extends State<RootPage> {
                     // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
                     onNotification: (_) => !visible,
                     child: _BranchRootFrame(
-                      bottomBar: bottomBar,
+                      spec: barSpec,
+                      navigation: widget.navigation,
                       child: widget.children[index],
                     ),
                   ),
@@ -338,20 +353,115 @@ class AppBranchRootPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     resizeToAvoidBottomInset: false,
     body: child,
-    bottomNavigationBar: context
-        .dependOnInheritedWidgetOfExactType<_BranchRootFrame>()!
-        .bottomBar,
+    bottomNavigationBar: const _BranchBottomBar(),
+  );
+}
+
+/// 单个面板底栏的不可变配置值对象，仅在真实展示变化时触发底栏重建。
+@immutable
+class _BranchBarSpec {
+  const _BranchBarSpec({
+    required this.branch,
+    required this.wide,
+    required this.combined,
+    required this.selectedBranch,
+    required this.barHeight,
+    required this.barSlotHeight,
+  });
+
+  final int branch;
+  final bool wide;
+  final bool combined;
+  final int selectedBranch;
+  final double barHeight;
+  final double barSlotHeight;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _BranchBarSpec &&
+          branch == other.branch &&
+          wide == other.wide &&
+          combined == other.combined &&
+          selectedBranch == other.selectedBranch &&
+          barHeight == other.barHeight &&
+          barSlotHeight == other.barSlotHeight;
+
+  @override
+  int get hashCode => Object.hash(
+    branch,
+    wide,
+    combined,
+    selectedBranch,
+    barHeight,
+    barSlotHeight,
   );
 }
 
 class _BranchRootFrame extends InheritedWidget {
-  const _BranchRootFrame({required this.bottomBar, required super.child});
+  const _BranchRootFrame({
+    required this.spec,
+    required this.navigation,
+    required super.child,
+  });
 
-  final Widget bottomBar;
+  final _BranchBarSpec spec;
+  final AppNavigationController navigation;
 
   @override
   bool updateShouldNotify(_BranchRootFrame oldWidget) =>
-      bottomBar != oldWidget.bottomBar;
+      spec != oldWidget.spec || navigation != oldWidget.navigation;
+}
+
+class _BranchBottomBar extends StatelessWidget {
+  const _BranchBottomBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final frame = context
+        .dependOnInheritedWidgetOfExactType<_BranchRootFrame>()!;
+    final spec = frame.spec;
+    final navigation = frame.navigation;
+    final palette = AppPalette.of(context);
+    final items = spec.combined && spec.branch < 2
+        ? [_RootPageState._wideItems[spec.branch]]
+        : spec.wide
+        ? _RootPageState._wideItems
+        : _RootPageState._phoneItems;
+    return SizedBox(
+      height: spec.barSlotHeight,
+      child: Material(
+        color: palette.surface,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: palette.divider)),
+          ),
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                height: spec.barHeight,
+                child: Row(
+                  children: [
+                    for (final item in items)
+                      Expanded(
+                        child: _TabButton(
+                          item: item,
+                          selected: item.branch == spec.selectedBranch,
+                          onTap: () => navigation.showBranch(item.branch),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _TabItem {

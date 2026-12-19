@@ -20,9 +20,9 @@ class AppThemeMode extends ValueNotifier<ThemeMode> {
   static Future<File?> _file() async {
     try {
       final base = await AppDirectories.applicationSupport();
-      final dir = Directory('${base.path}${Platform.pathSeparator}settings');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return File('${dir.path}${Platform.pathSeparator}$_fileName');
+      return File(
+        '${base.path}${Platform.pathSeparator}settings${Platform.pathSeparator}$_fileName',
+      );
     } catch (error) {
       _log.debug(
         'storage.unavailable',
@@ -33,6 +33,15 @@ class AppThemeMode extends ValueNotifier<ThemeMode> {
     }
   }
 
+  static Future<void> _write(File file, String content) async {
+    try {
+      await file.writeAsString(content);
+    } on PathNotFoundException {
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
+    }
+  }
+
   Future<void>? _loading;
 
   /// 冷启动读一次本地选择；读不到保持跟随系统。重复调用共用同一次读取。
@@ -40,13 +49,15 @@ class AppThemeMode extends ValueNotifier<ThemeMode> {
 
   Future<void> _load() async {
     final file = await _file();
-    if (file == null || !await file.exists()) return;
+    if (file == null) return;
     try {
       final name = (await file.readAsString()).trim();
       value = ThemeMode.values.firstWhere(
         (m) => m.name == name,
         orElse: () => ThemeMode.system,
       );
+    } on PathNotFoundException {
+      // 尚未落盘过配置，保持默认。
     } catch (error, stackTrace) {
       _log.warning('load_failed', error: error, stackTrace: stackTrace);
       // 文件损坏就当没选过。
@@ -60,9 +71,16 @@ class AppThemeMode extends ValueNotifier<ThemeMode> {
     final file = await _file();
     if (file == null) return;
     try {
-      await file.writeAsString(mode.name, flush: true);
+      await _write(file, mode.name);
     } catch (error, stackTrace) {
       _log.warning('save_failed', error: error, stackTrace: stackTrace);
     }
+  }
+
+  /// 仅测试用：重置内存状态与加载门控，便于重复验证持久化读取。
+  @visibleForTesting
+  void resetForTest({ThemeMode mode = ThemeMode.system}) {
+    _loading = null;
+    value = mode;
   }
 }

@@ -57,15 +57,22 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
   static Future<Directory?> _supportDirectory() async {
     try {
       final base = await AppDirectories.applicationSupport();
-      final dir = Directory('${base.path}${Platform.pathSeparator}settings');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      return dir;
+      return Directory('${base.path}${Platform.pathSeparator}settings');
     } catch (error) {
       _log.debug(
         'storage.unavailable',
         fields: {'error_type': error.runtimeType.toString()},
       );
       return null;
+    }
+  }
+
+  static Future<void> _write(File file, String content) async {
+    try {
+      await file.writeAsString(content);
+    } on PathNotFoundException {
+      await file.parent.create(recursive: true);
+      await file.writeAsString(content);
     }
   }
 
@@ -84,7 +91,7 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
 
   Future<void> _load() async {
     final file = await _file(_consentFile);
-    if (file == null || !await file.exists()) return;
+    if (file == null) return;
     try {
       final json = jsonDecode(await file.readAsString());
       if (json is! Map || json['version'] != kPrivacyPolicyVersion) return;
@@ -93,6 +100,8 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
         'declined' => PrivacyDecision.declined,
         _ => PrivacyDecision.undecided,
       };
+    } on PathNotFoundException {
+      // 尚未记录过隐私选择，保持未选择。
     } catch (error, stackTrace) {
       _log.warning('load_failed', error: error, stackTrace: stackTrace);
       // 记录损坏就当没选过，下次启动重新询问。
@@ -107,12 +116,12 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
     final file = await _file(_consentFile);
     if (file == null) return;
     try {
-      await file.writeAsString(
+      await _write(
+        file,
         jsonEncode({
           'version': kPrivacyPolicyVersion,
           'decision': decision.name,
         }),
-        flush: true,
       );
     } catch (error, stackTrace) {
       _log.warning('save_failed', error: error, stackTrace: stackTrace);
@@ -126,22 +135,24 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
 
   Future<String> _loadAnonymousId() async {
     final file = await _file(_anonymousIdFile);
-    try {
-      if (file != null && await file.exists()) {
+    if (file != null) {
+      try {
         final stored = (await file.readAsString()).trim();
         if (isUuid(stored)) return stored;
+      } on PathNotFoundException {
+        // 首次生成匿名标识。
+      } catch (error, stackTrace) {
+        _log.warning(
+          'anonymous_id.load_failed',
+          error: error,
+          stackTrace: stackTrace,
+        );
       }
-    } catch (error, stackTrace) {
-      _log.warning(
-        'anonymous_id.load_failed',
-        error: error,
-        stackTrace: stackTrace,
-      );
     }
     final id = generateUuid();
     if (file != null) {
       try {
-        await file.writeAsString(id, flush: true);
+        await _write(file, id);
       } catch (error, stackTrace) {
         _log.warning(
           'anonymous_id.save_failed',

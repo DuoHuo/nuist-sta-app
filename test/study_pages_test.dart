@@ -663,6 +663,147 @@ void main() {
       expect(find.text('已获 -- / 应修 --　0%'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('DeferredWhileHidden 初始可见时不因 TickerMode 翻转重建，动画期间避让空闲预构建', (
+      tester,
+    ) async {
+      var visibleBuilds = 0;
+      final stableChild = DeferredWhileHidden(
+        delay: const Duration(seconds: 1),
+        builder: (_) {
+          visibleBuilds++;
+          return const Text('立即可见卡片');
+        },
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: true, child: stableChild),
+        ),
+      );
+      expect(visibleBuilds, 1);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: false, child: stableChild),
+        ),
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: true, child: stableChild),
+        ),
+      );
+      expect(visibleBuilds, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      var idleBuilds = 0;
+      final anim = AnimationController(
+        vsync: tester,
+        duration: const Duration(seconds: 2),
+      );
+      addTearDown(anim.dispose);
+      anim.forward();
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(
+            enabled: false,
+            child: DeferredWhileHidden(
+              delay: const Duration(milliseconds: 500),
+              builder: (_) {
+                idleBuilds++;
+                return const Text('空闲延迟卡片');
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      // 动画进行期间，后台预构建以有界退避让出前台动画帧预算。
+      expect(idleBuilds, 0);
+
+      anim.stop();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(idleBuilds, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 初始不可见的卡片变为可见后立即同帧构建，且立即解绑 TickerMode 监听。
+      var hiddenThenVisibleBuilds = 0;
+      final hiddenChild = DeferredWhileHidden(
+        delay: const Duration(seconds: 5),
+        builder: (_) {
+          hiddenThenVisibleBuilds++;
+          return const Text('切入后立即构建');
+        },
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: false, child: hiddenChild),
+        ),
+      );
+      expect(hiddenThenVisibleBuilds, 0);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: true, child: hiddenChild),
+        ),
+      );
+      expect(hiddenThenVisibleBuilds, 1);
+      expect(find.text('切入后立即构建'), findsOneWidget);
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: false, child: hiddenChild),
+        ),
+      );
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(enabled: true, child: hiddenChild),
+        ),
+      );
+      expect(hiddenThenVisibleBuilds, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 持续动画不应永久饿死后台预构建：超过退避上限后仍会完成构建。
+      var boundedBuilds = 0;
+      final loopAnim = AnimationController(
+        vsync: tester,
+        duration: const Duration(milliseconds: 400),
+      );
+      addTearDown(loopAnim.dispose);
+      loopAnim.repeat();
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: TickerMode(
+            enabled: false,
+            child: DeferredWhileHidden(
+              delay: const Duration(milliseconds: 200),
+              builder: (_) {
+                boundedBuilds++;
+                return const Text('有界退避卡片');
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(boundedBuilds, 0);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(boundedBuilds, 1);
+      loopAnim.stop();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   });
 
   group('成绩与双创页面', () {

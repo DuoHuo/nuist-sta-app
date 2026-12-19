@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_directories.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
+import 'package:nuist_sta_app/core/predictive_back_setting.dart';
 import 'package:nuist_sta_app/core/privacy/privacy_consent.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
+import 'package:nuist_sta_app/core/weather/weather_setting.dart';
 import 'package:nuist_sta_app/mini_apps/academic/academic_store.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_detail_store.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_store.dart';
@@ -543,6 +545,94 @@ void main() {
         AppDirectories.temporary(),
       ]);
       expect(calls.where((m) => m == 'getTemporaryDirectory'), hasLength(1));
+    });
+
+    test('启动小配置冷启动无目录不创建目录，落盘自动建目录并兼容旧单文件读回', () async {
+      final supportRoot = Directory('${rootTemp.path}/fresh_support');
+      final settingsDir = Directory('${supportRoot.path}/settings');
+      AppDirectories.overrideForTesting(
+        applicationSupport: () async => supportRoot,
+      );
+      AppThemeMode.instance.resetForTest();
+      AppPredictiveBack.instance.resetForTest();
+      AppBackAnimationSpeed.instance.resetForTest();
+      AppHomeWeatherBanner.instance.resetForTest();
+      addTearDown(() {
+        AppThemeMode.instance.resetForTest();
+        AppPredictiveBack.instance.resetForTest();
+        AppBackAnimationSpeed.instance.resetForTest();
+        AppHomeWeatherBanner.instance.resetForTest();
+      });
+
+      final consent = PrivacyConsent();
+      await Future.wait([
+        AppThemeMode.instance.load(),
+        AppPredictiveBack.instance.load(),
+        AppBackAnimationSpeed.instance.load(),
+        AppHomeWeatherBanner.instance.load(),
+        consent.load(),
+      ]);
+      expect(AppThemeMode.instance.value, ThemeMode.system);
+      expect(AppPredictiveBack.instance.value, isTrue);
+      expect(AppBackAnimationSpeed.instance.value, BackAnimationSpeed.graceful);
+      expect(AppHomeWeatherBanner.instance.value, isTrue);
+      expect(consent.value, PrivacyDecision.undecided);
+      expect(settingsDir.existsSync(), isFalse);
+
+      await Future.wait([
+        AppThemeMode.instance.set(ThemeMode.dark),
+        AppPredictiveBack.instance.set(false),
+        AppBackAnimationSpeed.instance.set(BackAnimationSpeed.swift),
+        AppHomeWeatherBanner.instance.set(false),
+        consent.set(PrivacyDecision.accepted),
+      ]);
+      expect(settingsDir.existsSync(), isTrue);
+
+      AppThemeMode.instance.resetForTest();
+      AppPredictiveBack.instance.resetForTest();
+      AppBackAnimationSpeed.instance.resetForTest();
+      AppHomeWeatherBanner.instance.resetForTest();
+      final reloadedConsent = PrivacyConsent();
+      await Future.wait([
+        AppThemeMode.instance.load(),
+        AppPredictiveBack.instance.load(),
+        AppBackAnimationSpeed.instance.load(),
+        AppHomeWeatherBanner.instance.load(),
+        reloadedConsent.load(),
+      ]);
+      expect(AppThemeMode.instance.value, ThemeMode.dark);
+      expect(AppPredictiveBack.instance.value, isFalse);
+      expect(AppBackAnimationSpeed.instance.value, BackAnimationSpeed.swift);
+      expect(AppHomeWeatherBanner.instance.value, isFalse);
+      expect(reloadedConsent.value, PrivacyDecision.accepted);
+
+      // 直接写入存量单文件格式，确认向后兼容。
+      File('${settingsDir.path}/theme_mode').writeAsStringSync('light\n');
+      File('${settingsDir.path}/predictive_back').writeAsStringSync('on\n');
+      File('${settingsDir.path}/back_animation_speed')
+          .writeAsStringSync('balanced\n');
+      File('${settingsDir.path}/home_weather_banner').writeAsStringSync('on\n');
+      File('${settingsDir.path}/privacy_consent').writeAsStringSync(
+        '{"version":$kPrivacyPolicyVersion,"decision":"declined"}',
+      );
+
+      AppThemeMode.instance.resetForTest();
+      AppPredictiveBack.instance.resetForTest();
+      AppBackAnimationSpeed.instance.resetForTest();
+      AppHomeWeatherBanner.instance.resetForTest();
+      final legacyConsent = PrivacyConsent();
+      await Future.wait([
+        AppThemeMode.instance.load(),
+        AppPredictiveBack.instance.load(),
+        AppBackAnimationSpeed.instance.load(),
+        AppHomeWeatherBanner.instance.load(),
+        legacyConsent.load(),
+      ]);
+      expect(AppThemeMode.instance.value, ThemeMode.light);
+      expect(AppPredictiveBack.instance.value, isTrue);
+      expect(AppBackAnimationSpeed.instance.value, BackAnimationSpeed.balanced);
+      expect(AppHomeWeatherBanner.instance.value, isTrue);
+      expect(legacyConsent.value, PrivacyDecision.declined);
     });
   });
 }

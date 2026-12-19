@@ -11,10 +11,13 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/app_info.dart';
+import 'core/auth/portal_cookie_store.dart';
 import 'core/auth/student_academic_info.dart';
 import 'core/debug/debug_environment.dart';
 import 'core/logging/app_log.dart';
+import 'core/network/campus_network_probe.dart';
 import 'core/network/vpn_gateway.dart';
+import 'core/network/vpn_http_adapter.dart' show CampusNetworkDetector;
 import 'core/navigation/app_page.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/privacy/privacy_consent_dialog.dart';
@@ -45,6 +48,7 @@ class NuistApp extends StatefulWidget {
     this.consent,
     this.networkChanges,
     this.vpnGateway,
+    this.campusNetworkProbe,
   });
 
   /// 宿主与测试可注入更新状态及通知通道。
@@ -54,11 +58,13 @@ class NuistApp extends StatefulWidget {
   /// 隐私政策同意状态。传入时一定会在未选择时弹出同意框；默认只在真机上弹出。
   final PrivacyConsent? consent;
 
-  /// 网络监听回归可注入事件源与网关，真机默认沿用插件和共享实例。
+  /// 网络监听回归可注入事件源、网关与校内探针，真机默认沿用插件和共享实例。
   @visibleForTesting
   final Stream<List<ConnectivityResult>>? networkChanges;
   @visibleForTesting
   final VpnGateway? vpnGateway;
+  @visibleForTesting
+  final CampusNetworkProbe? campusNetworkProbe;
 
   @override
   State<NuistApp> createState() => _NuistAppState();
@@ -77,6 +83,9 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   );
   late final _consent = widget.consent ?? PrivacyConsent.instance;
   late final _vpnGateway = widget.vpnGateway ?? VpnGateway.instance;
+  late final _campusProbe =
+      widget.campusNetworkProbe ?? CampusNetworkProbe.instance;
+  CampusNetworkDetector? _registeredCampusDetector;
   bool _openingUpdate = false;
   bool _consentPendingSet = false;
   int _timetableFocusToken = 0;
@@ -95,6 +104,24 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   StreamSubscription<List<ConnectivityResult>>? _networkSubscription;
   String? _network;
   Timer? _networkDebounce;
+  late final Listenable _settingsListenable;
+  (bool, BackAnimationSpeed)? _cachedThemeKey;
+  ThemeData? _cachedLightTheme;
+  ThemeData? _cachedDarkTheme;
+
+  void _ensureThemesCached(bool predictiveBack, BackAnimationSpeed speed) {
+    final key = (predictiveBack, speed);
+    if (_cachedThemeKey == key) return;
+    _cachedThemeKey = key;
+    _cachedLightTheme = appLightTheme(
+      predictiveBack: predictiveBack,
+      transitionDuration: speed.duration,
+    );
+    _cachedDarkTheme = appDarkTheme(
+      predictiveBack: predictiveBack,
+      transitionDuration: speed.duration,
+    );
+  }
 
   Uri? _parseTimetableUri(String route) {
     final uri = Uri.tryParse(route);
@@ -114,6 +141,11 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _settingsListenable = Listenable.merge([
+      AppThemeMode.instance,
+      AppPredictiveBack.instance,
+      AppBackAnimationSpeed.instance,
+    ]);
     fetchPuCalendarEntries = fetchPuUpcomingEntries;
     applyPuCalendarEntries = TimetableController.instance.replacePuEvents;
     if (_systemTimetableRoute case final route?) {
@@ -188,6 +220,15 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
       }
     }
     WidgetsBinding.instance.addObserver(this);
+    final enableNetworkProbe =
+        widget.campusNetworkProbe != null ||
+        widget.networkChanges != null ||
+        (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST'));
+    if (enableNetworkProbe && VpnGateway.campusNetworkDetector == null) {
+      final detector = _campusProbe.detect;
+      VpnGateway.campusNetworkDetector = detector;
+      _registeredCampusDetector = detector;
+    }
     if (widget.networkChanges != null ||
         (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST'))) {
       try {
@@ -201,9 +242,14 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
                     final previous = _network;
                     _network = current;
                     // 插件首次黏性事件只初始化网络快照，不代表一次出口变化。
-                    if (previous == null) return;
+                    if (previous == null) {
+                      _campusProbe.syncInitialConnectivity(results);
+                      return;
+                    }
                     if (previous != current) {
                       _networkDebounce?.cancel();
+                      // 切网立即递增世代、清空探针缓存并关闭旧直连连接池，不等待 400ms VPN 防抖。
+                      _campusProbe.onConnectivityChanged(results);
                       final gateway = _vpnGateway;
                       if (results.isNotEmpty &&
                           results.every(
@@ -212,6 +258,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
                         unawaited(gateway.disconnected());
                         return;
                       }
+                      _campusProbe.warmup();
                       _log.info(
                         'network.changed',
                         fields: {'connection_types': names},
@@ -402,8 +449,27 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       unawaited(_vpnGateway.setForeground(false));
+      // 退后台立即冲刷待落盘的门户 Cookie 快照，避免进程被系统回收丢失会话续期。
+      unawaited(
+        PortalCookieStore.instance.flushPending().catchError((
+          Object error,
+          StackTrace stackTrace,
+        ) {
+          _log.warning(
+            'cookie.flush_failed',
+            error: error,
+            stackTrace: stackTrace,
+          );
+        }),
+      );
     } else if (state == AppLifecycleState.resumed) {
       unawaited(_vpnGateway.setForeground(true));
+      if (widget.campusNetworkProbe != null ||
+          widget.networkChanges != null ||
+          (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST'))) {
+        _campusProbe.invalidate(reason: 'foreground');
+        _campusProbe.warmup();
+      }
     }
     if (state == AppLifecycleState.resumed) {
       unawaited(AppLog.collectNativeDiagnostics());
@@ -416,12 +482,22 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _networkSubscription?.cancel();
     _networkDebounce?.cancel();
+    final registeredDetector = _registeredCampusDetector;
+    if (registeredDetector != null) {
+      if (identical(VpnGateway.campusNetworkDetector, registeredDetector)) {
+        VpnGateway.campusNetworkDetector = null;
+      }
+      _registeredCampusDetector = null;
+    }
     if (_listenForUpdates) {
       _updateBridge.setOpenHandler(null);
     }
     PrivacyConsent.openPolicy = null;
     _navigation.dispose();
     _router.dispose();
+    _cachedThemeKey = null;
+    _cachedLightTheme = null;
+    _cachedDarkTheme = null;
     super.dispose();
     if (_consentPendingSet) {
       _consentPendingSet = false;
@@ -434,41 +510,37 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     // 明暗模式、预测性返回与转场速度由「我的 → 设置」选择，
     // 默认跟随系统、开启预测性返回、速度为「优雅」。
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        AppThemeMode.instance,
-        AppPredictiveBack.instance,
-        AppBackAnimationSpeed.instance,
-      ]),
-      builder: (context, _) => MaterialApp.router(
-        title: kAppName,
-        debugShowCheckedModeBanner: !DebugEnvironment.enabled,
-        theme: appLightTheme(
-          predictiveBack: AppPredictiveBack.instance.value,
-          transitionDuration: AppBackAnimationSpeed.instance.value.duration,
-        ),
-        darkTheme: appDarkTheme(
-          predictiveBack: AppPredictiveBack.instance.value,
-          transitionDuration: AppBackAnimationSpeed.instance.value.duration,
-        ),
-        themeMode: AppThemeMode.instance.value,
-        routerConfig: _router,
-        // 课表同步时机：冷启动（远程）/ 回前台（本地）/ 网络恢复（远程）。
-        // 系统栏默认样式随当前主题明暗；AppBar 和个别页面在其上覆盖自身区域。
-        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: AppSystemBars.of(context),
-          child: TimetableLifecycleScope(
-            child: DebugEnvironment.enabled
-                ? Banner(
-                    message: DebugEnvironment.startupError != null
-                        ? (DebugEnvironment.mixed ? '混合·离线' : '未连接')
-                        : (DebugEnvironment.mixed ? '混合' : 'SERVER'),
-                    location: BannerLocation.topEnd,
-                    child: child ?? const SizedBox.shrink(),
-                  )
-                : child ?? const SizedBox.shrink(),
+      listenable: _settingsListenable,
+      builder: (context, _) {
+        _ensureThemesCached(
+          AppPredictiveBack.instance.value,
+          AppBackAnimationSpeed.instance.value,
+        );
+        return MaterialApp.router(
+          title: kAppName,
+          debugShowCheckedModeBanner: !DebugEnvironment.enabled,
+          theme: _cachedLightTheme,
+          darkTheme: _cachedDarkTheme,
+          themeMode: AppThemeMode.instance.value,
+          routerConfig: _router,
+          // 课表同步时机：冷启动（远程）/ 回前台（本地）/ 网络恢复（远程）。
+          // 系统栏默认样式随当前主题明暗；AppBar 和个别页面在其上覆盖自身区域。
+          builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+            value: AppSystemBars.of(context),
+            child: TimetableLifecycleScope(
+              child: DebugEnvironment.enabled
+                  ? Banner(
+                      message: DebugEnvironment.startupError != null
+                          ? (DebugEnvironment.mixed ? '混合·离线' : '未连接')
+                          : (DebugEnvironment.mixed ? '混合' : 'SERVER'),
+                      location: BannerLocation.topEnd,
+                      child: child ?? const SizedBox.shrink(),
+                    )
+                  : child ?? const SizedBox.shrink(),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
