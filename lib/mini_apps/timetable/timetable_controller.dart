@@ -26,6 +26,7 @@ import 'timetable_next_day_reminder.dart';
 import 'timetable_next_day_reminder_channel.dart';
 import 'timetable_overrides.dart';
 import 'timetable_schedule_event.dart';
+import 'timetable_schedule_home_row.dart';
 import 'timetable_schedule_store.dart';
 import 'timetable_store.dart';
 import 'timetable_sync_coordinator.dart';
@@ -33,6 +34,7 @@ import 'timetable_sync_diff.dart';
 import 'timetable_theme.dart';
 import 'timetable_timing.dart';
 import 'timetable_view_projection.dart';
+import 'timetable_view_state.dart';
 import 'timetable_week_format.dart';
 import 'timetable_week_layout.dart';
 
@@ -42,6 +44,7 @@ export 'timetable_sync_coordinator.dart'
         TimetableSyncOutcome,
         TimetableSyncStatus,
         classifySyncError;
+export 'timetable_view_state.dart';
 
 /// [TimetableController.scheduleChanged] 的触发原因（提醒等后续功能订阅）。
 enum ScheduleChangeReason {
@@ -238,10 +241,370 @@ class TimetableController extends ChangeNotifier {
   /// 变了才把 [viewingWeek] 拉回本周；同周内手动翻周不打断。
   int? _lastSeenCurrentWeek;
   DateTime? _lastSeenDate;
+  Duration? _lastSeenTimeZoneOffset;
   int _scheduleVersion = 0;
+  int _scheduleContentVersion = 0;
 
   /// 课表内容/影响排程设置的版本号（供通知与小组件去重）。
   int get scheduleVersion => _scheduleVersion;
+
+  /// 仅在课表内容、日程、调课、同步、主课表切换等非纯设置变更时递增的版本号
+  /// （供提醒服务区分小组件纯展示设置与实际课程/日程变化）。
+  int get scheduleContentVersion => _scheduleContentVersion;
+
+  // ---- 细粒度只读状态通知切片（唯一写入者：TimetableController）----
+  _LazyTodayViewNotifier? _todayViewNotifier;
+  Object? _todaySnapshotBaselineKey;
+  Object? _todaySnapshotKey;
+  TodayViewSnapshot? _todaySnapshot;
+  Object? _customNowTodaySnapshotKey;
+  TodayViewSnapshot? _customNowTodaySnapshot;
+
+  /// 测试用：记录 [TodayViewSnapshot] 实际派生重算的次数，用于断言无关状态不重算。
+  @visibleForTesting
+  int debugTodaySnapshotComputeCount = 0;
+
+  _DerivedSliceNotifier<TimetableSyncState>? _syncStateNotifier;
+  _DerivedSliceNotifier<TimetableAppearanceState>? _appearanceNotifier;
+  _DerivedSliceNotifier<TimetableScheduleViewState>? _scheduleViewNotifier;
+  _DerivedSliceNotifier<TimetableHostState>? _hostStateNotifier;
+
+  /// 首页今日/明日卡片的细粒度派生快照通道。
+  ///
+  /// 仅在影响首页卡片的精确失效条件变化时通知，同步进度、浏览周次、非首页设置
+  /// 与仅切换课表页浏览课表均不唤醒监听者。
+  ValueListenable<TodayViewSnapshot> get todayViewListenable =>
+      _todayViewNotifier ??= _LazyTodayViewNotifier(this);
+
+  /// 同步进度、加载与登录态切片通道。
+  ValueListenable<TimetableSyncState> get syncStateListenable =>
+      _syncStateNotifier ??= _DerivedSliceNotifier<TimetableSyncState>(
+        _buildSyncState,
+      );
+
+  /// 外观、色卡、网格视觉配置切片通道。
+  ValueListenable<TimetableAppearanceState> get appearanceListenable =>
+      _appearanceNotifier ??= _DerivedSliceNotifier<TimetableAppearanceState>(
+        _buildAppearanceState,
+      );
+
+  /// 周课表结构与内容切片通道。
+  ValueListenable<TimetableScheduleViewState> get scheduleViewListenable =>
+      _scheduleViewNotifier ??=
+          _DerivedSliceNotifier<TimetableScheduleViewState>(
+            _buildScheduleViewState,
+          );
+
+  /// 多课表宿主选择（主课表/浏览课表/课表列表数）切片通道。
+  ValueListenable<TimetableHostState> get hostStateListenable =>
+      _hostStateNotifier ??= _DerivedSliceNotifier<TimetableHostState>(
+        _buildHostState,
+      );
+
+  TimetableSyncState _buildSyncState() => TimetableSyncState(
+    loading: _loading,
+    initialized: _initialized,
+    manualSyncing: manualSyncing,
+    syncStatus: _syncStatus,
+    lastAutoSyncFailed: _lastAutoSyncFailed,
+    statusMessage: _statusMessage,
+    portalBound: _portalBound,
+    portalSessionExpired: _portalSessionExpired,
+    hasPendingChanges: _pendingChangeAlerts.isNotEmpty,
+    syncedAt: _snapshot.syncedAt,
+  );
+
+  TimetableAppearanceState _buildAppearanceState() {
+    final s = settings;
+    return TimetableAppearanceState(
+      paletteScheme: s.paletteScheme,
+      backgroundColor: s.backgroundColor,
+      customPalettes: customPalettes,
+      cellOpacity: s.cellOpacity,
+      cellOpacityCustomized: s.cellOpacityCustomized,
+      cellTextColor: s.cellTextColor,
+      periodHeight: s.periodHeight,
+      cellRadius: s.cellRadius,
+      fontScale: s.fontScale,
+      headerTextSize: s.headerTextSize,
+      showGridLines: s.showGridLines,
+      showPeriodTimes: s.showPeriodTimes,
+      showSaturday: s.showSaturday,
+      showSunday: s.showSunday,
+      showNonCurrentWeek: s.showNonCurrentWeek,
+      weekStartsOnMonday: s.weekStartsOnMonday,
+      showLocation: s.showLocation,
+      showTeacher: s.showTeacher,
+      nodesPerDay: s.nodesPerDay,
+      examColor: s.examColor,
+      showWeather: s.showWeather,
+      weatherIconWeight: s.weatherIconWeight,
+    );
+  }
+
+  TimetableScheduleViewState _buildScheduleViewState() =>
+      TimetableScheduleViewState(
+        activeStorageId: activeStorageId,
+        gridContentKey: weekGridContentKey,
+        today: _today,
+        weekOneStart: weekStartDate(1),
+        totalWeeks: totalWeeks,
+        currentWeek: currentWeek,
+        currentDisplayWeek: currentDisplayWeek,
+        weekPending: weekPending,
+        hasCourses: hasCourses,
+        hasScheduleEvents: _scheduleEvents.isNotEmpty,
+        scheduleName: settings.scheduleName,
+        isImportedSchedule: isImportedSchedule,
+      );
+
+  TimetableHostState _buildHostState() {
+    final host = _manager ?? this;
+    final meta = host.viewingScheduleMeta;
+    return TimetableHostState(
+      primaryScheduleId: host._primaryScheduleId,
+      viewingScheduleId: host._viewingScheduleId,
+      scheduleCount: host.schedules.length,
+      viewingScheduleName: meta?.name,
+      viewingIsImported: meta?.isImportedSchedule == true,
+    );
+  }
+
+  Object _todayViewColorSignature() => (
+    settings.paletteScheme,
+    settings.examColor,
+    customPalettes,
+    courseColorMap,
+    _userColors,
+    _otherColors,
+  );
+
+  /// 影响 [TodayViewSnapshot] 的纯数据与配置签名（不含墙钟时刻）。
+  Object _todayViewDataKey() {
+    final s = settings;
+    return (
+      activeStorageId,
+      isImportedSchedule,
+      _snapshot.courses,
+      _snapshot.periods,
+      _manualCourses,
+      _overrides,
+      _courseEdits,
+      _dateEdits,
+      _daySwaps,
+      _scheduleEvents,
+      _examOverrides,
+      s.termStartDate,
+      s.maxWeeks,
+      s.termStartFromJwxt,
+      s.showTomorrowOnHome,
+      s.homeMaxItems,
+      s.showExams,
+      _portalBound,
+      _todayViewColorSignature(),
+    );
+  }
+
+  /// 控制器写入触发的基线签名：包含数据、自然日与时区偏移（不含同日同分内的秒级抖动）。
+  Object _todayViewStructuralKey(DateTime now) => (
+    _todayViewDataKey(),
+    DateTime(now.year, now.month, now.day),
+    _timeZoneOffsetOf(now),
+  );
+
+  /// 包含分钟粒度的完整派生签名（用于定时分钟推进与缓存命中）。
+  Object _todayViewMinuteKey(DateTime now) => (
+    _todayViewDataKey(),
+    DateTime(now.year, now.month, now.day),
+    _timeZoneOffsetOf(now),
+    now.hour * 60 + now.minute,
+  );
+
+  Object _todayViewExactKey(DateTime now) => (
+    _todayViewDataKey(),
+    now.year,
+    now.month,
+    now.day,
+    now.hour,
+    now.minute,
+    now.second,
+    _timeZoneOffsetOf(now),
+  );
+
+  /// 返回当前（或指定 [now]）的 [TodayViewSnapshot]；输入键未变时直接命中缓存、零重算。
+  TodayViewSnapshot todayViewSnapshot({DateTime? now}) {
+    if (now != null) {
+      final exactKey = _todayViewExactKey(now);
+      final cached = _customNowTodaySnapshot;
+      if (cached != null && _customNowTodaySnapshotKey == exactKey) {
+        return cached;
+      }
+      final built = _computeTodayViewSnapshot(now);
+      _customNowTodaySnapshotKey = exactKey;
+      _customNowTodaySnapshot = built;
+      return built;
+    }
+    final currentNow = clock();
+    final minuteKey = _todayViewMinuteKey(currentNow);
+    final cached = _todaySnapshot;
+    if (cached != null && _todaySnapshotKey == minuteKey) {
+      return cached;
+    }
+    final built = _computeTodayViewSnapshot(currentNow);
+    _todaySnapshotKey = minuteKey;
+    if (_todayViewNotifier == null ||
+        !_todayViewNotifier!.hasListeners ||
+        _todaySnapshotBaselineKey == null) {
+      _todaySnapshotBaselineKey = _todayViewStructuralKey(currentNow);
+    }
+    _todaySnapshot = built;
+    return built;
+  }
+
+  /// 在仅发生时间推进（跨分钟、跨自然日或系统时区偏移变化）时检查并按需刷新
+  /// [todayViewListenable]；返回本次是否触发了快照重建。
+  bool refreshTodayViewIfNeeded({DateTime? now}) {
+    final notifier = _todayViewNotifier;
+    if (notifier == null || !notifier.hasListeners) {
+      _todaySnapshotBaselineKey = null;
+      return false;
+    }
+    final currentNow = now ?? clock();
+    final minuteKey = _todayViewMinuteKey(currentNow);
+    final structuralKey = _todayViewStructuralKey(currentNow);
+    if (_todaySnapshot != null && _todaySnapshotKey == minuteKey) {
+      _todaySnapshotBaselineKey = structuralKey;
+      return false;
+    }
+    final built = _computeTodayViewSnapshot(currentNow);
+    _todaySnapshotKey = minuteKey;
+    _todaySnapshotBaselineKey = structuralKey;
+    _todaySnapshot = built;
+    notifier._notify();
+    return true;
+  }
+
+  void _anchorTodayViewBaseline() {
+    _todaySnapshotBaselineKey = _todayViewStructuralKey(clock());
+  }
+
+  void _syncTodayViewChannel() {
+    final notifier = _todayViewNotifier;
+    if (notifier == null || !notifier.hasListeners) {
+      _todaySnapshotBaselineKey = null;
+      return;
+    }
+    final now = clock();
+    final structuralKey = _todayViewStructuralKey(now);
+    if (_todaySnapshotBaselineKey == structuralKey) {
+      return;
+    }
+    _todaySnapshotBaselineKey = structuralKey;
+    _customNowTodaySnapshot = null;
+    _customNowTodaySnapshotKey = null;
+    final minuteKey = _todayViewMinuteKey(now);
+    final built = _computeTodayViewSnapshot(now);
+    _todaySnapshotKey = minuteKey;
+    _todaySnapshot = built;
+    notifier._notify();
+  }
+
+  TodayViewSnapshot _computeTodayViewSnapshot(DateTime now) {
+    debugTodaySnapshotComputeCount++;
+    final today = DateTime(now.year, now.month, now.day);
+    final tzOffset = _timeZoneOffsetOf(now);
+    final week = actualWeek(now);
+    final items = todayCourses(now: now);
+    final todayEvents = List<ScheduleEvent>.unmodifiable(
+      scheduleEventsOn(today),
+    );
+    final entries = List<HomeEntry>.unmodifiable(
+      mergeHomeEntries(this, items, todayEvents),
+    );
+    final pending = List<HomeEntry>.unmodifiable(
+      entries.where((e) => !e.isDone(now)),
+    );
+    final maxItems = settings.homeMaxItems;
+    final visible = List<HomeEntry>.unmodifiable(pending.take(maxItems));
+    final allDone = entries.every((e) => e.isDone(now));
+
+    final lastEnd = lastVisibleItemEndToday(now: now);
+    final ended = lastEnd == null
+        ? true
+        : !now.isBefore(
+            DateTime(
+              now.year,
+              now.month,
+              now.day,
+              lastEnd.hour,
+              lastEnd.minute,
+            ).add(const Duration(minutes: 1)),
+          );
+
+    final tomorrow = homeTomorrow(now: now);
+    final tomorrowEvents =
+        tomorrow.kind == HomeTomorrowKind.courses ||
+            tomorrow.kind == HomeTomorrowKind.noClass
+        ? List<ScheduleEvent>.unmodifiable(
+            scheduleEventsOn(DateTime(today.year, today.month, today.day + 1)),
+          )
+        : const <ScheduleEvent>[];
+    final hasVisibleEvents = _scheduleEvents.any(
+      (e) => !e.isExam || settings.showExams,
+    );
+    final hasAnyCourses = hasCourses;
+    final showTomorrowCard =
+        (hasAnyCourses || hasVisibleEvents) &&
+        ended &&
+        (tomorrow.kind == HomeTomorrowKind.courses ||
+            tomorrowEvents.isNotEmpty);
+    final tomorrowEntries = showTomorrowCard
+        ? List<HomeEntry>.unmodifiable(
+            mergeHomeEntries(this, tomorrow.courses, tomorrowEvents),
+          )
+        : const <HomeEntry>[];
+    final visibleTomorrow = showTomorrowCard
+        ? List<HomeEntry>.unmodifiable(tomorrowEntries.take(maxItems))
+        : const <HomeEntry>[];
+
+    return TodayViewSnapshot(
+      computedAt: now,
+      today: today,
+      timeZoneOffset: tzOffset,
+      actualWeek: week,
+      todayCourses: List<TodayCourseItem>.unmodifiable(items),
+      todayEvents: todayEvents,
+      todayEntries: entries,
+      pendingTodayEntries: pending,
+      visibleTodayEntries: visible,
+      allTodayDone: allDone,
+      todayEnded: ended,
+      tomorrow: tomorrow,
+      tomorrowEvents: tomorrowEvents,
+      tomorrowEntries: tomorrowEntries,
+      visibleTomorrowEntries: visibleTomorrow,
+      hasCourses: hasAnyCourses,
+      hasVisibleEvents: hasVisibleEvents,
+      showTomorrowCard: showTomorrowCard,
+      portalBound: _portalBound,
+      maxItems: maxItems,
+      colorSignature: _todayViewColorSignature(),
+    );
+  }
+
+  void _syncFineGrainedChannels() {
+    _syncTodayViewChannel();
+    _syncStateNotifier?.sync();
+    _appearanceNotifier?.sync();
+    _scheduleViewNotifier?.sync();
+    _hostStateNotifier?.sync();
+  }
+
+  @override
+  void notifyListeners() {
+    _syncFineGrainedChannels();
+    super.notifyListeners();
+  }
 
   Map<String, dynamic>? _preloadedCourseColorsRaw;
   Map<String, dynamic>? _preloadedSyncChangesRaw;
@@ -380,6 +743,9 @@ class TimetableController extends ChangeNotifier {
 
   void _fireScheduleChanged(ScheduleChangeReason r) {
     _scheduleVersion++;
+    if (r != ScheduleChangeReason.settings) {
+      _scheduleContentVersion++;
+    }
     _scheduleChanged.add(r);
     if (_isPrimaryHost) unawaited(updateNextDayReminder());
   }
@@ -1404,6 +1770,13 @@ class TimetableController extends ChangeNotifier {
   @visibleForTesting
   static DateTime Function() clock = TimetableApi.shanghaiNow;
 
+  /// 测试可注入当前时区偏移（用于在 UTC 环境下稳定覆盖跨时区失效边界）。
+  @visibleForTesting
+  static Duration Function()? timeZoneOffsetProvider;
+
+  static Duration _timeZoneOffsetOf(DateTime now) =>
+      timeZoneOffsetProvider?.call() ?? now.timeZoneOffset;
+
   /// 北京时间的完整时刻，遵循测试时钟 [clock]。
   DateTime get now => clock();
 
@@ -1537,7 +1910,9 @@ class TimetableController extends ChangeNotifier {
       _colorMap = null;
       await _loadColorMap();
       _clampViewingWeek();
-      _lastSeenDate = _today;
+      final now = clock();
+      _lastSeenDate = DateTime(now.year, now.month, now.day);
+      _lastSeenTimeZoneOffset = _timeZoneOffsetOf(now);
       notifyListeners();
       return true;
     } catch (_) {
@@ -1570,7 +1945,9 @@ class TimetableController extends ChangeNotifier {
       }
     }
     _lastSeenCurrentWeek = currentDisplayWeek;
-    _lastSeenDate = _today;
+    final startNow = clock();
+    _lastSeenDate = DateTime(startNow.year, startNow.month, startNow.day);
+    _lastSeenTimeZoneOffset = _timeZoneOffsetOf(startNow);
     _viewingWeekNotifier.value = _defaultViewingWeek;
     final preloadedChanges = _preloadedSyncChangesRaw;
     _preloadedSyncChangesRaw = null;
@@ -1713,6 +2090,7 @@ class TimetableController extends ChangeNotifier {
       _snapshot = _snapshot.copyWith(periods: defaultPeriods());
     }
     _scheduleVersion++;
+    _scheduleContentVersion++;
     if (_isPrimaryHost) {
       final includeScopedChanges = !TimetableChangeLogStore.hasDebugMemory;
       for (final scoped in _scopedControllers.values.toList()) {
@@ -2950,8 +3328,11 @@ class TimetableController extends ChangeNotifier {
     _started = true;
     _initialized = true;
     _lastSeenCurrentWeek = currentDisplayWeek;
-    _lastSeenDate = _today;
+    final snapNow = clock();
+    _lastSeenDate = DateTime(snapNow.year, snapNow.month, snapNow.day);
+    _lastSeenTimeZoneOffset = _timeZoneOffsetOf(snapNow);
     _scheduleVersion++;
+    _scheduleContentVersion++;
     _viewingWeekNotifier.value = viewingWeek ?? _defaultViewingWeek;
     notifyListeners();
   }
@@ -2966,7 +3347,19 @@ class TimetableController extends ChangeNotifier {
     _viewingWeekNotifier.setSilent(1);
     _lastSeenCurrentWeek = null;
     _lastSeenDate = null;
+    _lastSeenTimeZoneOffset = null;
     _scheduleVersion++;
+    _scheduleContentVersion++;
+    _todaySnapshotBaselineKey = null;
+    _todaySnapshotKey = null;
+    _todaySnapshot = null;
+    _customNowTodaySnapshotKey = null;
+    _customNowTodaySnapshot = null;
+    debugTodaySnapshotComputeCount = 0;
+    _syncStateNotifier?.resetSilent();
+    _appearanceNotifier?.resetSilent();
+    _scheduleViewNotifier?.resetSilent();
+    _hostStateNotifier?.resetSilent();
     _preloadedCourseColorsRaw = null;
     _preloadedSyncChangesRaw = null;
     _started = false;
@@ -6772,14 +7165,21 @@ class TimetableController extends ChangeNotifier {
     } catch (_) {
       return false;
     }
-    final today = _today;
+    final now = clock();
+    final today = DateTime(now.year, now.month, now.day);
+    final tzOffset = _timeZoneOffsetOf(now);
     final dateChanged = _lastSeenDate != null && _lastSeenDate != today;
+    final tzChanged =
+        _lastSeenTimeZoneOffset != null && _lastSeenTimeZoneOffset != tzOffset;
     _lastSeenDate = today;
+    _lastSeenTimeZoneOffset = tzOffset;
     final weekChanged = followCurrentWeekIfChanged();
-    if (dateChanged) {
+    if (dateChanged || tzChanged) {
       notifyListeners();
+    } else {
+      refreshTodayViewIfNeeded(now: now);
     }
-    if (dateChanged || weekChanged) {
+    if (dateChanged || tzChanged || weekChanged) {
       unawaited(updateNextDayReminder());
     }
     if (_elapsedSinceSuccess(resumeRemoteSyncInterval)) {
@@ -7773,7 +8173,85 @@ class TimetableController extends ChangeNotifier {
   @override
   void dispose() {
     _viewingWeekNotifier.dispose();
+    _todayViewNotifier?.dispose();
+    _syncStateNotifier?.dispose();
+    _appearanceNotifier?.dispose();
+    _scheduleViewNotifier?.dispose();
+    _hostStateNotifier?.dispose();
     super.dispose();
+  }
+}
+
+/// 首页 [TodayViewSnapshot] 懒派生通知器：无监听者时零计算，添加首个监听者时锚定基线，
+/// 仅精确失效条件命中时才重新派生并通知。
+class _LazyTodayViewNotifier extends ChangeNotifier
+    implements ValueListenable<TodayViewSnapshot> {
+  _LazyTodayViewNotifier(this._owner);
+
+  final TimetableController _owner;
+
+  @override
+  TodayViewSnapshot get value => _owner.todayViewSnapshot();
+
+  @override
+  void addListener(VoidCallback listener) {
+    if (!hasListeners) {
+      _owner._anchorTodayViewBaseline();
+    }
+    super.addListener(listener);
+  }
+
+  void _notify() {
+    if (hasListeners) notifyListeners();
+  }
+}
+
+/// 通用派生状态切片通知器：无监听者时不分配切片对象，添加首个监听者时锚定基线，
+/// 仅在切片值按 `==` 实际变化时触发通知。
+class _DerivedSliceNotifier<T> extends ChangeNotifier
+    implements ValueListenable<T> {
+  _DerivedSliceNotifier(this._compute);
+
+  final T Function() _compute;
+  T? _lastNotified;
+  bool _hasLastNotified = false;
+
+  @override
+  T get value {
+    final current = _compute();
+    if (!_hasLastNotified) {
+      _lastNotified = current;
+      _hasLastNotified = true;
+    }
+    return current;
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    if (!hasListeners && !_hasLastNotified) {
+      _lastNotified = _compute();
+      _hasLastNotified = true;
+    }
+    super.addListener(listener);
+  }
+
+  void sync() {
+    if (!hasListeners) {
+      _hasLastNotified = false;
+      _lastNotified = null;
+      return;
+    }
+    final next = _compute();
+    if (!_hasLastNotified || _lastNotified != next) {
+      _lastNotified = next;
+      _hasLastNotified = true;
+      notifyListeners();
+    }
+  }
+
+  void resetSilent() {
+    _hasLastNotified = false;
+    _lastNotified = null;
   }
 }
 

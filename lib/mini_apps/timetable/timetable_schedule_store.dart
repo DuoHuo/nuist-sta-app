@@ -38,6 +38,7 @@ class ScheduleStore {
   static Future<Map<String, dynamic>> _read(String name) =>
       _log.inSpan(() async {
         try {
+          await TimetableStore.waitForPendingWrites();
           final file = await TimetableStore.fileFor(name);
           return file == null ? {} : TimetableStore.readJsonFile(file);
         } catch (error, stackTrace) {
@@ -55,12 +56,11 @@ class ScheduleStore {
   static Future<void> _write(String name, Map<String, dynamic> values) =>
       _log.inSpan(() async {
         try {
-          // 批次内同步合并；批次外放到串行后台队列/Isolate 完成读盘、校验与原子替换。
-          await TimetableStore.modifyNamedJsonFile(name, (raw) {
-            raw.addAll(values);
-            raw['schemaVersion'] = schemaVersion;
-            return true;
-          });
+          // 批次内同步合并；批次外在常驻后台 Worker 单次往返完成读盘、合并、编码与原子替换。
+          await TimetableStore.patchNamedJsonFile(
+            name,
+            setValues: {...values, 'schemaVersion': schemaVersion},
+          );
         } catch (error, stackTrace) {
           _log.error(
             'json.write_failed',
@@ -135,34 +135,33 @@ class ScheduleStore {
       raw[_jwxtExamsBaselinePendingKey] == true;
 
   /// 记录或清除「尚未建立教务考试基线」标记（首次同步或跨学期时考试失败置 true）。
-  static Future<void> saveJwxtExamsBaselinePending(bool pending) =>
-      _log.inSpan(() async {
-        try {
-          await TimetableStore.modifyNamedJsonFile(scheduleEventsFile, (raw) {
-            if (pending) {
-              if (raw[_jwxtExamsBaselinePendingKey] == true) return false;
-              raw[_jwxtExamsBaselinePendingKey] = true;
-            } else {
-              if (!raw.containsKey(_jwxtExamsBaselinePendingKey)) return false;
-              raw.remove(_jwxtExamsBaselinePendingKey);
-            }
-            raw['schemaVersion'] = schemaVersion;
-            return true;
-          });
-        } catch (error, stackTrace) {
-          _log.error(
-            'json.write_failed',
-            fields: {'file_kind': scheduleEventsFile},
-            error: error,
-            stackTrace: stackTrace,
-            errorKind: 'storage_write',
-          );
-          throw TimetablePersistenceException(
-            cause: error,
-            causeStackTrace: stackTrace,
-          );
-        }
-      });
+  static Future<void> saveJwxtExamsBaselinePending(bool pending) => _log.inSpan(
+    () async {
+      try {
+        await TimetableStore.patchNamedJsonFile(
+          scheduleEventsFile,
+          setValues: pending
+              ? const {_jwxtExamsBaselinePendingKey: true}
+              : const {},
+          removeKeys: pending ? const [] : const [_jwxtExamsBaselinePendingKey],
+          metadataOnChange: const {'schemaVersion': schemaVersion},
+          onlyIfChanged: true,
+        );
+      } catch (error, stackTrace) {
+        _log.error(
+          'json.write_failed',
+          fields: {'file_kind': scheduleEventsFile},
+          error: error,
+          stackTrace: stackTrace,
+          errorKind: 'storage_write',
+        );
+        throw TimetablePersistenceException(
+          cause: error,
+          causeStackTrace: stackTrace,
+        );
+      }
+    },
+  );
 
   // ---- 教务课编辑 / 删除 ----
 

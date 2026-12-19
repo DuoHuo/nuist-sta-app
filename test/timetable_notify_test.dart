@@ -13,6 +13,7 @@ import 'package:nuist_sta_app/core/weather/weather_store.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_colors.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_course_color.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_import_models.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_next_day_reminder.dart';
@@ -21,6 +22,7 @@ import 'package:nuist_sta_app/mini_apps/timetable/timetable_notify_plan.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_notify_service.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_schedule_event.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_store.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_theme.dart';
 
 NotifyClass _c(String name, DateTime s, {int minutes = 95, String loc = ''}) =>
     NotifyClass(
@@ -998,6 +1000,101 @@ void main() {
             .widgetShowClassTime,
         isTrue,
       );
+    });
+
+    test('修改纯小组件偏好只立即刷新一次，300ms 防抖后不再双重全量刷新', () async {
+      final b = _FakeBridge();
+      final s = svc(b);
+      addTearDown(s.dispose);
+      await s.ensureStarted();
+      expect(b.scheduled, hasLength(1));
+      expect(b.widgets, hasLength(1));
+
+      await s.setWidgetShowTeacher(false);
+      await s.setWeekWidgetOpacity(65);
+      expect(b.widgets, hasLength(3));
+      expect(b.scheduled, hasLength(1));
+
+      // 跨过 300ms 防抖窗口，不应再触发额外小组件刷新或提醒重排。
+      await Future<void>.delayed(const Duration(milliseconds: 420));
+      expect(b.widgets, hasLength(3));
+      expect(b.scheduled, hasLength(1));
+    });
+
+    test('防抖窗口内同时变更提醒开关与小组件偏好时，不会跳过提醒重排', () async {
+      final b = _FakeBridge();
+      final s = svc(b);
+      addTearDown(s.dispose);
+      await s.ensureStarted();
+      expect(b.scheduled, hasLength(1));
+      expect(b.scheduled.single, isEmpty);
+
+      await s.setReminderEnabled(true);
+      await s.setWidgetShowLocation(false);
+      expect(b.widgets, hasLength(2));
+      expect(b.scheduled, hasLength(1));
+
+      await Future<void>.delayed(const Duration(milliseconds: 420));
+      expect(b.scheduled, hasLength(2));
+      expect(b.scheduled.last, isNotEmpty);
+      expect(b.widgets, hasLength(3));
+    });
+
+    test('小组件课程与非考试日程的浅深色底色及文字色与统一配色入口一致', () async {
+      final b = _FakeBridge();
+      final s = svc(b);
+      addTearDown(s.dispose);
+      final otherEvent = await c.addScheduleEvent(
+        ScheduleEvent(
+          id: '',
+          kind: ScheduleKind.other,
+          source: ScheduleSource.manual,
+          title: '社团例会',
+          date: DateTime(mon2.year, mon2.month, mon2.day),
+          start: const TimeOfDayMinutes(14, 0),
+          end: const TimeOfDayMinutes(15, 0),
+          location: '大学生活动中心',
+        ),
+      );
+
+      final items = s.widgetItemsOn(mon2);
+      final courseItem = items.singleWhere(
+        (item) => item.kind == WidgetItemKind.course,
+      );
+      final eventItem = items.singleWhere(
+        (item) => item.kind == WidgetItemKind.schedule,
+      );
+      final course = c.courses.singleWhere((item) => item.id == 'MATH|01');
+      final courseLight = coursePairFor(c, course);
+      final courseDark = coursePairFor(c, course, dark: true);
+      expect(courseItem.barColor, courseLight.bg.toARGB32());
+      expect(courseItem.barColorDark, courseDark.bg.toARGB32());
+      expect(courseItem.textColor, courseLight.fg.toARGB32());
+      expect(courseItem.textColorDark, courseDark.fg.toARGB32());
+
+      final otherIdx = c.otherColorIndexOf(otherEvent);
+      final otherLight = TimetableTheme.resolveCoursePair(
+        otherIdx,
+        c.activePalette,
+      );
+      final otherDark = TimetableTheme.resolveCoursePair(
+        otherIdx,
+        c.activePalette,
+        dark: true,
+      );
+      expect(eventItem.barColor, otherLight.bg.toARGB32());
+      expect(eventItem.barColorDark, otherDark.bg.toARGB32());
+      expect(eventItem.textColor, otherLight.fg.toARGB32());
+      expect(eventItem.textColorDark, otherDark.fg.toARGB32());
+
+      final payload = s.currentWidgetPayload();
+      final todayItems =
+          ((payload['days'] as List).first as Map)['items'] as List;
+      expect(todayItems, hasLength(2));
+      expect((todayItems[0] as Map)['color'], courseLight.bg.toARGB32());
+      expect((todayItems[0] as Map)['colorDark'], courseDark.bg.toARGB32());
+      expect((todayItems[1] as Map)['color'], otherLight.bg.toARGB32());
+      expect((todayItems[1] as Map)['colorDark'], otherDark.bg.toARGB32());
     });
 
     test('4×6 周末 payload 只在未单独设置时跟随外观', () async {

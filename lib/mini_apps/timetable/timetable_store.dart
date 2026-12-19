@@ -83,6 +83,13 @@ class TimetableStore {
     }
   }
 
+  /// 供同模块存储读取前调用：处于批次外且存在在途后台写入时，等待写队列排空以保证写后即读一致。
+  static Future<void> waitForPendingWrites() {
+    if (_currentBatch != null || !_useBackgroundIo) return Future.value();
+    if (_pendingWrites == 0 && _stagingBatches == 0) return Future.value();
+    return _drainPendingWrites();
+  }
+
   /// 当前作用域指向的课表 id（默认为 [kDefaultScheduleId]）。
   static String get currentScheduleId =>
       (Zone.current[_scheduleZoneKey] as String?) ?? kDefaultScheduleId;
@@ -182,6 +189,7 @@ class TimetableStore {
   /// 是否已经展示首次启用说明；存储不可用时按未读处理。
   static Future<bool> readReminderIntroSeen() async {
     try {
+      await waitForPendingWrites();
       final file = await _file(_reminderIntroFile);
       return file != null &&
           file.existsSync() &&
@@ -206,7 +214,7 @@ class TimetableStore {
         final file = await _file(_reminderIntroFile);
         if (file == null) return;
         final path = file.path;
-        await Isolate.run(() => File(path).writeAsStringSync('1', flush: true));
+        await _ioWorker.writeRawText(path, '1');
       } catch (error, stackTrace) {
         _log.warning(
           'reminder_intro.write_failed',
@@ -253,6 +261,46 @@ class TimetableStore {
   /// 测试观察每次批量读盘实际读取的文件名列表。
   @visibleForTesting
   static void Function(List<String> fileNames)? debugOnBatchRead;
+
+  /// 测试用：覆盖后台常驻 I/O Worker 的空闲自动休眠时长。
+  @visibleForTesting
+  static Duration? get debugIoWorkerIdleTimeout => _ioWorker.debugIdleTimeout;
+
+  @visibleForTesting
+  static set debugIoWorkerIdleTimeout(Duration? value) {
+    _ioWorker.debugIdleTimeout = value;
+  }
+
+  /// 测试用：后台常驻 I/O Worker 累计启动次数（验证连续读写复用同一 Isolate）。
+  @visibleForTesting
+  static int get debugIoWorkerSpawnCount => _ioWorker.spawnCount;
+
+  /// 测试用：后台常驻 I/O Worker 累计处理的 IPC 请求次数。
+  @visibleForTesting
+  static int get debugIoWorkerRequestCount => _ioWorker.requestCount;
+
+  /// 测试用：重置后台常驻 I/O Worker 的统计计数。
+  @visibleForTesting
+  static void debugResetIoWorkerStats() => _ioWorker.resetStats();
+
+  /// 测试用：立即关闭后台常驻 I/O Worker 并释放端口。
+  @visibleForTesting
+  static Future<void> debugShutdownIoWorker() => _ioWorker.shutdown();
+
+  /// 测试用：后台常驻 I/O Worker 启动 Isolate 后、握手完成前触发一次回调。
+  @visibleForTesting
+  static void Function()? get debugOnIoWorkerSpawnStarted =>
+      _ioWorker.debugOnSpawnStarted;
+
+  @visibleForTesting
+  static set debugOnIoWorkerSpawnStarted(void Function()? value) {
+    _ioWorker.debugOnSpawnStarted = value;
+  }
+
+  /// 测试用：模拟后台常驻 I/O Worker 异常退出，用于验证世代隔离与写队列恢复。
+  @visibleForTesting
+  static void debugSimulateIoWorkerUnexpectedExit() =>
+      _ioWorker.debugSimulateUnexpectedExit();
 
   static Future<Directory?> _dir() async {
     try {
@@ -340,15 +388,17 @@ class TimetableStore {
           if (file == null) return {};
           final staged = _currentBatch?.read(file);
           if (staged != null) return staged;
-          if (Platform.environment.containsKey('FLUTTER_TEST')) {
+          final useBg = _useBackgroundIo || debugReadBatchInBackground;
+          if (_currentBatch == null && useBg) {
+            await _drainPendingWrites();
+          }
+          if (!useBg) {
             if (!file.existsSync()) return {};
             final decoded = jsonDecode(file.readAsStringSync());
             return decoded is Map<String, dynamic> ? decoded : {};
           }
-          if (!await file.exists()) return {};
-          // 解析放到后台 isolate，避免启动时阻塞主线程。
-          final decoded = await compute(_decode, await file.readAsString());
-          return decoded is Map<String, dynamic> ? decoded : {};
+          // 读盘与 JSON 解码全部下沉到常驻后台 I/O Worker，避免主线程 I/O 与短命 Isolate 往返。
+          return await _ioWorker.readJson(file.path);
         } catch (error, stackTrace) {
           _log.warning(
             'json.read_failed',
@@ -359,8 +409,6 @@ class TimetableStore {
           return {};
         }
       });
-
-  static Object? _decode(String raw) => jsonDecode(raw);
 
   static Future<void> _writeJson(String name, Map<String, dynamic> data) =>
       _log.inSpan(() => writeNamedJsonFile(name, data));
@@ -421,6 +469,9 @@ class TimetableStore {
 
   /// 原样读取 settings.json（不经 [TimetableSettings] 解析/钳制）。
   static Future<Map<String, dynamic>> readRawSettings() async {
+    if (_currentBatch == null && _useBackgroundIo) {
+      await _drainPendingWrites();
+    }
     final file = await _file(_settingsFile);
     return file == null ? {} : _readRawSync(file);
   }
@@ -563,9 +614,8 @@ class TimetableStore {
     Map<String, dynamic> raw,
   ) async {
     try {
-      final encoded = jsonEncode(raw);
-      final path = file.path;
-      await Isolate.run(() => _writeAtomicInIsolate(path, encoded));
+      // 直接传 JSON Map 到常驻后台 Worker，jsonEncode 与原子写盘均在后台完成。
+      await _ioWorker.writeJson(file.path, raw);
     } on TimetablePersistenceException {
       rethrow;
     } catch (error, stackTrace) {
@@ -582,7 +632,68 @@ class TimetableStore {
     }
   }
 
-  /// 读-改-写课表 JSON：批次内同步合并；独立写入时在后台 Isolate 读盘/备份/刷盘，避免阻塞 UI 线程。
+  /// 声明式合并/删除顶层键并原子落盘：批次内同步合并；独立写入时在常驻后台 Worker
+  /// 的**单次往返**中完成读盘、损坏备份、JSON 解码、合并、JSON 编码与原子替换。
+  static Future<void> patchNamedJsonFile(
+    String name, {
+    Map<String, dynamic> setValues = const {},
+    Iterable<String> removeKeys = const [],
+    Map<String, dynamic> metadataOnChange = const {},
+    bool onlyIfChanged = false,
+  }) {
+    final removeList = removeKeys is List<String>
+        ? removeKeys
+        : removeKeys.toList(growable: false);
+    final batch = _currentBatch;
+    if (batch != null || !_useBackgroundIo) {
+      return () async {
+        final file = await _file(name, forWrite: true);
+        if (file == null) return;
+        final raw = readJsonFile(file, forWrite: true);
+        if (_applyJsonPatch(
+          raw,
+          setValues: setValues,
+          removeKeys: removeList,
+          metadataOnChange: metadataOnChange,
+          onlyIfChanged: onlyIfChanged,
+        )) {
+          writeJsonFile(file, raw);
+        }
+      }();
+    }
+    final scopeId = currentScheduleId;
+    return _runStandaloneWrite(() async {
+      final file = await _file(name, forWrite: true, scheduleId: scopeId);
+      if (file == null) return;
+      try {
+        final result = await _ioWorker.patchJson(
+          file.path,
+          setValues: setValues,
+          removeKeys: removeList,
+          metadataOnChange: metadataOnChange,
+          onlyIfChanged: onlyIfChanged,
+        );
+        if (result.corruptWarning) {
+          _log.warning('json.read_failed');
+        }
+      } on TimetablePersistenceException {
+        rethrow;
+      } catch (error, stackTrace) {
+        _log.error(
+          'json.write_failed',
+          error: error,
+          stackTrace: stackTrace,
+          errorKind: 'storage_write',
+        );
+        throw TimetablePersistenceException(
+          cause: error,
+          causeStackTrace: stackTrace,
+        );
+      }
+    });
+  }
+
+  /// 读-改-写课表 JSON：批次内同步合并；独立写入时复用常驻后台 Worker 读盘/备份/编码刷盘，避免阻塞 UI 线程。
   static Future<void> modifyJsonFile(
     File file,
     bool Function(Map<String, dynamic> raw) edit,
@@ -624,14 +735,13 @@ class TimetableStore {
   ) async {
     try {
       final path = file.path;
-      final read = await Isolate.run(() => _readForWriteInIsolate(path));
+      final read = await _ioWorker.readForWrite(path);
       if (read.corruptWarning) {
         _log.warning('json.read_failed');
       }
       final raw = read.raw;
       if (!edit(raw)) return;
-      final encoded = jsonEncode(raw);
-      await Isolate.run(() => _writeAtomicInIsolate(path, encoded));
+      await _ioWorker.writeJson(path, raw);
     } on TimetablePersistenceException {
       rethrow;
     } catch (error, stackTrace) {
@@ -648,11 +758,6 @@ class TimetableStore {
     }
   }
 
-  /// 对原始 Map 做编辑；[edit] 返回 true 才写盘。
-  static Future<void> _editRawSettings(
-    bool Function(Map<String, dynamic> raw) edit,
-  ) => modifyNamedJsonFile(_settingsFile, edit);
-
   /// 逐键比较 [previous] 与 [next]，只把变化的键写入原始 settings.json；
   /// 未变化的键（含钳制前的原值）与未知键保持不变。
   static Future<void> mergeSettingsChanges(
@@ -661,52 +766,55 @@ class TimetableStore {
   ) {
     final before = previous.toJson();
     final after = next.toJson();
-    return _editRawSettings((raw) {
-      var changed = false;
-      for (final key in {...before.keys, ...after.keys}) {
-        if (before.containsKey(key) == after.containsKey(key) &&
-            before[key] == after[key]) {
-          continue;
-        }
-        changed = true;
-        if (after.containsKey(key)) {
-          raw[key] = after[key];
-        } else {
-          raw.remove(key);
-        }
+    final setValues = <String, dynamic>{};
+    final removeKeys = <String>[];
+    for (final key in {...before.keys, ...after.keys}) {
+      if (before.containsKey(key) == after.containsKey(key) &&
+          before[key] == after[key]) {
+        continue;
       }
-      return changed;
-    });
+      if (after.containsKey(key)) {
+        setValues[key] = after[key];
+      } else {
+        removeKeys.add(key);
+      }
+    }
+    if (setValues.isEmpty && removeKeys.isEmpty) return Future.value();
+    return patchNamedJsonFile(
+      _settingsFile,
+      setValues: setValues,
+      removeKeys: removeKeys,
+    );
   }
 
   /// 同步成功后把 [settings] 的学期四键合并进原始 settings.json：
   /// 只覆盖这四个键，其他键原样保留；与磁盘值一致时不写盘。
   static Future<void> mergeTermSettings(TimetableSettings settings) {
     final json = settings.toJson();
-    return _editRawSettings((raw) {
-      var changed = false;
-      for (final key in termSettingKeys) {
-        if (json.containsKey(key)) {
-          if (!raw.containsKey(key) || raw[key] != json[key]) {
-            raw[key] = json[key];
-            changed = true;
-          }
-        } else if (raw.containsKey(key)) {
-          raw.remove(key);
-          changed = true;
-        }
+    final setValues = <String, dynamic>{};
+    final removeKeys = <String>[];
+    for (final key in termSettingKeys) {
+      if (json.containsKey(key)) {
+        setValues[key] = json[key];
+      } else {
+        removeKeys.add(key);
       }
-      return changed;
-    });
+    }
+    return patchNamedJsonFile(
+      _settingsFile,
+      setValues: setValues,
+      removeKeys: removeKeys,
+      onlyIfChanged: true,
+    );
   }
 
   /// 仅移除学期相关键；periodHeight 原值、开关与未知键全部保留。
   /// 文件不存在或不含学期键时不写盘。
-  static Future<void> removeTermSettingKeys() => _editRawSettings((raw) {
-    if (!raw.keys.any(termSettingKeys.contains)) return false;
-    raw.removeWhere((k, _) => termSettingKeys.contains(k));
-    return true;
-  });
+  static Future<void> removeTermSettingKeys() => patchNamedJsonFile(
+    _settingsFile,
+    removeKeys: termSettingKeys,
+    onlyIfChanged: true,
+  );
 
   /// 手动课程文件版本。
   static const int manualSchemaVersion = 2;
@@ -784,6 +892,7 @@ class TimetableStore {
 
   /// 读取调课记录；解析不了的条目跳过（写回时原样保留）。
   static Future<List<SlotOverride>> readOverrides() async {
+    await waitForPendingWrites();
     final file = await _file(_overridesFile);
     if (file == null) return [];
     return parseOverrides(_readRawSync(file));
@@ -819,6 +928,7 @@ class TimetableStore {
 
   /// 读配色表。文件不存在、JSON 坏、版本/方案 ID 不合法、map 值越界任一情况 → null。
   static Future<StoredCourseColors?> readCourseColors() async {
+    await waitForPendingWrites();
     final file = await _file(courseColorsFile);
     if (file == null) return null;
     return parseCourseColors(_readRawSync(file));
@@ -852,16 +962,19 @@ class TimetableStore {
   static Future<void> saveCourseColors(
     String paletteId,
     Map<String, int> map,
-  ) => modifyNamedJsonFile(courseColorsFile, (raw) {
-    raw['schemaVersion'] = courseColorsSchemaVersion;
-    raw['paletteId'] = paletteId;
-    raw['scheme'] = paletteId;
-    raw['map'] = Map<String, int>.of(map);
-    return true;
-  });
+  ) => patchNamedJsonFile(
+    courseColorsFile,
+    setValues: {
+      'schemaVersion': courseColorsSchemaVersion,
+      'paletteId': paletteId,
+      'scheme': paletteId,
+      'map': Map<String, int>.of(map),
+    },
+  );
 
   /// 读用户自定义色卡列表（全局文件 `custom_palettes.json`）。坏项跳过，不抛异常。
   static Future<List<CoursePaletteDefinition>> readCustomPalettes() async {
+    await waitForPendingWrites();
     final file = await _file(customPalettesFile);
     if (file == null) return const [];
     return parseCustomPalettes(_readRawSync(file));
@@ -899,6 +1012,7 @@ class TimetableStore {
 
   /// 读用户自选色（只认 user == true 且 argb 为 int 的项；坏项跳过）。不抛异常。
   static Future<Map<String, int>> readUserCourseColors() async {
+    await waitForPendingWrites();
     final file = await _file(courseColorsFile);
     if (file == null) return {};
     return parseUserCourseColors(_readRawSync(file));
@@ -923,13 +1037,15 @@ class TimetableStore {
 
   /// 合并写用户自选色（保留 scheme / map 等其他键），原子写。
   static Future<void> saveUserCourseColors(Map<String, int> colors) =>
-      modifyNamedJsonFile(courseColorsFile, (raw) {
-        raw[userColorsKey] = {
-          for (final e in colors.entries)
-            e.key: {'argb': e.value, 'user': true},
-        };
-        return true;
-      });
+      patchNamedJsonFile(
+        courseColorsFile,
+        setValues: {
+          userColorsKey: {
+            for (final e in colors.entries)
+              e.key: {'argb': e.value, 'user': true},
+          },
+        },
+      );
 
   /// 最近成功保存的自定义色（原始 ARGB 列表，最多 6，新的在前）。
   static const recentCustomColorsKey = 'recentCustomColors';
@@ -937,6 +1053,7 @@ class TimetableStore {
 
   /// 读最近自定义色；坏项跳过。不抛异常。
   static Future<List<int>> readRecentCustomColors() async {
+    await waitForPendingWrites();
     final file = await _file(courseColorsFile);
     if (file == null) return const [];
     final raw = _readRawSync(file)[recentCustomColorsKey];
@@ -954,26 +1071,45 @@ class TimetableStore {
   }
 
   /// 把一次成功保存的自定义色插到最近列表前（去重，最多 [maxRecentCustomColors]）。
-  static Future<void> pushRecentCustomColor(int argb) =>
-      modifyNamedJsonFile(courseColorsFile, (raw) {
-        final color = argb | 0xFF000000;
-        final prev = <int>[];
-        final existing = raw[recentCustomColorsKey];
-        if (existing is List) {
-          for (final v in existing) {
-            final n = v is int ? v : (v is num ? v.toInt() : null);
-            if (n == null) continue;
-            final a = n | 0xFF000000;
-            if (a == color) continue;
-            prev.add(a);
-          }
-        }
-        raw[recentCustomColorsKey] = [
-          color,
-          ...prev.take(maxRecentCustomColors - 1),
-        ];
+  static Future<void> pushRecentCustomColor(int argb) {
+    final color = argb | 0xFF000000;
+    final batch = _currentBatch;
+    if (batch != null || !_useBackgroundIo) {
+      return modifyNamedJsonFile(courseColorsFile, (raw) {
+        _applyRecentCustomColor(raw, color);
         return true;
       });
+    }
+    final scopeId = currentScheduleId;
+    return _runStandaloneWrite(() async {
+      final file = await _file(
+        courseColorsFile,
+        forWrite: true,
+        scheduleId: scopeId,
+      );
+      if (file == null) return;
+      try {
+        final corruptWarning = await _ioWorker.pushRecentCustomColor(
+          file.path,
+          color,
+        );
+        if (corruptWarning) _log.warning('json.read_failed');
+      } on TimetablePersistenceException {
+        rethrow;
+      } catch (error, stackTrace) {
+        _log.error(
+          'json.write_failed',
+          error: error,
+          stackTrace: stackTrace,
+          errorKind: 'storage_write',
+        );
+        throw TimetablePersistenceException(
+          cause: error,
+          causeStackTrace: stackTrace,
+        );
+      }
+    });
+  }
 
   /// 先写同目录临时文件再 rename，写到一半崩溃不会留下半个 JSON。
   static void _writeRawAtomicSync(File file, Map<String, dynamic> raw) {
@@ -1121,14 +1257,12 @@ class TimetableStore {
         !Platform.environment.containsKey('FLUTTER_TEST') ||
         debugReadBatchInBackground;
     final result = runInBackground
-        ? await Isolate.run(
-            () => _readScopeBundleSync(
-              rootPath: rootPath,
-              initialScheduleId: initialScheduleId,
-              resolvePrimaryFromIndex: resolvePrimaryFromIndex,
-              readSchedulesIndex: readSchedulesIndex,
-              includeChangeLog: includeChangeLog,
-            ),
+        ? await _ioWorker.readScopeBundle(
+            rootPath: rootPath,
+            initialScheduleId: initialScheduleId,
+            resolvePrimaryFromIndex: resolvePrimaryFromIndex,
+            readSchedulesIndex: readSchedulesIndex,
+            includeChangeLog: includeChangeLog,
           )
         : _readScopeBundleSync(
             rootPath: rootPath,
@@ -1153,6 +1287,7 @@ class TimetableStore {
   static Future<void> archiveDefaultToSchedule(String targetScheduleId) async {
     final target = sanitizeScheduleId(targetScheduleId);
     if (target == kDefaultScheduleId) return;
+    if (_useBackgroundIo) await _drainPendingWrites();
     final dir = await _dir();
     if (dir == null) return;
     final existingSnap = await _file(_snapshotFile, scheduleId: target);
@@ -1170,6 +1305,7 @@ class TimetableStore {
   static Future<void> deleteScheduleDirectory(String scheduleId) async {
     final target = sanitizeScheduleId(scheduleId);
     if (target == kDefaultScheduleId) return;
+    if (_useBackgroundIo) await _drainPendingWrites();
     try {
       final dir = await _dir();
       if (dir == null) {
@@ -1198,6 +1334,7 @@ class TimetableStore {
 
   /// 清除教务快照（保留手动课程与设置）。
   static Future<void> clearJwxtSnapshot() async {
+    if (_useBackgroundIo) await _drainPendingWrites();
     try {
       final file = await _file(_snapshotFile, forWrite: true);
       if (file == null) return;
@@ -1223,6 +1360,7 @@ class TimetableStore {
 
   /// 清空整个课表目录（**含手动课程**），仅用于彻底重置。
   static Future<void> clearAll() async {
+    if (_useBackgroundIo) await _drainPendingWrites();
     try {
       final dir = await _dir();
       if (dir == null) {
@@ -1255,8 +1393,8 @@ class _TimetableWriteBatch {
 
   Map<String, dynamic>? read(File file) {
     _checkOpen();
-    final encoded = _files[file.path]?.encoded;
-    return encoded == null ? null : jsonDecode(encoded) as Map<String, dynamic>;
+    final staged = _files[file.path]?.raw;
+    return staged == null ? null : _cloneJsonMap(staged);
   }
 
   void recordOriginalBytes(File file, List<int>? bytes) {
@@ -1269,12 +1407,12 @@ class _TimetableWriteBatch {
 
   void stage(File file, Map<String, dynamic> raw) {
     _checkOpen();
-    final encoded = jsonEncode(raw);
+    final snapshot = _cloneJsonMap(raw);
     final pending = _files.putIfAbsent(
       file.path,
       () => _PendingTimetableJson(file),
     );
-    pending.encoded = encoded;
+    pending.raw = snapshot;
   }
 
   void preserveCorrupt(File file) {
@@ -1291,7 +1429,7 @@ class _TimetableWriteBatch {
 
   Future<void> commit() async {
     _checkOpen();
-    final files = _files.values.where((f) => f.encoded != null).toList();
+    final files = _files.values.where((f) => f.raw != null).toList();
     if (files.isEmpty) return;
     final useBackground =
         !Platform.environment.containsKey('FLUTTER_TEST') ||
@@ -1301,15 +1439,47 @@ class _TimetableWriteBatch {
         for (var index = 0; index < files.length; index++)
           (
             path: files[index].file.path,
-            encoded: files[index].encoded!,
+            raw: files[index].raw!,
             original: files[index].original,
             preserveBackup: files[index].preserveBackup,
             index: index,
           ),
       ];
       try {
-        await Isolate.run(() => _commitBatchInIsolate(entries));
+        await _ioWorker.commitBatch(entries);
         return;
+      } on _IsolateBatchCommitFailure catch (failure, stackTrace) {
+        for (final rollback in failure.rollbackErrors) {
+          TimetableStore._log.error(
+            'batch.rollback_failed',
+            error: FileSystemException(rollback.error),
+            stackTrace: rollback.stackTrace.isEmpty
+                ? stackTrace
+                : StackTrace.fromString(rollback.stackTrace),
+            errorKind: 'storage_write',
+          );
+        }
+        final resolvedStack = failure.stackTrace.isEmpty
+            ? stackTrace
+            : StackTrace.fromString(failure.stackTrace);
+        final Object cause = switch (failure.errType) {
+          'persistence' => const TimetablePersistenceException(),
+          'format' => FormatException(failure.errMsg),
+          _ => FileSystemException(failure.errMsg),
+        };
+        if (cause is TimetablePersistenceException) {
+          throw cause;
+        }
+        TimetableStore._log.error(
+          'batch.write_failed',
+          error: cause,
+          stackTrace: resolvedStack,
+          errorKind: 'storage_write',
+        );
+        throw TimetablePersistenceException(
+          cause: cause,
+          causeStackTrace: resolvedStack,
+        );
       } on TimetablePersistenceException {
         rethrow;
       } catch (error, stackTrace) {
@@ -1326,7 +1496,7 @@ class _TimetableWriteBatch {
       }
     }
     try {
-      // 刷盘留在后台 isolate；其返回后再同步校验并完成短暂的原子替换。
+      // 编码与刷盘留在后台 Worker；其返回后再同步校验并完成短暂的原子替换。
       // 校验与替换之间不 await，批次外更新仍不能被旧数据覆盖。
       for (var index = 0; index < files.length; index++) {
         final pending = files[index];
@@ -1351,7 +1521,7 @@ class _TimetableWriteBatch {
           (
             temporary: pending.temporary.path,
             reserved: '${pending.file.path}.tmp',
-            encoded: pending.encoded!,
+            raw: pending.raw!,
             backup: pending.backup?.path,
             original: pending.original,
           ),
@@ -1359,7 +1529,7 @@ class _TimetableWriteBatch {
       if (!useBackground) {
         _prepareBatchFiles(preparation);
       } else {
-        await Isolate.run(() => _prepareBatchFiles(preparation));
+        await _ioWorker.prepareBatch(preparation);
       }
       for (final pending in files) {
         pending.backupReady = pending.backup != null;
@@ -1445,7 +1615,7 @@ class _PendingTimetableJson {
   final File file;
   final List<int>? original;
   File temporary;
-  String? encoded;
+  Map<String, dynamic>? raw;
   File? backup;
   bool preserveBackup = false;
   bool backupReady = false;
@@ -1462,25 +1632,30 @@ class _PendingTimetableJson {
   }
 }
 
-void _prepareBatchFiles(
-  List<
-    ({
-      String temporary,
-      String reserved,
-      String encoded,
-      String? backup,
-      List<int>? original,
-    })
-  >
-  files,
-) {
+typedef _PrepareBatchItem = ({
+  String temporary,
+  String reserved,
+  Map<String, dynamic> raw,
+  String? backup,
+  List<int>? original,
+});
+
+typedef _CommitBatchItem = ({
+  String path,
+  Map<String, dynamic> raw,
+  List<int>? original,
+  bool preserveBackup,
+  int index,
+});
+
+void _prepareBatchFiles(List<_PrepareBatchItem> files) {
   for (final file in files) {
     // 旧版临时路径被目录占用时仍反馈存储故障，不绕开既有坏存储判定。
     if (FileSystemEntity.typeSync(file.reserved, followLinks: false) ==
         FileSystemEntityType.directory) {
       throw const FileSystemException('课表临时存储不可用');
     }
-    File(file.temporary).writeAsStringSync(file.encoded, flush: true);
+    File(file.temporary).writeAsStringSync(jsonEncode(file.raw), flush: true);
   }
   for (final file in files) {
     if (file.backup != null && file.original != null) {
@@ -1489,25 +1664,14 @@ void _prepareBatchFiles(
   }
 }
 
-void _commitBatchInIsolate(
-  List<
-    ({
-      String path,
-      String encoded,
-      List<int>? original,
-      bool preserveBackup,
-      int index,
-    })
-  >
-  entries,
-) {
+void _commitBatchInIsolate(List<_CommitBatchItem> entries) {
   final now = DateTime.now().microsecondsSinceEpoch;
   final states = [
     for (final entry in entries)
       _IsolateBatchEntry(
         target: File(entry.path),
         temporary: File('${entry.path}.tmp.$now.${entry.index}'),
-        encoded: entry.encoded,
+        raw: entry.raw,
         original: entry.original,
         preserveBackup: entry.preserveBackup,
       ),
@@ -1532,7 +1696,7 @@ void _commitBatchInIsolate(
           FileSystemEntityType.directory) {
         throw const FileSystemException('课表临时存储不可用');
       }
-      state.temporary.writeAsStringSync(state.encoded, flush: true);
+      state.temporary.writeAsStringSync(jsonEncode(state.raw), flush: true);
     }
     for (final state in states) {
       if (state.backup != null && state.original != null) {
@@ -1550,7 +1714,8 @@ void _commitBatchInIsolate(
       state.temporary.renameSync(state.target.path);
       state.replaced = true;
     }
-  } catch (error) {
+  } catch (error, stackTrace) {
+    final rollbackErrors = <({String error, String stackTrace})>[];
     for (final state in states.reversed) {
       if (!state.replaced) continue;
       try {
@@ -1559,9 +1724,29 @@ void _commitBatchInIsolate(
         } else {
           state.backup!.renameSync(state.target.path);
         }
-      } catch (_) {
+      } catch (rollbackError, rollbackStackTrace) {
         state.rollbackFailed = true;
+        rollbackErrors.add((
+          error: rollbackError.toString(),
+          stackTrace: rollbackStackTrace.toString(),
+        ));
       }
+    }
+    if (rollbackErrors.isNotEmpty) {
+      final errType = error is TimetablePersistenceException
+          ? 'persistence'
+          : error is FormatException
+          ? 'format'
+          : 'other';
+      final errMsg = error is FormatException
+          ? error.message
+          : error.toString();
+      throw _IsolateBatchCommitFailure(
+        errType: errType,
+        errMsg: errMsg,
+        stackTrace: stackTrace.toString(),
+        rollbackErrors: rollbackErrors,
+      );
     }
     rethrow;
   } finally {
@@ -1581,24 +1766,129 @@ void _commitBatchInIsolate(
   }
 }
 
+class _IsolateBatchCommitFailure implements Exception {
+  const _IsolateBatchCommitFailure({
+    required this.errType,
+    required this.errMsg,
+    required this.stackTrace,
+    required this.rollbackErrors,
+  });
+
+  final String errType;
+  final String errMsg;
+  final String stackTrace;
+  final List<({String error, String stackTrace})> rollbackErrors;
+}
+
 class _IsolateBatchEntry {
   _IsolateBatchEntry({
     required this.target,
     required this.temporary,
-    required this.encoded,
+    required this.raw,
     required this.original,
     required this.preserveBackup,
   });
 
   final File target;
   final File temporary;
-  final String encoded;
+  final Map<String, dynamic> raw;
   final List<int>? original;
   final bool preserveBackup;
   File? backup;
   bool backupReady = false;
   bool replaced = false;
   bool rollbackFailed = false;
+}
+
+Map<String, dynamic> _cloneJsonMap(Map<String, dynamic> source) {
+  final out = <String, dynamic>{};
+  source.forEach((key, value) {
+    out[key] = _cloneJsonValue(value);
+  });
+  return out;
+}
+
+dynamic _cloneJsonValue(dynamic value) {
+  if (value is Map) {
+    final out = <String, dynamic>{};
+    value.forEach((k, v) {
+      out[k.toString()] = _cloneJsonValue(v);
+    });
+    return out;
+  }
+  if (value is List) {
+    return [for (final item in value) _cloneJsonValue(item)];
+  }
+  return value;
+}
+
+bool _jsonValuesEqual(dynamic a, dynamic b) {
+  if (identical(a, b) || a == b) return true;
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_jsonValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (a is Map && b is Map) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (!b.containsKey(entry.key)) return false;
+      if (!_jsonValuesEqual(entry.value, b[entry.key])) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool _applyJsonPatch(
+  Map<String, dynamic> raw, {
+  required Map<String, dynamic> setValues,
+  required List<String> removeKeys,
+  required Map<String, dynamic> metadataOnChange,
+  required bool onlyIfChanged,
+}) {
+  var changed = false;
+  for (final entry in setValues.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (!onlyIfChanged ||
+        !raw.containsKey(key) ||
+        !_jsonValuesEqual(raw[key], value)) {
+      raw[key] = value;
+      changed = true;
+    }
+  }
+  for (final key in removeKeys) {
+    if (raw.containsKey(key)) {
+      raw.remove(key);
+      changed = true;
+    }
+  }
+  if (!changed && onlyIfChanged) return false;
+  if (metadataOnChange.isNotEmpty) {
+    raw.addAll(metadataOnChange);
+  }
+  return true;
+}
+
+void _applyRecentCustomColor(Map<String, dynamic> raw, int color) {
+  final prev = <int>[];
+  final existing = raw[TimetableStore.recentCustomColorsKey];
+  if (existing is List) {
+    for (final v in existing) {
+      final n = v is int ? v : (v is num ? v.toInt() : null);
+      if (n == null) continue;
+      final a = n | 0xFF000000;
+      if (a == color) continue;
+      prev.add(a);
+    }
+  }
+  raw[TimetableStore.recentCustomColorsKey] = [
+    color,
+    ...prev.take(TimetableStore.maxRecentCustomColors - 1),
+  ];
 }
 
 void _writeAtomicInIsolate(String path, String encoded) {
@@ -1615,6 +1905,13 @@ void _writeAtomicInIsolate(String path, String encoded) {
       if (tmp.existsSync()) tmp.deleteSync();
     } catch (_) {}
   }
+}
+
+Map<String, dynamic> _readJsonInIsolate(String path) {
+  final file = File(path);
+  if (!file.existsSync()) return <String, dynamic>{};
+  final decoded = jsonDecode(file.readAsStringSync());
+  return decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
 }
 
 ({Map<String, dynamic> raw, bool corruptWarning}) _readForWriteInIsolate(
@@ -1650,6 +1947,507 @@ void _writeAtomicInIsolate(String path, String encoded) {
   } catch (_) {
     throw const TimetablePersistenceException();
   }
+}
+
+({bool written, bool corruptWarning}) _patchJsonInIsolate({
+  required String path,
+  required Map<String, dynamic> setValues,
+  required List<String> removeKeys,
+  required Map<String, dynamic> metadataOnChange,
+  required bool onlyIfChanged,
+}) {
+  final read = _readForWriteInIsolate(path);
+  final raw = read.raw;
+  final shouldWrite = _applyJsonPatch(
+    raw,
+    setValues: setValues,
+    removeKeys: removeKeys,
+    metadataOnChange: metadataOnChange,
+    onlyIfChanged: onlyIfChanged,
+  );
+  if (!shouldWrite) {
+    return (written: false, corruptWarning: read.corruptWarning);
+  }
+  _writeAtomicInIsolate(path, jsonEncode(raw));
+  return (written: true, corruptWarning: read.corruptWarning);
+}
+
+bool _pushRecentCustomColorInIsolate(String path, int color) {
+  final read = _readForWriteInIsolate(path);
+  _applyRecentCustomColor(read.raw, color);
+  _writeAtomicInIsolate(path, jsonEncode(read.raw));
+  return read.corruptWarning;
+}
+
+/// 课表模块内部单一常驻、按需惰性启动、空闲自动休眠的串行后台 I/O Worker。
+final _TimetableIoWorker _ioWorker = _TimetableIoWorker();
+
+class _TimetableIoWorker {
+  static const Duration _prodIdleTimeout = Duration(seconds: 30);
+  static const Duration _testIdleTimeout = Duration(milliseconds: 200);
+  static const int _maxPortAcquireAttempts = 3;
+
+  Duration? debugIdleTimeout;
+  void Function()? debugOnSpawnStarted;
+  int spawnCount = 0;
+  int requestCount = 0;
+
+  Isolate? _isolate;
+  Isolate? _spawningIsolate;
+  SendPort? _sendPort;
+  ReceivePort? _receivePort;
+  ReceivePort? _exitPort;
+  Completer<SendPort>? _spawningReady;
+  Future<({SendPort port, int generation})>? _spawnFuture;
+  Timer? _idleTimer;
+  int _generation = 0;
+  int _nextId = 1;
+  int _activeRequests = 0;
+  Completer<void>? _idleDrainCompleter;
+  final Map<int, Completer<Object?>> _pending = {};
+
+  Duration get _effectiveIdleTimeout =>
+      debugIdleTimeout ??
+      (Platform.environment.containsKey('FLUTTER_TEST')
+          ? _testIdleTimeout
+          : _prodIdleTimeout);
+
+  void resetStats() {
+    spawnCount = 0;
+    requestCount = 0;
+  }
+
+  void debugSimulateUnexpectedExit() => _handleUnexpectedExit();
+
+  Future<({SendPort port, int generation})> _ensurePort() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final port = _sendPort;
+    if (port != null) {
+      return Future.value((port: port, generation: _generation));
+    }
+    return _spawnFuture ??= _spawn();
+  }
+
+  Future<({SendPort port, int generation})> _spawn() async {
+    final myGen = ++_generation;
+    final receivePort = ReceivePort();
+    final exitPort = ReceivePort();
+    final ready = Completer<SendPort>();
+    // 防止在进入 await ready.future 前被异常退出/关闭提前结束时触发未捕获异步错误。
+    ready.future.ignore();
+    _spawningReady = ready;
+    receivePort.listen((message) {
+      if (myGen != _generation) {
+        if (message is SendPort) {
+          try {
+            message.send(null);
+          } catch (_) {}
+        }
+        if (!ready.isCompleted) {
+          ready.completeError(
+            const FileSystemException('timetable I/O worker closed'),
+          );
+        }
+        return;
+      }
+      if (message is SendPort) {
+        if (!ready.isCompleted) ready.complete(message);
+        return;
+      }
+      if (message is List && message.length == 4) {
+        final id = message[0] as int;
+        final ok = message[1] as bool;
+        final completer = _pending.remove(id);
+        if (completer != null && !completer.isCompleted) {
+          if (ok) {
+            completer.complete(message[2]);
+          } else {
+            final errType = message[2] as String;
+            if (errType == 'batch_commit' &&
+                message[3] is _IsolateBatchCommitFailure) {
+              completer.completeError(message[3] as _IsolateBatchCommitFailure);
+            } else {
+              final errMsg = message[3] as String;
+              if (errType == 'persistence') {
+                completer.completeError(const TimetablePersistenceException());
+              } else if (errType == 'format') {
+                completer.completeError(FormatException(errMsg));
+              } else {
+                completer.completeError(FileSystemException(errMsg));
+              }
+            }
+          }
+        }
+        _scheduleIdleShutdownIfEmpty();
+      }
+    });
+    exitPort.listen((_) {
+      if (!ready.isCompleted) {
+        ready.completeError(
+          const FileSystemException('timetable I/O worker exited'),
+        );
+      }
+      if (myGen == _generation) {
+        _handleUnexpectedExit();
+      }
+    });
+    Isolate? isolate;
+    try {
+      spawnCount++;
+      isolate = await Isolate.spawn(
+        _timetableIoWorkerMain,
+        receivePort.sendPort,
+        onExit: exitPort.sendPort,
+        onError: exitPort.sendPort,
+        debugName: 'timetable_io_worker',
+      );
+      if (myGen == _generation) {
+        _spawningIsolate = isolate;
+      }
+      debugOnSpawnStarted?.call();
+      final sendPort = await ready.future;
+      if (myGen != _generation) {
+        try {
+          sendPort.send(null);
+        } catch (_) {}
+        receivePort.close();
+        exitPort.close();
+        isolate.kill(priority: Isolate.beforeNextEvent);
+        throw const FileSystemException('timetable I/O worker closed');
+      }
+      _isolate = isolate;
+      _receivePort = receivePort;
+      _exitPort = exitPort;
+      _sendPort = sendPort;
+      _spawningIsolate = null;
+      _spawningReady = null;
+      _spawnFuture = null;
+      return (port: sendPort, generation: myGen);
+    } catch (error) {
+      receivePort.close();
+      exitPort.close();
+      isolate?.kill(priority: Isolate.beforeNextEvent);
+      if (myGen == _generation) {
+        _spawningIsolate = null;
+        _spawningReady = null;
+        _spawnFuture = null;
+      }
+      rethrow;
+    }
+  }
+
+  void _handleUnexpectedExit() {
+    _generation++;
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final isolate = _isolate;
+    final spawningIsolate = _spawningIsolate;
+    final spawningReady = _spawningReady;
+    final receive = _receivePort;
+    final exit = _exitPort;
+    _sendPort = null;
+    _isolate = null;
+    _spawningIsolate = null;
+    _spawningReady = null;
+    _receivePort = null;
+    _exitPort = null;
+    _spawnFuture = null;
+    if (spawningReady != null && !spawningReady.isCompleted) {
+      spawningReady.completeError(
+        const FileSystemException('timetable I/O worker exited'),
+      );
+    }
+    receive?.close();
+    exit?.close();
+    isolate?.kill(priority: Isolate.beforeNextEvent);
+    if (spawningIsolate != null && !identical(spawningIsolate, isolate)) {
+      spawningIsolate.kill(priority: Isolate.beforeNextEvent);
+    }
+    if (_pending.isNotEmpty) {
+      final stuck = _pending.values.toList();
+      _pending.clear();
+      for (final c in stuck) {
+        if (!c.isCompleted) {
+          c.completeError(const TimetablePersistenceException());
+        }
+      }
+    }
+  }
+
+  Future<T> _request<T>(String op, Object? payload) async {
+    requestCount++;
+    _activeRequests++;
+    int? pendingId;
+    try {
+      _idleTimer?.cancel();
+      _idleTimer = null;
+      SendPort? port = _sendPort;
+      if (port == null) {
+        for (var attempt = 0; attempt < _maxPortAcquireAttempts; attempt++) {
+          _idleTimer?.cancel();
+          _idleTimer = null;
+          final fastPort = _sendPort;
+          if (fastPort != null) {
+            port = fastPort;
+            break;
+          }
+          final acquired = await _ensurePort();
+          if (identical(acquired.port, _sendPort) &&
+              acquired.generation == _generation) {
+            port = acquired.port;
+            break;
+          }
+        }
+        if (port == null) {
+          throw const FileSystemException(
+            'timetable I/O worker port invalidated',
+          );
+        }
+      }
+      final id = _nextId++;
+      pendingId = id;
+      final completer = Completer<Object?>();
+      _pending[id] = completer;
+      port.send([id, op, payload]);
+      return (await completer.future) as T;
+    } finally {
+      if (pendingId != null) {
+        _pending.remove(pendingId);
+      }
+      _activeRequests--;
+      if (_activeRequests == 0) {
+        final drain = _idleDrainCompleter;
+        _idleDrainCompleter = null;
+        if (drain != null && !drain.isCompleted) {
+          drain.complete();
+        }
+      }
+      _scheduleIdleShutdownIfEmpty();
+    }
+  }
+
+  void _scheduleIdleShutdownIfEmpty() {
+    if (_activeRequests > 0 || _pending.isNotEmpty || _spawnFuture != null) {
+      return;
+    }
+    if (_sendPort == null && _isolate == null) return;
+    _idleTimer?.cancel();
+    _idleTimer = Timer(_effectiveIdleTimeout, () {
+      if (_activeRequests == 0 && _pending.isEmpty && _spawnFuture == null) {
+        _shutdownNow();
+      }
+    });
+  }
+
+  void _shutdownNow() {
+    _generation++;
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final port = _sendPort;
+    final isolate = _isolate;
+    final spawningIsolate = _spawningIsolate;
+    final spawningReady = _spawningReady;
+    final receive = _receivePort;
+    final exit = _exitPort;
+    _sendPort = null;
+    _isolate = null;
+    _spawningIsolate = null;
+    _spawningReady = null;
+    _receivePort = null;
+    _exitPort = null;
+    _spawnFuture = null;
+    if (spawningReady != null && !spawningReady.isCompleted) {
+      spawningReady.completeError(
+        const FileSystemException('timetable I/O worker closed'),
+      );
+    }
+    if (port != null) {
+      try {
+        port.send(null);
+      } catch (_) {}
+    }
+    receive?.close();
+    exit?.close();
+    isolate?.kill(priority: Isolate.beforeNextEvent);
+    if (spawningIsolate != null && !identical(spawningIsolate, isolate)) {
+      spawningIsolate.kill(priority: Isolate.beforeNextEvent);
+    }
+  }
+
+  Future<void> shutdown() async {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    while (_activeRequests > 0 || _pending.isNotEmpty || _spawnFuture != null) {
+      final spawning = _spawnFuture;
+      if (spawning != null) {
+        await spawning.then<void>((_) {}, onError: (_) {});
+      }
+      final pendingFutures = _pending.values.map((c) => c.future).toList();
+      if (pendingFutures.isNotEmpty) {
+        await Future.wait(pendingFutures).catchError((_) => <Object?>[]);
+      }
+      if (_activeRequests > 0) {
+        final drain = _idleDrainCompleter ??= Completer<void>();
+        await drain.future;
+      }
+    }
+    _shutdownNow();
+  }
+
+  Future<Map<String, dynamic>> readJson(String path) =>
+      _request<Map<String, dynamic>>('readJson', path);
+
+  Future<({Map<String, dynamic> raw, bool corruptWarning})> readForWrite(
+    String path,
+  ) => _request<({Map<String, dynamic> raw, bool corruptWarning})>(
+    'readForWrite',
+    path,
+  );
+
+  Future<void> writeJson(String path, Map<String, dynamic> raw) =>
+      _request<void>('writeJson', (path: path, raw: raw));
+
+  Future<void> writeRawText(String path, String text) =>
+      _request<void>('writeRawText', (path: path, text: text));
+
+  Future<({bool written, bool corruptWarning})> patchJson(
+    String path, {
+    required Map<String, dynamic> setValues,
+    required List<String> removeKeys,
+    required Map<String, dynamic> metadataOnChange,
+    required bool onlyIfChanged,
+  }) => _request<({bool written, bool corruptWarning})>('patchJson', (
+    path: path,
+    setValues: setValues,
+    removeKeys: removeKeys,
+    metadataOnChange: metadataOnChange,
+    onlyIfChanged: onlyIfChanged,
+  ));
+
+  Future<bool> pushRecentCustomColor(String path, int color) =>
+      _request<bool>('pushRecentCustomColor', (path: path, color: color));
+
+  Future<
+    ({
+      TimetableScopeBundle bundle,
+      List<({String event, String fileKind})> warnings,
+    })
+  >
+  readScopeBundle({
+    required String rootPath,
+    required String initialScheduleId,
+    required bool resolvePrimaryFromIndex,
+    required bool readSchedulesIndex,
+    required bool includeChangeLog,
+  }) =>
+      _request<
+        ({
+          TimetableScopeBundle bundle,
+          List<({String event, String fileKind})> warnings,
+        })
+      >('readScopeBundle', (
+        rootPath: rootPath,
+        initialScheduleId: initialScheduleId,
+        resolvePrimaryFromIndex: resolvePrimaryFromIndex,
+        readSchedulesIndex: readSchedulesIndex,
+        includeChangeLog: includeChangeLog,
+      ));
+
+  Future<void> prepareBatch(List<_PrepareBatchItem> items) =>
+      _request<void>('prepareBatch', items);
+
+  Future<void> commitBatch(List<_CommitBatchItem> entries) =>
+      _request<void>('commitBatch', entries);
+}
+
+void _timetableIoWorkerMain(SendPort mainPort) {
+  final port = ReceivePort();
+  mainPort.send(port.sendPort);
+  port.listen((message) {
+    if (message == null) {
+      port.close();
+      return;
+    }
+    if (message is! List || message.length != 3) return;
+    final id = message[0] as int;
+    final op = message[1] as String;
+    final payload = message[2];
+    try {
+      final Object? result = switch (op) {
+        'readJson' => _readJsonInIsolate(payload as String),
+        'readForWrite' => _readForWriteInIsolate(payload as String),
+        'writeJson' => () {
+          final p = payload as ({String path, Map<String, dynamic> raw});
+          _writeAtomicInIsolate(p.path, jsonEncode(p.raw));
+          return null;
+        }(),
+        'writeRawText' => () {
+          final p = payload as ({String path, String text});
+          File(p.path).writeAsStringSync(p.text, flush: true);
+          return null;
+        }(),
+        'patchJson' => () {
+          final p =
+              payload
+                  as ({
+                    String path,
+                    Map<String, dynamic> setValues,
+                    List<String> removeKeys,
+                    Map<String, dynamic> metadataOnChange,
+                    bool onlyIfChanged,
+                  });
+          return _patchJsonInIsolate(
+            path: p.path,
+            setValues: p.setValues,
+            removeKeys: p.removeKeys,
+            metadataOnChange: p.metadataOnChange,
+            onlyIfChanged: p.onlyIfChanged,
+          );
+        }(),
+        'pushRecentCustomColor' => () {
+          final p = payload as ({String path, int color});
+          return _pushRecentCustomColorInIsolate(p.path, p.color);
+        }(),
+        'readScopeBundle' => () {
+          final p =
+              payload
+                  as ({
+                    String rootPath,
+                    String initialScheduleId,
+                    bool resolvePrimaryFromIndex,
+                    bool readSchedulesIndex,
+                    bool includeChangeLog,
+                  });
+          return _readScopeBundleSync(
+            rootPath: p.rootPath,
+            initialScheduleId: p.initialScheduleId,
+            resolvePrimaryFromIndex: p.resolvePrimaryFromIndex,
+            readSchedulesIndex: p.readSchedulesIndex,
+            includeChangeLog: p.includeChangeLog,
+          );
+        }(),
+        'prepareBatch' => () {
+          _prepareBatchFiles(payload as List<_PrepareBatchItem>);
+          return null;
+        }(),
+        'commitBatch' => () {
+          _commitBatchInIsolate(payload as List<_CommitBatchItem>);
+          return null;
+        }(),
+        _ => throw ArgumentError('Unknown timetable IO op: $op'),
+      };
+      mainPort.send([id, true, result, '']);
+    } on _IsolateBatchCommitFailure catch (e) {
+      mainPort.send([id, false, 'batch_commit', e]);
+    } on TimetablePersistenceException {
+      mainPort.send([id, false, 'persistence', '']);
+    } on FormatException catch (e) {
+      mainPort.send([id, false, 'format', e.message]);
+    } catch (e) {
+      mainPort.send([id, false, 'other', e.toString()]);
+    }
+  });
 }
 
 /// 单次批量读取本地课表作用域数据的返回包。

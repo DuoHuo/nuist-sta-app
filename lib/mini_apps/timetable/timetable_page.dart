@@ -603,22 +603,121 @@ class _TimetablePageState extends State<TimetablePage> {
       _queuePendingChangeAlert();
     }
     final colors = TimetableTheme.colorsOf(context);
-    final scaffold = ListenableBuilder(
-      listenable: _host,
-      builder: (context, _) {
+    final scaffold = ValueListenableBuilder<TimetableHostState>(
+      valueListenable: _host.hostStateListenable,
+      builder: (context, hostState, _) {
         final active = _controller;
-        return ListenableBuilder(
-          listenable: identical(active, _host)
-              ? const _NoopListenable()
-              : active,
-          builder: (context, _) {
+        final isViewingPrimary = identical(active, _host);
+        final topBarListenable = Listenable.merge([
+          active.viewingWeekListenable,
+          active.syncStateListenable,
+          active.scheduleViewListenable,
+          if (!isViewingPrimary) _host.syncStateListenable,
+        ]);
+        final emptyStateListenable = Listenable.merge([
+          active.syncStateListenable,
+          if (!isViewingPrimary) _host.syncStateListenable,
+        ]);
+        final pageScaffold = Scaffold(
+          // 输入只出现在弹层，键盘升降时保持背景课表的尺寸，避免重排整个周视图。
+          resizeToAvoidBottomInset: false,
+          backgroundColor: Colors.transparent,
+          // 周视图延伸到导航栏下方，底部避让由网格滚动区的末尾留白负责。
+          body: SafeArea(
+            bottom: false,
+            child: !_ready || _pageController == null
+                ? const Center(child: CircularProgressIndicator())
+                : Column(
+                    children: [
+                      ListenableBuilder(
+                        listenable: topBarListenable,
+                        builder: (context, _) {
+                          final scheduleLabel =
+                              hostState.viewingScheduleName ??
+                              active.settings.scheduleName;
+                          return _TopBar(
+                            week: active.viewingWeek,
+                            isCurrent: active.isViewingCurrentWeek,
+                            endedCurrentWeek: _termEnded
+                                ? active.currentWeek
+                                : null,
+                            dateLabel: _dateLabel(),
+                            scheduleLabel: scheduleLabel,
+                            weekPending: active.weekPending,
+                            onWeekTap: _openWeekAndSchedulePopup,
+                            onSwitchSchedule: _openWeekAndSchedulePopup,
+                            weekSelectorOpen: _weekStripOpen,
+                            // §14.1：「+」三选一（课程 / 考试 / 其他）；「课程」仍是原手动课表单。
+                            onAdd: (buttonContext) => _runWithLocalOverlay(
+                              () => showAddEntrySheet(
+                                buttonContext,
+                                controller: active,
+                              ),
+                            ),
+                            onSync: _manualSync,
+                            syncing:
+                                active.manualSyncing ||
+                                _host.manualSyncing ||
+                                active.syncStatus ==
+                                    TimetableSyncStatus.syncing ||
+                                (hostState.isViewingPrimary &&
+                                    _host.syncStatus ==
+                                        TimetableSyncStatus.syncing),
+                            syncError: _showSyncErrorDot,
+                            onSettings: _openSettings,
+                            onExport: _openExport,
+                          );
+                        },
+                      ),
+                      Expanded(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ValueListenableBuilder<TimetableScheduleViewState>(
+                              valueListenable: active.scheduleViewListenable,
+                              builder: (context, viewState, _) {
+                                // 只有日程（考试 / 其他）没有课程时也显示周视图。
+                                if (viewState.hasCourses ||
+                                    viewState.hasScheduleEvents) {
+                                  return _buildWeekPager();
+                                }
+                                return ListenableBuilder(
+                                  listenable: emptyStateListenable,
+                                  builder: (context, _) => _EmptyState(
+                                    loggedIn: _host.portalBound,
+                                    loading: active.loading || _host.loading,
+                                    isImported: hostState.viewingIsImported,
+                                    hasOtherSchedules:
+                                        hostState.scheduleCount > 1,
+                                    onLogin: _openLogin,
+                                    onImport: _openImport,
+                                    onSwitchSchedule: _openWeekAndSchedulePopup,
+                                  ),
+                                );
+                              },
+                            ),
+                            Positioned(
+                              left: 12,
+                              right: 12,
+                              top: 8,
+                              child: WeatherAlertBanner(controller: _weather),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        );
+        return ValueListenableBuilder<TimetableAppearanceState>(
+          valueListenable: active.appearanceListenable,
+          child: pageScaffold,
+          builder: (context, _, child) {
             final bgSpec = TimetableTheme.resolveBackground(
               brightness: colors.brightness,
               settings: active.settings,
               palette: active.activePalette,
             );
-            final meta = _host.viewingScheduleMeta;
-            final scheduleLabel = meta?.name ?? active.settings.scheduleName;
             return TimetableBackgroundScope(
               spec: bgSpec,
               child: AnnotatedRegion<SystemUiOverlayStyle>(
@@ -626,91 +725,7 @@ class _TimetablePageState extends State<TimetablePage> {
                 child: DecoratedBox(
                   key: const Key('timetable_background_box'),
                   decoration: bgSpec.backgroundDecoration,
-                  child: Scaffold(
-                    // 输入只出现在弹层，键盘升降时保持背景课表的尺寸，避免重排整个周视图。
-                    resizeToAvoidBottomInset: false,
-                    backgroundColor: Colors.transparent,
-                    // 周视图延伸到导航栏下方，底部避让由网格滚动区的末尾留白负责。
-                    body: SafeArea(
-                      bottom: false,
-                      child: !_ready || _pageController == null
-                          ? const Center(child: CircularProgressIndicator())
-                          : Column(
-                              children: [
-                                ValueListenableBuilder<int>(
-                                  valueListenable: active.viewingWeekListenable,
-                                  builder: (context, viewingWeek, _) => _TopBar(
-                                    week: viewingWeek,
-                                    isCurrent: active.isViewingCurrentWeek,
-                                    endedCurrentWeek: _termEnded
-                                        ? active.currentWeek
-                                        : null,
-                                    dateLabel: _dateLabel(),
-                                    scheduleLabel: scheduleLabel,
-                                    weekPending: active.weekPending,
-                                    onWeekTap: _openWeekAndSchedulePopup,
-                                    onSwitchSchedule: _openWeekAndSchedulePopup,
-                                    weekSelectorOpen: _weekStripOpen,
-                                    // §14.1：「+」三选一（课程 / 考试 / 其他）；「课程」仍是原手动课表单。
-                                    onAdd: (buttonContext) =>
-                                        _runWithLocalOverlay(
-                                          () => showAddEntrySheet(
-                                            buttonContext,
-                                            controller: active,
-                                          ),
-                                        ),
-                                    onSync: _manualSync,
-                                    syncing:
-                                        active.manualSyncing ||
-                                        _host.manualSyncing ||
-                                        active.syncStatus ==
-                                            TimetableSyncStatus.syncing ||
-                                        (_host.isViewingPrimary &&
-                                            _host.syncStatus ==
-                                                TimetableSyncStatus.syncing),
-                                    syncError: _showSyncErrorDot,
-                                    onSettings: _openSettings,
-                                    onExport: _openExport,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      // 只有日程（考试 / 其他）没有课程时也显示周视图。
-                                      active.hasCourses ||
-                                              active.scheduleEvents.isNotEmpty
-                                          ? _buildWeekPager()
-                                          : _EmptyState(
-                                              loggedIn: _host.portalBound,
-                                              loading:
-                                                  active.loading ||
-                                                  _host.loading,
-                                              isImported:
-                                                  meta?.isImportedSchedule ==
-                                                  true,
-                                              hasOtherSchedules:
-                                                  _host.schedules.length > 1,
-                                              onLogin: _openLogin,
-                                              onImport: _openImport,
-                                              onSwitchSchedule:
-                                                  _openWeekAndSchedulePopup,
-                                            ),
-                                      Positioned(
-                                        left: 12,
-                                        right: 12,
-                                        top: 8,
-                                        child: WeatherAlertBanner(
-                                          controller: _weather,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                    ),
-                  ),
+                  child: child,
                 ),
               ),
             );
@@ -1235,16 +1250,6 @@ class _EmptyState extends StatelessWidget {
       ),
     );
   }
-}
-
-class _NoopListenable extends Listenable {
-  const _NoopListenable();
-
-  @override
-  void addListener(VoidCallback listener) {}
-
-  @override
-  void removeListener(VoidCallback listener) {}
 }
 
 /// item 3：翻过 [weeks] 周的动画时长：1 周 250ms，每多 1 周 +50ms，上限 500ms。

@@ -46,10 +46,12 @@ class TimetableNotifyService {
   Timer? _debounce;
   bool _lastSyncFailed = false;
   Object? _lastRescheduleFingerprint;
+  Object? _lastReminderFingerprint;
   int _rescheduleGeneration = 0;
 
   void _invalidateRescheduleCache() {
     _lastRescheduleFingerprint = null;
+    _lastReminderFingerprint = null;
     _rescheduleGeneration++;
   }
 
@@ -275,6 +277,8 @@ class TimetableNotifyService {
     final start = _at(date, time.start);
     final end = _at(date, time.end);
     if (start == null || end == null) return null;
+    final lightPair = coursePairFor(_ctl, item.course);
+    final darkPair = coursePairFor(_ctl, item.course, dark: true);
     return NotifyClass(
       name: courseDisplayName(course: item.course, slot: item.slot),
       location: item.slot.location,
@@ -290,10 +294,10 @@ class TimetableNotifyService {
         CourseKind.exam => '考试',
         CourseKind.standard => _widgetWeekTag(item.slot),
       },
-      barColor: coursePairFor(_ctl, item.course).bg.toARGB32(),
-      barColorDark: coursePairFor(_ctl, item.course, dark: true).bg.toARGB32(),
-      textColor: coursePairFor(_ctl, item.course).fg.toARGB32(),
-      textColorDark: coursePairFor(_ctl, item.course, dark: true).fg.toARGB32(),
+      barColor: lightPair.bg.toARGB32(),
+      barColorDark: darkPair.bg.toARGB32(),
+      textColor: lightPair.fg.toARGB32(),
+      textColorDark: darkPair.fg.toARGB32(),
       origin: _isJwxtCourse(item.course)
           ? WidgetItemOrigin.jwxt
           : WidgetItemOrigin.local,
@@ -308,22 +312,20 @@ class TimetableNotifyService {
 
   NotifyClass _widgetEvent(DateTime date, ScheduleEvent event) {
     final range = scheduleNodeRange(_ctl.periods, event.start, event.end);
+    final otherColorIdx = event.isExam ? 0 : _ctl.otherColorIndexOf(event);
     final lightPair = event.isExam
         ? CourseColorPair(
             Color(_ctl.settings.examColor),
             TimetableTheme.examText,
           )
-        : TimetableTheme.resolveCoursePair(
-            _ctl.otherColorIndexOf(event),
-            _ctl.activePalette,
-          );
+        : TimetableTheme.resolveCoursePair(otherColorIdx, _ctl.activePalette);
     final darkPair = event.isExam
         ? CourseColorPair(
             TimetableTheme.examCellBg(lightPair.bg, dark: true),
             TimetableTheme.examText,
           )
         : TimetableTheme.resolveCoursePair(
-            _ctl.otherColorIndexOf(event),
+            otherColorIdx,
             _ctl.activePalette,
             dark: true,
           );
@@ -531,6 +533,23 @@ class TimetableNotifyService {
     );
   }
 
+  Object _reminderFingerprint() {
+    final now = _clock();
+    final s = _ctl.settings;
+    return (
+      DateTime(now.year, now.month, now.day),
+      now.timeZoneOffset,
+      _ctl.scheduleContentVersion,
+      s.reminderEnabled,
+      s.reminderLeadMinutes,
+      s.showExams,
+      s.termStartDate,
+      s.maxWeeks,
+      _ctl.portalBound,
+      _ctl.hasReminderScheduleSource,
+    );
+  }
+
   /// 重排提醒并刷新小组件。数据或设置变化后会自动调用；UI 一般无需手动调。
   /// 输入未变化且上次成功时跳过重复 MethodChannel 与小组件广播；传 [force] 可强制重排。
   Future<void> reschedule({bool force = false}) async {
@@ -538,6 +557,7 @@ class TimetableNotifyService {
     if (!force && fingerprint == _lastRescheduleFingerprint) {
       return;
     }
+    final reminderFp = _reminderFingerprint();
     final generation = ++_rescheduleGeneration;
     var remindersOk = true;
     try {
@@ -560,12 +580,28 @@ class TimetableNotifyService {
         generation == _rescheduleGeneration &&
         _rescheduleFingerprint() == fingerprint) {
       _lastRescheduleFingerprint = fingerprint;
+      _lastReminderFingerprint = reminderFp;
     }
   }
 
   /// 只刷新小组件（写入最新 payload）。
+  ///
+  /// 若提醒计划此前已同步且本次仅变化了不影响提醒的小组件展示偏好，成功后同步推进
+  /// 重排指纹，避免 300ms 防抖 [reschedule] 再重复下发一次小组件与提醒。
   Future<void> refreshWidget() async {
-    await _refreshWidgetInternal();
+    final fingerprint = _rescheduleFingerprint();
+    final reminderFp = _reminderFingerprint();
+    final generation = ++_rescheduleGeneration;
+    final ok = await _refreshWidgetInternal();
+    if (ok &&
+        generation == _rescheduleGeneration &&
+        _rescheduleFingerprint() == fingerprint &&
+        _lastRescheduleFingerprint != null &&
+        _lastReminderFingerprint == reminderFp) {
+      _lastRescheduleFingerprint = fingerprint;
+      _debounce?.cancel();
+      _debounce = null;
+    }
   }
 
   Future<bool> _refreshWidgetInternal() async {

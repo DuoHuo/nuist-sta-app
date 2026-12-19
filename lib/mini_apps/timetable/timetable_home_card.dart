@@ -4,7 +4,6 @@ import '../../core/navigation/app_navigation.dart';
 import 'timetable_schedule_home_row.dart';
 import 'timetable_schedule_event_layout.dart';
 import 'timetable_controller.dart';
-import 'timetable_schedule_event.dart';
 import 'timetable_models.dart';
 import 'timetable_theme.dart';
 import 'timetable_week_layout.dart';
@@ -98,62 +97,24 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
     await _controller.refreshPortalBound();
   }
 
-  /// 今天的最后一项（课 + 首页显示的考试/其他日程，考试受 showExams 控制）是否已结束
-  /// （§13.13，产品 10/18：「最后一项」取 [TimetableController.lastVisibleItemEndToday]）。
-  /// 今天什么都没有 → 视为已结束。结束时刻当分钟仍算「结束前」（与课程「上课中」
-  /// 判定一致，待确认 HT-1）。
-  bool _todayEnded(DateTime now) {
-    final last = _controller.lastVisibleItemEndToday(now: now);
-    if (last == null) return true;
-    final end = DateTime(now.year, now.month, now.day, last.hour, last.minute);
-    // HT02：结束的那一分钟（含 :59 秒）仍算今天，下一分钟起才算结束。
-    return !now.isBefore(end.add(const Duration(minutes: 1)));
-  }
-
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: _controller,
-      builder: (context, _) {
+    return ValueListenableBuilder<TodayViewSnapshot>(
+      valueListenable: _controller.todayViewListenable,
+      builder: (context, _, _) {
         final colors = TimetableTheme.colorsOf(context);
-        final now = widget.now?.call() ?? DateTime.now();
-        // 今天的真实教学周（未钳制）；开学前（<1）不显示周次。
-        final week = _controller.actualWeek(now);
+        final snapshot = _controller.todayViewSnapshot(now: widget.now?.call());
+        final now = snapshot.computedAt;
+        final week = snapshot.actualWeek;
         final weekday = _weekdayCn[now.weekday - 1];
-        final items = _controller.todayCourses(now: now);
-        // §14.3/§14.4：今天的可见日程（考试受 showExams 控制）与课程按开始时间混排。
-        final today = DateTime(now.year, now.month, now.day);
-        final entries = mergeHomeEntries(
-          _controller,
-          items,
-          _controller.scheduleEventsOn(today),
-        );
-        // spec-next-1020 item 4：上过的不显示；截断到 homeMaxItems，无「更多」。
-        final pending = entries.where((e) => !e.isDone(now)).toList();
-        final maxItems = _controller.settings.homeMaxItems;
-        final visible = pending.take(maxItems).toList();
-        // 明天一栏的规则（开学前、学期结束、明天没课、开关）都在数据层。
-        final tomorrow = _controller.homeTomorrow(now: now);
-        final ended = _todayEnded(now);
-        // 明天的日程：只在数据层给出「明天有课 / 明天没课」时并入（开关关、开学前、
-        // 学期结束等情况沿用原规则）。
-        final tomorrowEvents =
-            tomorrow.kind == HomeTomorrowKind.courses ||
-                tomorrow.kind == HomeTomorrowKind.noClass
-            ? _controller.scheduleEventsOn(
-                DateTime(today.year, today.month, today.day + 1),
-              )
-            : const <ScheduleEvent>[];
-        // §13.13：今天最后一项结束后切换为明天的课，卡片样式与今天完全一致。
-        // 只有日程、没有课程时也切换（B 10/18：有课程或有可见日程）。
-        final hasVisibleEvents = _controller.scheduleEvents.any(
-          (e) => !e.isExam || _controller.settings.showExams,
-        );
-        final showTomorrowCard =
-            (_controller.hasCourses || hasVisibleEvents) &&
-            ended &&
-            (tomorrow.kind == HomeTomorrowKind.courses ||
-                tomorrowEvents.isNotEmpty);
+        final items = snapshot.todayCourses;
+        final today = snapshot.today;
+        final entries = snapshot.todayEntries;
+        final visible = snapshot.visibleTodayEntries;
+        final tomorrow = snapshot.tomorrow;
+        final ended = snapshot.todayEnded;
+        final hasVisibleEvents = snapshot.hasVisibleEvents;
+        final showTomorrowCard = snapshot.showTomorrowCard;
 
         final Widget header;
         final List<Widget> body;
@@ -163,13 +124,8 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
             title: tomorrow.title ?? '明天',
             subtitle: items.isEmpty ? '今天没有课' : '今天的课已上完',
           );
-          final all = mergeHomeEntries(
-            _controller,
-            tomorrow.courses,
-            tomorrowEvents,
-          );
           final tomorrowDate = DateTime(today.year, today.month, today.day + 1);
-          final list = all.take(maxItems).toList();
+          final list = snapshot.visibleTomorrowEntries;
           body = [
             Column(
               key: const Key('home_tomorrow_section'),
@@ -189,18 +145,16 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
                 : '周$weekday',
           );
           // 今天还有没结束的可见日程时照常列出（EV-1：学期外 / 没有课程的日子也显示）。
-          final allDone = entries.every((e) => e.isDone(now));
+          final allDone = snapshot.allTodayDone;
           // HT12：没有课程但有可见日程的人，走「已上完 / 明天没课」分支。
-          if (!_controller.hasCourses && !hasVisibleEvents && allDone) {
+          if (!snapshot.hasCourses && !hasVisibleEvents && allDone) {
             // 未绑定：「去登录」；已绑定不再有「立即同步」（同步只走自动同步和课表顶栏）。
             body = [
               _StatusLine(
-                text: _controller.portalBound
-                    ? '还没有课程，同步后自动显示'
-                    : '登录教务后自动显示今日课程',
+                text: snapshot.portalBound ? '还没有课程，同步后自动显示' : '登录教务后自动显示今日课程',
                 actionKey: const Key('home_card_login'),
-                actionLabel: _controller.portalBound ? null : '去登录',
-                onAction: _controller.portalBound ? null : _openLogin,
+                actionLabel: snapshot.portalBound ? null : '去登录',
+                onAction: snapshot.portalBound ? null : _openLogin,
               ),
             ];
           } else if (tomorrow.kind == HomeTomorrowKind.termEnded && allDone) {

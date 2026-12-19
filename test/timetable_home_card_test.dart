@@ -679,5 +679,56 @@ void main() {
       _c.debugSetSnapshot(const TimetableSnapshot());
       expect(_c.firstCourseTomorrow(now: DateTime(2026, 10, 12)), isNull);
     });
+
+    testWidgets('默认卡片父组件重建时同分钟复用缓存，跨分钟与跨日立即刷新状态', (tester) async {
+      var currentNow = DateTime(2026, 10, 12, 7, 50, 0);
+      TimetableController.clock = () => currentNow;
+      _load(
+        settings: TimetableSettings(
+          termStartDate: _termStart,
+          showTomorrowOnHome: false,
+        ),
+        manual: [_course('a', '测试课甲', day: 1, start: 1, end: 2)],
+      );
+
+      final cardKey = GlobalKey();
+      late StateSetter rebuildParent;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                rebuildParent = setState;
+                return TimetableHomeCard(key: cardKey);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('10 分钟后上课'), findsOneWidget);
+      final cachedSameMinute = _c.todayViewSnapshot();
+
+      // 同分钟内父组件重建：命中同一分钟缓存快照，展示不变。
+      currentNow = DateTime(2026, 10, 12, 7, 50, 45);
+      rebuildParent(() {});
+      await tester.pump();
+      expect(identical(_c.todayViewSnapshot(), cachedSameMinute), isTrue);
+      expect(find.text('10 分钟后上课'), findsOneWidget);
+
+      // 跨分钟后父组件重建（未触发 refreshTodayViewIfNeeded）：立刻刷新到上课中状态。
+      currentNow = DateTime(2026, 10, 12, 9, 30, 0);
+      rebuildParent(() {});
+      await tester.pump();
+      expect(find.text('上课中·还剩 10 分钟'), findsOneWidget);
+
+      // 跨自然日后父组件重建：立刻刷新为周二无课状态，不滞留周一旧快照。
+      currentNow = DateTime(2026, 10, 13, 8, 0, 0);
+      rebuildParent(() {});
+      await tester.pump();
+      expect(find.text('周二 · 第 7 周'), findsOneWidget);
+      expect(find.text('今天没有课'), findsOneWidget);
+    });
   });
 }

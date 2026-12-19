@@ -784,10 +784,13 @@ void main() {
       });
     }
 
-    tearDown(() {
+    tearDown(() async {
       TimetableStore.debugOnBatchRead = null;
       TimetableStore.debugReadBatchInBackground = false;
       TimetableStore.debugPrepareBatchInBackground = false;
+      TimetableStore.debugIoWorkerIdleTimeout = null;
+      TimetableStore.debugOnIoWorkerSpawnStarted = null;
+      await TimetableStore.debugShutdownIoWorker();
     });
 
     test('冷启动只触发一次批量读取且每个文件仅读一次（含后台 Isolate 与多课表隔离）', () async {
@@ -910,6 +913,215 @@ void main() {
 
       expect(await TimetableStore.readUserCourseColors(), {'j1': 0xFF445566});
       expect((await TimetableStore.readCourseColors())?.map, {'高等数学': 9});
+    });
+
+    test('常驻后台 Worker 复用同一 Isolate 且声明式 patch 单次往返落盘', () async {
+      await seedAllFiles();
+      await TimetableStore.debugShutdownIoWorker();
+      TimetableStore.debugResetIoWorkerStats();
+      TimetableStore.debugPrepareBatchInBackground = true;
+      TimetableStore.debugReadBatchInBackground = true;
+
+      await TimetableStore.mergeSettingsChanges(
+        _settings,
+        _settings.copyWith(showGridLines: false),
+      );
+      await TimetableStore.saveCourseColors(kDefaultCoursePaletteId, const {
+        '高等数学': 3,
+      });
+      await TimetableStore.saveUserCourseColors(const {'j1': 0xFF224466});
+      await ScheduleStore.saveJwxtExamsBaselinePending(true);
+      final snap = await TimetableStore.readSnapshot();
+
+      expect(
+        TimetableStore.debugIoWorkerSpawnCount,
+        1,
+        reason: '连续后台读写应复用单一常驻 Worker，而非反复创建短命 Isolate',
+      );
+      expect(
+        TimetableStore.debugIoWorkerRequestCount,
+        5,
+        reason: '4 次声明式 patch 与 1 次读取各只需 1 次后台往返',
+      );
+      expect(snap?.courses.single.name, '高等数学');
+      expect((await TimetableStore.readSettings()).showGridLines, isFalse);
+      expect((await TimetableStore.readCourseColors())?.map, {'高等数学': 3});
+      expect(await TimetableStore.readUserCourseColors(), {'j1': 0xFF224466});
+      final eventsRaw = jsonDecode(
+        File('${tmp.path}/schedule_events.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      expect(ScheduleStore.parseJwxtExamsBaselinePending(eventsRaw), isTrue);
+    });
+
+    test('并发后台多键写入与写后即读保持串行一致且不丢键', () async {
+      await seedAllFiles();
+      TimetableStore.debugPrepareBatchInBackground = true;
+      TimetableStore.debugReadBatchInBackground = true;
+
+      final w1 = TimetableStore.mergeSettingsChanges(
+        _settings,
+        _settings.copyWith(showGridLines: false),
+      );
+      final w2 = TimetableStore.mergeSettingsChanges(
+        _settings,
+        _settings.copyWith(showTeacher: true),
+      );
+      final w3 = TimetableStore.saveCourseColors(
+        kDefaultCoursePaletteId,
+        const {'高等数学': 7},
+      );
+      final w4 = TimetableStore.saveUserCourseColors(const {'j1': 0xFF778899});
+      final w5 = TimetableStore.pushRecentCustomColor(0xFF123456);
+      final w6 = TimetableStore.pushRecentCustomColor(0xFF654321);
+
+      // 不等待写入完成直接读取：读路径应排空在途写队列，读到完整一致的新值。
+      final readSettings = TimetableStore.readSettings();
+      final readRaw = TimetableStore.readRawSettings();
+      final readColors = TimetableStore.readCourseColors();
+      final readUser = TimetableStore.readUserCourseColors();
+      final readRecent = TimetableStore.readRecentCustomColors();
+
+      await Future.wait([w1, w2, w3, w4, w5, w6]);
+
+      final settings = await readSettings;
+      final raw = await readRaw;
+      expect(settings.showGridLines, isFalse);
+      expect(settings.showTeacher, isTrue);
+      expect(raw['showGridLines'], isFalse);
+      expect(raw['showTeacher'], isTrue);
+      expect((await readColors)?.map, {'高等数学': 7});
+      expect(await readUser, {'j1': 0xFF778899});
+      expect(await readRecent, [0xFF654321, 0xFF123456]);
+    });
+
+    test('常驻 Worker 空闲休眠后可按需重启，无存储测试环境仍安全退化', () async {
+      await seedAllFiles();
+      await TimetableStore.debugShutdownIoWorker();
+      TimetableStore.debugResetIoWorkerStats();
+      TimetableStore.debugIoWorkerIdleTimeout = const Duration(
+        milliseconds: 40,
+      );
+      TimetableStore.debugPrepareBatchInBackground = true;
+      TimetableStore.debugReadBatchInBackground = true;
+
+      await TimetableStore.mergeSettingsChanges(
+        _settings,
+        _settings.copyWith(showGridLines: false),
+      );
+      expect(TimetableStore.debugIoWorkerSpawnCount, 1);
+
+      // 等待超过空闲休眠窗口后再次访问：应自动重新拉起 Worker 并正确读取。
+      await Future<void>.delayed(const Duration(milliseconds: 140));
+      final reread = await TimetableStore.readSettings();
+      expect(reread.showGridLines, isFalse);
+      expect(TimetableStore.debugIoWorkerSpawnCount, 2);
+
+      // 切回无平台存储（debugDirectory == null）的测试退化模式：全部写入静默降级不抛错。
+      final savedDir = TimetableStore.debugDirectory;
+      TimetableStore.debugDirectory = null;
+      try {
+        await TimetableStore.patchNamedJsonFile(
+          'settings.json',
+          setValues: const {'showGridLines': true},
+        );
+        await TimetableStore.pushRecentCustomColor(0xFFABCDEF);
+        await TimetableStore.mergeSettingsChanges(
+          _settings,
+          _settings.copyWith(showTeacher: true),
+        );
+      } finally {
+        TimetableStore.debugDirectory = savedDir;
+      }
+    });
+
+    test('常驻 Worker 冷启动期间并发 shutdown 不永久挂起且后续请求自动重启', () async {
+      await seedAllFiles();
+      await TimetableStore.debugShutdownIoWorker();
+      TimetableStore.debugResetIoWorkerStats();
+      TimetableStore.debugPrepareBatchInBackground = true;
+      TimetableStore.debugReadBatchInBackground = true;
+
+      Future<void>? shutdownFuture;
+      TimetableStore.debugOnIoWorkerSpawnStarted = () {
+        TimetableStore.debugOnIoWorkerSpawnStarted = null;
+        shutdownFuture = TimetableStore.debugShutdownIoWorker();
+      };
+
+      final writeFuture = TimetableStore.mergeSettingsChanges(
+        _settings,
+        _settings.copyWith(showGridLines: false),
+      );
+      final readFuture = TimetableStore.readSnapshot();
+
+      await Future.wait([writeFuture, readFuture])
+          .timeout(const Duration(seconds: 10));
+      expect(shutdownFuture, isNotNull);
+      await shutdownFuture!.timeout(const Duration(seconds: 10));
+
+      final reread = await TimetableStore.readSettings();
+      expect(reread.showGridLines, isFalse);
+      await TimetableStore.mergeSettingsChanges(
+        reread,
+        reread.copyWith(showTeacher: true),
+      );
+      expect((await TimetableStore.readSettings()).showTeacher, isTrue);
+      expect(
+        TimetableStore.debugIoWorkerSpawnCount,
+        greaterThanOrEqualTo(2),
+        reason: 'shutdown 后后续请求应自动拉起新 Worker',
+      );
+    });
+
+    test('常驻 Worker 异常退出或世代失效不卡死写队列，后续读写自动恢复', () async {
+      await seedAllFiles();
+      await TimetableStore.debugShutdownIoWorker();
+      TimetableStore.debugResetIoWorkerStats();
+      TimetableStore.debugPrepareBatchInBackground = true;
+      TimetableStore.debugReadBatchInBackground = true;
+
+      // 1. 冷启动握手前触发异常退出：递增 generation 拦截过期端口装入，不卡死写队列。
+      TimetableStore.debugOnIoWorkerSpawnStarted = () {
+        TimetableStore.debugOnIoWorkerSpawnStarted = null;
+        TimetableStore.debugSimulateIoWorkerUnexpectedExit();
+      };
+      await expectLater(
+        TimetableStore.mergeSettingsChanges(
+          _settings,
+          _settings.copyWith(showGridLines: false),
+        ).timeout(const Duration(seconds: 10)),
+        throwsA(isA<TimetablePersistenceException>()),
+      );
+
+      // 写队列未被阻塞：后续写入自动重启新 Worker 并落盘成功。
+      await TimetableStore.mergeSettingsChanges(
+        _settings,
+        _settings.copyWith(showGridLines: false),
+      ).timeout(const Duration(seconds: 10));
+      final afterFirstRecovery = await TimetableStore.readSettings();
+      expect(afterFirstRecovery.showGridLines, isFalse);
+
+      // 2. 运行期在途请求遇异常退出：全部在途 Future 正常结束，随后自动恢复。
+      final inFlight = <Future<void>>[
+        for (var i = 0; i < 4; i++)
+          TimetableStore.mergeSettingsChanges(
+            afterFirstRecovery,
+            afterFirstRecovery.copyWith(reminderLeadMinutes: 10 + i),
+          ).catchError((Object error) {
+            expect(error, isA<TimetablePersistenceException>());
+          }),
+      ];
+      await Future<void>.delayed(Duration.zero);
+      TimetableStore.debugSimulateIoWorkerUnexpectedExit();
+      await Future.wait(inFlight).timeout(const Duration(seconds: 10));
+
+      final beforeFinal = await TimetableStore.readSettings();
+      await TimetableStore.mergeSettingsChanges(
+        beforeFinal,
+        beforeFinal.copyWith(showTeacher: true),
+      ).timeout(const Duration(seconds: 10));
+      final finalSettings = await TimetableStore.readSettings();
+      expect(finalSettings.showTeacher, isTrue);
+      expect(TimetableStore.debugIoWorkerSpawnCount, greaterThanOrEqualTo(3));
     });
   });
 
