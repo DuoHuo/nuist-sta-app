@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../../core/auth/campus_transport.dart';
 import '../../core/auth/portal_identity.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/auth/service_auth_spec.dart';
@@ -10,7 +12,7 @@ import '../../core/auth/session_executor.dart';
 import '../../core/config/campus_config.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/http_diagnostics.dart';
-import '../../core/network/vpn_dio.dart';
+import '../../core/network/direct_dio.dart';
 import 'library_models.dart';
 
 /// 公开馆藏使用独立客户端，读者接口复用统一门户会话。
@@ -18,10 +20,15 @@ class LibraryApi {
   LibraryApi({
     Dio? catalogue,
     Dio? coverImages,
+    Dio? campusCoverImages,
+    Dio? publicCoverImages,
     this._portal,
     SessionExecutor? executor,
-  }) : _catalogue = catalogue ?? _publicClient,
-       _coverImages = coverImages ?? _coverClient,
+  }) : _catalogue = catalogue ?? _publicTransport.dio,
+       _campusCoverImages =
+           campusCoverImages ?? coverImages ?? _publicTransport.dio,
+       _publicCoverImages =
+           publicCoverImages ?? coverImages ?? _publicCoverClient,
        _suppliedExecutor = executor {
     installHttpDiagnostics(_catalogue);
   }
@@ -30,22 +37,17 @@ class LibraryApi {
   static const _opac = '/meta-local/opac';
   static const _pageSize = 20;
   static const _maxCoverBytes = 2 * 1024 * 1024;
-  static final _publicClient = vpnDio(
+  static final _publicTransport = CampusTransport.stateless(
     options: BaseOptions(
       connectTimeout: const Duration(seconds: 12),
       receiveTimeout: const Duration(seconds: 15),
       sendTimeout: const Duration(seconds: 12),
       followRedirects: false,
+      extra: const {'followRedirects': false},
     ),
   );
-  // 独立于馆藏和门户的客户端，仅读取静态封面。
-  static final _coverClient = vpnDio(
-    options: BaseOptions(
-      connectTimeout: const Duration(seconds: 5),
-      receiveTimeout: const Duration(seconds: 5),
-      followRedirects: false,
-    ),
-  );
+  // 独立于馆藏和校园 VPN 的公网直连客户端，仅读取第三方静态封面。
+  static final _publicCoverClient = createPublicCoverDio();
   static final _dangdangImageHost = RegExp(r'^img3m[0-9]\.ddimg\.cn$');
   static const _headers = {
     'Accept': 'application/json',
@@ -54,7 +56,16 @@ class LibraryApi {
   };
 
   final Dio _catalogue;
-  final Dio _coverImages;
+  final Dio _campusCoverImages;
+  final Dio _publicCoverImages;
+
+  /// 公开馆藏客户端，仅供测试验证传输拦截器与重定向策略。
+  @visibleForTesting
+  Dio get debugCatalogueDio => _catalogue;
+
+  /// 按封面地址解析实际使用的客户端，仅供测试验证校内与公网封面分流。
+  @visibleForTesting
+  Dio debugCoverDioFor(Uri uri) => _coverClientFor(uri);
   final PortalSession? _portal;
   final SessionExecutor? _suppliedExecutor;
   SessionExecutor get _executor =>
@@ -93,6 +104,8 @@ class LibraryApi {
         headers: _headers,
         contentType: Headers.jsonContentType,
         responseType: ResponseType.plain,
+        followRedirects: false,
+        extra: const {'followRedirects': false},
       ),
       cancelToken: cancelToken,
     );
@@ -128,6 +141,8 @@ class LibraryApi {
           headers: _headers,
           contentType: Headers.jsonContentType,
           responseType: ResponseType.plain,
+          followRedirects: false,
+          extra: const {'followRedirects': false},
         ),
         cancelToken: cancelToken,
       );
@@ -200,7 +215,12 @@ class LibraryApi {
         host: CampusHosts.library,
         pathSegments: ['meta-local', 'opac', 'bibs', id, section],
       ),
-      options: Options(headers: _headers, responseType: ResponseType.plain),
+      options: Options(
+        headers: _headers,
+        responseType: ResponseType.plain,
+        followRedirects: false,
+        extra: const {'followRedirects': false},
+      ),
       cancelToken: cancelToken,
     );
     return libraryResponseData(response.data);
@@ -230,12 +250,17 @@ class LibraryApi {
     return source.replace(scheme: 'https').removeFragment();
   }
 
+  Dio _coverClientFor(Uri uri) =>
+      uri.host == CampusHosts.library ? _campusCoverImages : _publicCoverImages;
+
   Future<Uint8List?> _downloadCover(Uri uri, CancelToken token) async {
-    final result = await _coverImages.getUri<ResponseBody>(
+    final result = await _coverClientFor(uri).getUri<ResponseBody>(
       uri,
       options: Options(
+        receiveTimeout: const Duration(seconds: 5),
         responseType: ResponseType.stream,
         followRedirects: false,
+        extra: const {'followRedirects': false},
       ),
       cancelToken: token,
     );

@@ -5,7 +5,12 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/auth/campus_transport.dart';
+import 'package:nuist_sta_app/core/auth/portal_cookie_manager.dart';
 import 'package:nuist_sta_app/core/config/campus_config.dart';
+import 'package:nuist_sta_app/core/logging/http_diagnostics.dart';
+import 'package:nuist_sta_app/core/network/shared_http_pool.dart';
+import 'package:nuist_sta_app/core/network/vpn_http_adapter.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/library/library_api.dart';
@@ -858,4 +863,181 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  test('默认 LibraryApi 公开馆藏与校内封面走无状态校园传输，第三方封面走公网直连池', () {
+    final api = LibraryApi();
+    final catalogue = api.debugCatalogueDio;
+    expect(
+      catalogue.interceptors.any((i) => i is VpnPreparationInterceptor),
+      isTrue,
+    );
+    expect(catalogue.interceptors.any((i) => i is AiaTrustInterceptor), isTrue);
+    expect(
+      catalogue.interceptors.any((i) => i is PortalCookieManager),
+      isFalse,
+    );
+    final catalogueAdapter = unwrapHttpDiagnostics(catalogue.httpClientAdapter);
+    expect(catalogueAdapter, isA<VpnHttpClientAdapter>());
+    expect(
+      (catalogueAdapter as VpnHttpClientAdapter).pool,
+      same(CoreHttpPools.campusVpnTrusted),
+    );
+
+    final campusCover = api.debugCoverDioFor(
+      Uri.https(CampusHosts.library, '/meta-local/opac/bibs/1/cover.png'),
+    );
+    expect(campusCover, same(catalogue));
+
+    final hwlspCover = api.debugCoverDioFor(
+      Uri.https('img.hwlsp.cn', '/cover.jpg'),
+    );
+    final ddimgCover = api.debugCoverDioFor(
+      Uri.https('img3m0.ddimg.cn', '/cover.jpg'),
+    );
+    expect(hwlspCover, same(ddimgCover));
+    expect(hwlspCover, isNot(same(catalogue)));
+    expect(
+      hwlspCover.interceptors.any((i) => i is VpnPreparationInterceptor),
+      isFalse,
+    );
+    final publicAdapter = unwrapHttpDiagnostics(hwlspCover.httpClientAdapter);
+    expect(publicAdapter, isA<SharedHttpClientAdapter>());
+    expect(
+      (publicAdapter as SharedHttpClientAdapter).pool,
+      same(CoreHttpPools.directPublic),
+    );
+  });
+
+  test(
+    'LibraryApi 接入 CampusTransport.stateless 后不跟随 302 且封面按宿主分流并保留降级',
+    () async {
+      var redirectHits = 0;
+      final rawCatalogue =
+          Dio(
+              BaseOptions(
+                followRedirects: false,
+                extra: const {'followRedirects': false},
+              ),
+            )
+            ..httpClientAdapter = _RedirectOrDataAdapter((options) {
+              if (options.uri.path == '/meta-local/opac/search/') {
+                redirectHits++;
+                return ResponseBody.fromString(
+                  '',
+                  302,
+                  headers: {
+                    'location': ['https://example.invalid/redirected'],
+                  },
+                );
+              }
+              if (options.uri.path == '/meta-local/opac/search/extend3') {
+                return ResponseBody.fromString(
+                  jsonEncode({
+                    'code': 0,
+                    'data': {
+                      'mock-book': [
+                        {
+                          'imageUrl':
+                              'https://${CampusHosts.library}/campus-302.jpg',
+                        },
+                        {'imageUrl': 'https://img3m0.ddimg.cn/missing.jpg'},
+                        {'imageUrl': 'https://img.hwlsp.cn/ok.jpg'},
+                      ],
+                    },
+                  }),
+                  200,
+                  headers: {
+                    Headers.contentTypeHeader: [Headers.jsonContentType],
+                  },
+                );
+              }
+              throw StateError('意外路径: ${options.uri}');
+            });
+      final statelessCatalogue = CampusTransport.stateless(dio: rawCatalogue);
+      addTearDown(() => statelessCatalogue.close(force: true));
+
+      final campusHits = <Uri>[];
+      final campusCoverDio = Dio()
+        ..httpClientAdapter = _RedirectOrDataAdapter((options) {
+          campusHits.add(options.uri);
+          return ResponseBody.fromString(
+            '',
+            302,
+            headers: {
+              'location': ['https://example.invalid/cover-hop'],
+            },
+          );
+        });
+      final statelessCampusCover = CampusTransport.stateless(
+        dio: campusCoverDio,
+      );
+      addTearDown(() => statelessCampusCover.close(force: true));
+
+      final publicHits = <Uri>[];
+      final publicCoverDio = Dio()
+        ..httpClientAdapter = _RedirectOrDataAdapter((options) {
+          publicHits.add(options.uri);
+          if (options.uri.path.endsWith('missing.jpg')) {
+            return ResponseBody.fromString('not found', 404);
+          }
+          return ResponseBody.fromBytes(
+            _fakeCover,
+            200,
+            headers: {
+              Headers.contentTypeHeader: ['image/png'],
+            },
+          );
+        });
+      addTearDown(() => publicCoverDio.close(force: true));
+
+      final api = LibraryApi(
+        catalogue: statelessCatalogue.dio,
+        campusCoverImages: statelessCampusCover.dio,
+        publicCoverImages: publicCoverDio,
+      );
+
+      // 1. 公开馆藏 302 不被自动跟随且抛出 DioException。
+      await expectLater(
+        api.search('算法', LibrarySearchField.title, 1),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.response?.statusCode,
+            'statusCode',
+            302,
+          ),
+        ),
+      );
+      expect(redirectHits, 1);
+
+      // 2. 校内封面 302 不跟随并抛 DioException 触发降级，继续尝试第三方公网封面通道。
+      final cover = await api.fetchCover('mock-book', const [
+        '978-7-03-022595-5',
+      ], CancelToken());
+      expect(cover, _fakeCover);
+      expect(campusHits.map((u) => u.host).toList(), [
+        CampusHosts.library,
+      ], reason: '校内封面 302 仅发 1 次请求，不跟随跳转');
+      expect(publicHits.map((u) => u.host).toList(), [
+        'img3m0.ddimg.cn',
+        'img.hwlsp.cn',
+      ], reason: '第三方封面走公网直连客户端并保留失败降级');
+    },
+  );
+}
+
+class _RedirectOrDataAdapter implements HttpClientAdapter {
+  _RedirectOrDataAdapter(this.respond);
+  final ResponseBody Function(RequestOptions) respond;
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    await requestStream?.drain<void>();
+    return respond(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
 }

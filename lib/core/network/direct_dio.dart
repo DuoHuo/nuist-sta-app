@@ -52,3 +52,22 @@ Dio createShuttleDio() => Dio(
     receiveTimeout: const Duration(seconds: 12),
   ),
 )..httpClientAdapter = CoreHttpPools.directPublic.acquire();
+
+/// 图书公网封面直连出口，复用公网直连连接池，不经校园 VPN 或门户 Cookie。
+Dio createPublicCoverDio() {
+  final dio = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 5),
+      receiveTimeout: const Duration(seconds: 5),
+      followRedirects: false,
+    ),
+  )..httpClientAdapter = CoreHttpPools.directPublic.acquire();
+  if (kDebugMode) {
+    dio.interceptors.insert(
+      0,
+      const DebugCampusInterceptor(DebugModule.library),
+    );
+  }
+  installHttpDiagnostics(dio);
+  return dio;
+}
