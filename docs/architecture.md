@@ -161,7 +161,7 @@ Debug 包首次启动时，可切换的业务默认使用固定的 HTTPS 调试�
 
 - 客户端沿用系统时间。调试服务返回的日期仅作为业务数据，教务当前学期在服务端单独选择。
 - 启动时只要有一个门户模块使用 Mock，就按服务端绑定状态写入或删除本地 Passkey。合成账号使用测试学号，不含有效私钥。PU 选择 Mock 时写入本地 PU 会话。登录态会覆盖原值，切换来源不会还原。混合模式下各门户模块使用同一身份，访问真实服务需要有效登录态。
-- 所有业务 HTTP 请求从核心层发出。门户接口在建立会话前选择来源，公开校园请求走 `vpnDio`，图书馆借阅经 `PortalSession` 使用同一校园传输。PU 与小公交使用 `direct_dio.dart` 中各自的工厂。首页公告等自有服务使用 `createOwnedApiDio`。校园地图沿用原有调试限制，体测、学习通保留原 WebView。
+- 所有业务 HTTP 请求从核心层发出。门户接口在建立会话前选择来源，公开校园请求走 `CampusTransport.stateless`（底层基于 `vpnDio`），图书馆借阅经 `PortalSession`（`CampusTransport.authenticated`）使用同一校园传输；PU、小公交与第三方图书封面使用 `direct_dio.dart` 中各自的公网直连工厂。首页公告等自有服务使用 `createOwnedApiDio`。校园地图沿用原有调试限制，体测、学习通保留原 WebView。
 - 模拟请求只转交必要的查询参数，调试服务按原解析器所需的 JSON 或 HTML 返回。真实与模拟共用缓存目录、键名、刷新节流和课表联动。切换来源后可能先看到上一来源的数据，成功刷新后再更新。模拟请求不携带真实账号凭据。测试通知仅由本机手动触发。
 
 ## 自有服务与隐私同意
@@ -178,27 +178,47 @@ Debug 包首次启动时，可切换的业务默认使用固定的 HTTPS 调试�
 
 应用版本、包名和渠道（`APP_CHANNEL`，本地默认为 `dev`）在三种状态下都会发送，用于公告按 `versionCode` 筛选。具体说明见 [隐私说明](../PRIVACY.md)。
 
-## 校园 VPN
+## 校园 VPN 与连接池
 
-访问校内接口统一用 `lib/core/network/vpn_dio.dart` 的 `vpnDio()`（或通过门户模块的 `CampusTransport`），不要自己管理隧道或改全局 Dio：
+访问校内接口优先使用 `lib/core/auth/campus_transport.dart` 的 `CampusTransport.stateless()`（无门户 Cookie，自动装配 70 秒 `VpnPreparationInterceptor` 与 `AiaTrustInterceptor` 证书补链）或经 `PortalSession` 使用 `CampusTransport.authenticated()`；仅底层或特殊场景直接使用 `lib/core/network/vpn_dio.dart` 的 `vpnDio()`，不要自己管理隧道或改全局 Dio：
 
 ```dart
-final client = vpnDio(
+final transport = CampusTransport.stateless(
   options: BaseOptions(
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 20),
   ),
 );
 try {
-  final response = await client.get<Map<String, dynamic>>(url);
+  final response = await transport.get(Uri.parse(url));
 } finally {
-  client.close(force: true);
+  transport.close(force: true);
 }
 ```
 
-当前未启用全局校内直连探测，默认走 VPN；单次请求也可在 `Options.extra` 里设 `forceVpnKey: true`。自己创建的 `vpnDio` 用完要 `close()`，外部注入的不要在内部关闭。
+`vpnDio()` 区分短时传输建连超时（`BaseOptions.connectTimeout`）与隧道冷启动/恢复准备超时（`preparationTimeout`，默认 70 秒），避免短 `connectTimeout` 提前截断 VPN 启动。自己创建的 `CampusTransport` / `vpnDio` 用完要 `close()`，外部注入的不要在内部关闭。
 
-底层由 `VpnGateway`（`vpn_gateway.dart`）维护连接状态机（`VpnDisconnected` / `VpnConnecting` / `VpnReady` / `VpnDraining`），`app.dart` 监听网络切换（400ms 防抖）和前后台切换自动探活恢复。首次真正发起 VPN 请求时才加载 Rust 动态库并用本机 Passkey 认证，因此前提是已绑定统一门户；VPN 失败不会自动降级为直连，也不会重放请求体。
+### 传输连接池隔离（`CoreHttpPools`）
+
+`lib/core/network/shared_http_pool.dart` 的 `CoreHttpPools` 按信任域与安全边界维护五个进程级底层连接池，只共享 TCP/TLS 连接池，各业务仍保留独立的 `Dio`、拦截器、CookieJar、超时与关闭生命周期（关闭单个客户端仅释放自身句柄，不误杀同池其他业务）：
+
+- `ownedApi`：社团自有服务（天气/公告/更新/贡献者/头像/课表分享），系统根证书，无门户 Cookie；
+- `directPublic`：直连公网外部出口（PU/小公交/第三方图书封面），系统根证书，与自有服务及校园 VPN 隔离；
+- `campusBootstrap`：CAS 与 VPN 控制器直连引导出口，共用 `AiaTrust.shared` 证书上下文；
+- `campusVpnDefault`：默认 `vpnDio()` 校园通道（系统默认根证书）；
+- `campusVpnTrusted`：`CampusTransport` 校园通道（共用 `AiaTrust.shared` 证书上下文）。
+
+### 校内直连探测与无感重放
+
+全局已启用 `CampusNetworkProbe`（`lib/core/network/campus_network_probe.dart`）校内直连探测：
+
+- 通过 150ms HTTP 探针识别校园网（仅移动数据 0ms 短路为校外，同一网络世代内缓存 60 秒并单飞合流）；确认在校时校验门户绑定后直连，校外或未知时走 VPN。
+- `app.dart` 监听网络切换与前后台切换：切网或回前台时立即递增网络世代、作废探针缓存并关闭旧直连连接池，经 400ms 防抖驱动 `VpnGateway.networkChanged()` 自动探活或恢复；切回校内且无活跃在途 VPN 请求时由 `VpnGateway.stopForDirect()` 主动释放空闲隧道。
+- `VpnIdempotentRetryInterceptor` 默认对未显式标 `idempotent: false` 且非流式请求重放一次（支持 `FormData.clone()`）。`CampusTransport.get()` / `PortalHttp.get()` 默认 `idempotent: true`，而一次性 CAS/子系统票据落地、`CampusTransport.options()`、`PortalHttp.options()` 及 `post()` 均保守默认 `idempotent: false`。
+- 直连传输失败时立即作废探针缓存、按代次摘除旧直连池并自动切 VPN 重放；非强制 VPN 传输失败时先作废旧隧道，重放前按最新探针选路决定直接走校内直连还是重建新隧道（切回校内时不二次拉起隧道）。
+- 客户端级 `forceVpn: true` 或单次请求 `Options(extra: {forceVpnKey: true})` 在准备、预补链、传输与重放阶段均强制走 VPN，绝不降级直连。
+
+底层由 `VpnGateway`（`vpn_gateway.dart`）维护连接状态机（`VpnDisconnected` / `VpnConnecting` / `VpnReady` / `VpnDraining`）。首次真正需要隧道时才加载 Rust 动态库并用本机 Passkey 认证，因此前提是已绑定统一门户。
 
 Rust 引擎每次建立隧道时在 `127.0.0.1` 随机端口开一个本机代理，同一端口按首字节区分协议：`0x05` 走 SOCKS5（无认证、仅 CONNECT，支持域名和 IPv4，域名经隧道内 DNS 解析），其余按 HTTP CONNECT。代理不设口令，完全信任本机。隧道内最多同时 128 条目标连接，名额用尽时按各自协议答复（HTTP 503 / SOCKS5 REP 0x01）；尚未发出请求的握手连接另限 32 条、5 秒超时。
 
@@ -206,11 +226,12 @@ Rust 引擎每次建立隧道时在 `127.0.0.1` 随机端口开一个本机代�
 
 WebView 不经过 Dio，要走 VPN 需由 `lib/core/network/campus_web_vpn.dart` 的 `CampusWebVpn` 把 Android WebView 代理（`ProxyController`，由 `WebProxyPlugin.kt` 桥接）指向上述本机 SOCKS5 端口。该代理对整个进程生效，因此按栈顶为准：
 
-- 每个 WebView 页面打开时 `register`，加载前 `await prepare()`，销毁时 `release()`。栈顶页面要求走 VPN 时下发代理，否则清除，出栈后恢复下层页面的设置。
-- 不走 VPN 的页面也必须登记，否则会沿用下层页面的代理。门户绑定页固定直连：VPN 认证依赖门户绑定，绑定页走 VPN 会互相卡死。
-- 当前登记：H5 小程序按 `useCampusVpn`，公告详情的 WebView 兜底走 VPN，公告外链页和门户绑定页直连；校园地图三维模型页只访问本机回环代理，不登记。
+- 每个 WebView 页面打开时 `register`，加载前 `await prepare()`，销毁时 `release()`。栈顶页面要求访问校内资源（`useCampusVpn: true`）时，先由 `CampusNetworkProbe` 探测网络：确认在校且已绑定统一门户时清除代理走校内直连，并调用 `VpnGateway.stopForDirect()` 释放不再需要的空闲隧道；校外或未知时拉起隧道并下发本机 SOCKS5 代理。出栈后按新栈顶重新同步代理设置。
+- 订阅 `CampusNetworkProbe.onEpochChanged` 实现切网/回前台双向切换：离校切至校外时自动重新拉起隧道并下发 SOCKS5 代理，回到校内时校验绑定后切回直连并释放空闲隧道。
+- 不走校园通道的页面也必须登记，否则会沿用下层页面的代理。门户绑定页固定直连：VPN 认证依赖门户绑定，绑定页走 VPN 会互相卡死。
+- 当前登记：H5 小程序按 `useCampusVpn`，公告详情的 WebView 兜底走校园通道，公告外链页和门户绑定页直连；校园地图三维模型页只访问本机回环代理，不登记。
 - 代理设置在单条队列中串行执行；隧道重建后端口变化会自动重新下发。前台的可恢复失效（引擎退出、探活失败、网络恢复、回到前台）由协调器以遵守后台退避的方式重连；断网和解绑等主动停止不重连，页面显示错误页和「重试」。
-- 走 VPN 时页面内全部请求（含第三方资源）都经隧道发出；隧道失效期间保留旧代理设置，请求直接失败，不会悄悄改走直连。直连页出栈恢复下层 VPN 页时若隧道已失效，前台自动重连，处于后台或此前主动停止时显示错误页；VPN 页不在栈顶时调用 `prepare()` 会报错而不是按直连加载。
+- 走 VPN 时页面内全部请求（含第三方资源）都经隧道发出；非校内环境下隧道失效期间保留旧代理设置，请求直接失败，不会悄悄改走直连。直连页出栈恢复下层校园页时若仍需隧道且已失效，前台自动重连，处于后台或此前主动停止时显示错误页；校园页不在栈顶时调用 `prepare()` 会报错而不是按直连加载。
 - 上层直连页位于栈顶期间，下层未销毁的 VPN 页的后台请求会临时走直连（Android 进程级代理的固有限制）。系统 WebView 不支持代理覆盖时显示错误页；iOS 尚未实现原生桥接，同样按不支持处理。
 
 ## 日志与诊断
