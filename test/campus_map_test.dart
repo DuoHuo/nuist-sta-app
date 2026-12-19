@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -355,16 +356,218 @@ void main() {
         ),
       ),
     );
+    Future<void> drain() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+      }
+      await tester.pump();
+    }
+
     map.onStyleLoadedCallback!();
-    await tester.pumpAndSettle();
+    await drain();
     expect(bridge.sources, contains('campus-floor'));
 
     await tester.pumpWidget(
       MaterialApp(home: CampusMapNative(configuration: floorCanvas(null))),
     );
-    await tester.pumpAndSettle();
+    await drain();
     expect(bridge.sources, isNot(contains('campus-floor')));
     expect(bridge.layers.where((l) => l.contains('floor')), isEmpty);
+  });
+
+  testWidgets('3D 建筑复用单一 campus-buildings 数据源，places 高度更新同步生效且卸载先删图层', (
+    tester,
+  ) async {
+    final origFactory = MapLibrePlatform.createInstance;
+    MapLibrePlatform.createInstance = _FakeMapLibrePlatform.new;
+    late _TrackingBridge bridge;
+    CampusMapNative.debugBridgeOverride = (_) => bridge = _TrackingBridge();
+    addTearDown(() {
+      MapLibrePlatform.createInstance = origFactory;
+      CampusMapNative.debugBridgeOverride = null;
+    });
+
+    final rawBuildings = <String, dynamic>{
+      'type': 'FeatureCollection',
+      'features': [
+        {
+          'type': 'Feature',
+          'geometry': {
+            'type': 'Polygon',
+            'coordinates': [
+              [
+                [118.7, 32.2],
+                [118.701, 32.2],
+                [118.701, 32.201],
+                [118.7, 32.2],
+              ],
+            ],
+          },
+          'properties': {'building_id': 'b1', 'name': '明德楼'},
+        },
+      ],
+    };
+
+    const twoFloors = [
+      CampusFloor(id: 'f1', label: '1F', number: 1, levelIndex: 0),
+      CampusFloor(id: 'f2', label: '2F', number: 2, levelIndex: 1),
+    ];
+    const fiveFloors = [
+      ...twoFloors,
+      CampusFloor(id: 'f3', label: '3F', number: 3, levelIndex: 2),
+      CampusFloor(id: 'f4', label: '4F', number: 4, levelIndex: 3),
+      CampusFloor(id: 'f5', label: '5F', number: 5, levelIndex: 4),
+    ];
+
+    CampusMapCanvas buildCanvas({
+      required CampusMapLayer layer,
+      required List<CampusPlace> places,
+      Map<String, dynamic>? buildings,
+    }) => CampusMapCanvas(
+      styleUrl: '{"version":8,"sources":{},"layers":[]}',
+      selectedPlace: null,
+      floor: null,
+      selectedRoom: null,
+      onPlaceSelected: (_) {},
+      onRoomSelected: (_) {},
+      mapLayer: layer,
+      places: places,
+      buildingGeoJson: buildings,
+    );
+
+    final placesV1 = const [
+      CampusPlace(id: 'b1', name: '明德楼', floors: twoFloors),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CampusMapNative(
+          configuration: buildCanvas(
+            layer: CampusMapLayer.standard,
+            places: placesV1,
+            buildings: rawBuildings,
+          ),
+        ),
+      ),
+    );
+    final map = tester.widget<MapLibreMap>(find.byType(MapLibreMap));
+    map.onMapCreated!(
+      MapLibreMapController(
+        maplibrePlatform: MapLibrePlatform.createInstance(),
+        annotationOrder: const [],
+        annotationConsumeTapEvents: const [],
+        initialCameraPosition: const CameraPosition(
+          target: LatLng(32.2, 118.7),
+          zoom: 17,
+        ),
+      ),
+    );
+    Future<void> drain() async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+      }
+      await tester.pump();
+    }
+
+    map.onStyleLoadedCallback!();
+    await drain();
+
+    expect(bridge.sources, contains('campus-buildings'));
+    expect(bridge.sources, isNot(contains('campus-city3d')));
+    expect(bridge.sourceAdds['campus-buildings'], 1);
+    expect(
+      (bridge.sourceData['campus-buildings']!['features'] as List)
+          .single['properties']['height_m'],
+      2 * kDisplayFloorHeightM,
+    );
+
+    // 切换到 3D 城市：直接复用 campus-buildings，不创建第二份 source，也不重复序列化 GeoJSON
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CampusMapNative(
+          configuration: buildCanvas(
+            layer: CampusMapLayer.city3d,
+            places: placesV1,
+            buildings: rawBuildings,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.sources, isNot(contains('campus-city3d')));
+    expect(bridge.layers, contains('campus-city3d-volume'));
+    expect(bridge.extrusionSources['campus-city3d-volume'], 'campus-buildings');
+    expect(bridge.sourceAdds['campus-buildings'], 1);
+    expect(bridge.sourceUpdates['campus-buildings'] ?? 0, 0);
+
+    // places 新增无关 POI（各楼高度未变）：不重建也不重发 campus-buildings GeoJSON
+    final placesWithPoi = [
+      ...placesV1,
+      const CampusPlace(id: 'poi-1', name: '饮水机', poiId: 7),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CampusMapNative(
+          configuration: buildCanvas(
+            layer: CampusMapLayer.city3d,
+            places: placesWithPoi,
+            buildings: rawBuildings,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.sourceUpdates['campus-buildings'] ?? 0, 0);
+
+    // places 更新 b1 楼层数：原地 setGeoJsonSource 同步最新 height_m
+    final placesV2 = const [
+      CampusPlace(id: 'b1', name: '明德楼', floors: fiveFloors),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CampusMapNative(
+          configuration: buildCanvas(
+            layer: CampusMapLayer.city3d,
+            places: placesV2,
+            buildings: rawBuildings,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.sourceUpdates['campus-buildings'], 1);
+    expect(
+      (bridge.sourceData['campus-buildings']!['features'] as List)
+          .single['properties']['height_m'],
+      5 * kDisplayFloorHeightM,
+    );
+
+    // buildingGeoJson 置空时，先移除 3D 拉伸层再移除共享数据源
+    bridge.events.clear();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CampusMapNative(
+          configuration: buildCanvas(
+            layer: CampusMapLayer.city3d,
+            places: placesV2,
+            buildings: null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(bridge.sources, isNot(contains('campus-buildings')));
+    expect(bridge.layers, isNot(contains('campus-city3d-volume')));
+    expect(
+      bridge.events.indexOf('removeLayer:campus-city3d-volume'),
+      lessThan(bridge.events.indexOf('removeSource:campus-buildings')),
+    );
   });
 
   testWidgets('建筑三维模型入口检测、切层加载、外域拦截与窄屏两倍字号兜底不溢出', (tester) async {
@@ -533,16 +736,38 @@ class _FakeMapLibrePlatform extends MapLibrePlatform {
 class _TrackingBridge implements CampusMapBridge {
   final sources = <String>{};
   final layers = <String>[];
+  final sourceAdds = <String, int>{};
+  final sourceUpdates = <String, int>{};
+  final sourceData = <String, Map<String, dynamic>>{};
+  final extrusionSources = <String, String>{};
+  final events = <String>[];
 
   @override
-  Future<void> addGeoJsonSource(String id, Map<String, dynamic> _) async =>
-      sources.add(id);
+  Future<void> addGeoJsonSource(String id, Map<String, dynamic> data) async {
+    sources.add(id);
+    sourceAdds[id] = (sourceAdds[id] ?? 0) + 1;
+    sourceData[id] = data;
+    events.add('addSource:$id');
+  }
 
   @override
-  Future<void> removeSource(String id) async => sources.remove(id);
+  Future<void> setGeoJsonSource(String id, Map<String, dynamic> data) async {
+    sourceUpdates[id] = (sourceUpdates[id] ?? 0) + 1;
+    sourceData[id] = data;
+    events.add('setSource:$id');
+  }
 
   @override
-  Future<void> removeLayer(String id) async => layers.remove(id);
+  Future<void> removeSource(String id) async {
+    sources.remove(id);
+    events.add('removeSource:$id');
+  }
+
+  @override
+  Future<void> removeLayer(String id) async {
+    layers.remove(id);
+    events.add('removeLayer:$id');
+  }
 
   @override
   Future<void> addFillLayer(
@@ -552,7 +777,24 @@ class _TrackingBridge implements CampusMapBridge {
     String? belowLayerId,
     dynamic filter,
     bool enableInteraction = true,
-  }) async => layers.add(l);
+  }) async {
+    layers.add(l);
+    events.add('addFillLayer:$l');
+  }
+
+  @override
+  Future<void> addFillExtrusionLayer(
+    String s,
+    String l,
+    FillExtrusionLayerProperties p, {
+    String? belowLayerId,
+    dynamic filter,
+    bool enableInteraction = true,
+  }) async {
+    layers.add(l);
+    extrusionSources[l] = s;
+    events.add('addFillExtrusionLayer:$l');
+  }
 
   @override
   Future<void> addLineLayer(
@@ -575,7 +817,50 @@ class _TrackingBridge implements CampusMapBridge {
   }) async => layers.add(l);
 
   @override
-  dynamic noSuchMethod(Invocation invocation) => null;
+  Future<void> addCircleLayer(
+    String s,
+    String l,
+    CircleLayerProperties p, {
+    String? belowLayerId,
+    dynamic filter,
+    bool enableInteraction = true,
+  }) async => layers.add(l);
+
+  @override
+  Future<void> setLayerProperties(
+    String layerId,
+    LayerProperties props,
+  ) async {}
+
+  @override
+  Future<void> setLayerFilter(String layerId, dynamic filter) async {}
+
+  @override
+  Future<void> addImage(String name, Uint8List bytes) async {}
+
+  @override
+  Future<bool?> moveCamera(CameraUpdate update) async => true;
+
+  @override
+  Future<bool?> animateCamera(
+    CameraUpdate update, {
+    Duration? duration,
+  }) async => true;
+
+  @override
+  Future<List<dynamic>> queryRenderedFeaturesInRect(
+    Rect rect,
+    List<String> layerIds,
+    String? filter,
+  ) async => const [];
+
+  @override
+  Future<List<Point<num>>> toScreenLocationBatch(
+    Iterable<LatLng> latLngs,
+  ) async => const [];
+
+  @override
+  CameraPosition? get cameraPosition => null;
 }
 
 class _FixedWeek implements WeeklyClassSource {

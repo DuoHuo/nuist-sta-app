@@ -309,6 +309,47 @@ class CampusMapNative extends StatefulWidget {
   static CampusMapBridge Function(MapLibreMapController controller)?
   debugBridgeOverride;
 
+  /// 从地物列表提取楼宇 ID 到 3D 拉伸高度（米）的映射表，缺省按 3 层估算。
+  @visibleForTesting
+  static Map<String, double> extractBuildingHeights(List<CampusPlace> places) =>
+      <String, double>{
+        for (final place in places)
+          if (place.poiId == null)
+            place.id:
+                (place.floors.isEmpty ? 3 : place.floors.length) *
+                kDisplayFloorHeightM,
+      };
+
+  /// 生成预注入 `height_m` 属性的单一楼宇 GeoJSON，同时服务 2D 碰撞箱、选中高亮与 3D 拉伸层。
+  @visibleForTesting
+  static Map<String, dynamic> buildBuildingsGeoJsonWithHeights(
+    Map<String, dynamic> buildings,
+    Map<String, double> heights,
+  ) {
+    final rawFeatures = buildings['features'] as List? ?? const [];
+    return <String, dynamic>{
+      ...buildings,
+      'features': [
+        for (final raw in rawFeatures)
+          if (raw is Map)
+            () {
+              final feature = Map<String, dynamic>.from(raw);
+              final props = Map<String, dynamic>.from(
+                feature['properties'] as Map? ?? const {},
+              );
+              return <String, dynamic>{
+                ...feature,
+                'properties': <String, dynamic>{
+                  ...props,
+                  'height_m':
+                      heights[props['building_id']] ?? 3 * kDisplayFloorHeightM,
+                },
+              };
+            }(),
+      ],
+    };
+  }
+
   @override
   State<CampusMapNative> createState() => _CampusMapNativeState();
 }
@@ -355,9 +396,9 @@ class _CampusMapNativeState extends State<CampusMapNative>
 
   // 各图层组已同步到原生端的输入/样式状态，用于原地更新与去重。
   Map<String, dynamic>? _appliedBuildingGeoJson;
+  List<CampusPlace>? _appliedBuildingPlaces;
+  Map<String, double>? _appliedBuildingHeights;
   Map<String, dynamic>? _appliedFeaturesGeoJson;
-  Map<String, dynamic>? _appliedCity3dBuildingGeoJson;
-  List<CampusPlace>? _appliedCity3dPlaces;
   String? _appliedCity3dSelectedId;
   List<CampusPlace>? _appliedTransitPlaces;
   final Map<
@@ -430,9 +471,9 @@ class _CampusMapNativeState extends State<CampusMapNative>
     _sources.clear();
     _layers.clear();
     _appliedBuildingGeoJson = null;
+    _appliedBuildingPlaces = null;
+    _appliedBuildingHeights = null;
     _appliedFeaturesGeoJson = null;
-    _appliedCity3dBuildingGeoJson = null;
-    _appliedCity3dPlaces = null;
     _appliedCity3dSelectedId = null;
     _appliedTransitPlaces = null;
     _appliedStackFloors.clear();
@@ -499,7 +540,13 @@ class _CampusMapNativeState extends State<CampusMapNative>
         _shuttleForceFlush = true;
         _lastShuttlePushElapsed = null;
         _lastShuttleWallPushAt = null;
-        _shuttleAnimation.forward(from: 0);
+        if (_hasShuttleMovement(config.shuttleVehicles, _shuttleOrigins)) {
+          _shuttleAnimation.forward(from: 0);
+        } else {
+          // 车辆坐标未发生位移（如首次载入或仅在线状态/朝向变化）时跳过无意义的逐帧插值。
+          _shuttleAnimation.stop();
+          _shuttleAnimation.value = 1;
+        }
         if (_shuttleForceFlush) _scheduleShuttleUpdate(immediate: true);
       }
     } else if (shuttleDirectionsChanged &&
@@ -778,24 +825,68 @@ class _CampusMapNativeState extends State<CampusMapNative>
     await _syncShuttle(b, value);
   }
 
+  static bool _hasShuttleMovement(
+    List<ShuttleVehicle> vehicles,
+    Map<String, GeoPoint> origins,
+  ) {
+    for (final v in vehicles) {
+      final origin = origins[v.id];
+      if (origin == null) continue;
+      if (origin.longitude != v.point.longitude ||
+          origin.latitude != v.point.latitude) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _sameBuildingHeights(
+    Map<String, double>? a,
+    Map<String, double> b,
+  ) {
+    if (a == null || a.length != b.length) return false;
+    for (final entry in b.entries) {
+      if (a[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
   Future<void> _syncBuildingHits(
     CampusMapBridge b,
     CampusMapCanvas value,
   ) async {
-    // 户外只渲染底图本身：建筑与 POI 由底图样式呈现。楼宇轮廓以全透明图层
-    // 挂载，仅作为点击命中区域（碰撞箱），不改变地图外观。
+    // 户外只渲染底图本身：建筑与 POI 由底图样式呈现。楼宇轮廓作为单一数据源
+    // `campus-buildings` 挂载，同时服务透明碰撞箱、2D 选中高亮与 3D 拉伸层
+    // （预注入来自 `places` 的 `height_m`），避免切换 3D 时重复维护和传输整份 GeoJSON。
     final buildings = value.buildingGeoJson;
     if (buildings == null) {
+      // 删除共享数据源前必须先卸下所有依赖它的图层（含 3D 拉伸层与 2D 选中高亮）。
+      await _removeLayerById(b, 'campus-city3d-volume');
+      _appliedCity3dSelectedId = null;
       await _removeLayerById(b, 'campus-selected-line');
       await _removeLayerById(b, 'campus-selected-fill');
       _appliedBuildingHighlightVisible = false;
       _appliedBuildingHighlightId = null;
       await _clearGroup(b, 0);
       _appliedBuildingGeoJson = null;
+      _appliedBuildingPlaces = null;
+      _appliedBuildingHeights = null;
       return;
     }
+    final heights =
+        identical(value.places, _appliedBuildingPlaces) &&
+            _appliedBuildingHeights != null
+        ? _appliedBuildingHeights!
+        : CampusMapNative.extractBuildingHeights(value.places);
+    final sourceChanged =
+        !identical(buildings, _appliedBuildingGeoJson) ||
+        !_sameBuildingHeights(_appliedBuildingHeights, heights);
     if (!_hasLayer('campus-buildings-hit')) {
-      await _addSource(b, 'campus-buildings', buildings, group: 0);
+      final enriched = CampusMapNative.buildBuildingsGeoJsonWithHeights(
+        buildings,
+        heights,
+      );
+      await _addSource(b, 'campus-buildings', enriched, group: 0);
       await b.addFillLayer(
         'campus-buildings',
         'campus-buildings-hit',
@@ -810,9 +901,19 @@ class _CampusMapNativeState extends State<CampusMapNative>
       );
       _registerLayer('campus-buildings-hit', 0);
       _appliedBuildingGeoJson = buildings;
-    } else if (!identical(buildings, _appliedBuildingGeoJson)) {
-      await b.setGeoJsonSource('campus-buildings', buildings);
+      _appliedBuildingPlaces = value.places;
+      _appliedBuildingHeights = heights;
+    } else if (sourceChanged) {
+      final enriched = CampusMapNative.buildBuildingsGeoJsonWithHeights(
+        buildings,
+        heights,
+      );
+      await b.setGeoJsonSource('campus-buildings', enriched);
       _appliedBuildingGeoJson = buildings;
+      _appliedBuildingPlaces = value.places;
+      _appliedBuildingHeights = heights;
+    } else if (!identical(value.places, _appliedBuildingPlaces)) {
+      _appliedBuildingPlaces = value.places;
     }
   }
 
@@ -862,58 +963,23 @@ class _CampusMapNativeState extends State<CampusMapNative>
         visibility: 'visible',
       );
 
-  Map<String, dynamic> _buildCity3dGeoJson(
-    Map<String, dynamic> buildings,
-    List<CampusPlace> places,
-  ) {
-    final heights = <String, double>{
-      for (final place in places)
-        if (place.poiId == null)
-          place.id:
-              (place.floors.isEmpty ? 3 : place.floors.length) *
-              kDisplayFloorHeightM,
-    };
-    return <String, dynamic>{
-      ...buildings,
-      'features': [
-        for (final feature in _features(buildings))
-          {
-            ...feature,
-            'properties': {
-              ..._properties(feature),
-              'height_m':
-                  heights[_properties(feature)['building_id']] ??
-                  3 * kDisplayFloorHeightM,
-            },
-          },
-      ],
-    };
-  }
-
   Future<void> _syncCity3d(CampusMapBridge b, CampusMapCanvas value) async {
-    final buildings = value.buildingGeoJson;
-    // 3D 城市：建筑轮廓按楼层数拉伸成体块（无楼层数据时按 3 层估算）；
+    // 3D 城市：直接复用已注入 `height_m` 的 `campus-buildings` 单一数据源；
     // 室内分层模式下不叠加，避免与就地分层模型重合。
     final active =
         value.mapLayer == CampusMapLayer.city3d &&
         value.floor == null &&
-        buildings != null;
+        value.buildingGeoJson != null &&
+        _hasLayer('campus-buildings-hit');
     if (!active) {
-      await _clearGroup(b, 2);
-      _appliedCity3dBuildingGeoJson = null;
-      _appliedCity3dPlaces = null;
+      await _removeLayerById(b, 'campus-city3d-volume');
       _appliedCity3dSelectedId = null;
       return;
     }
     final selectedId = _selectedBuildingId(value) ?? '';
-    final sourceChanged =
-        !identical(buildings, _appliedCity3dBuildingGeoJson) ||
-        !identical(value.places, _appliedCity3dPlaces);
     if (!_hasLayer('campus-city3d-volume')) {
-      final extruded = _buildCity3dGeoJson(buildings, value.places);
-      await _addSource(b, 'campus-city3d', extruded, group: 2);
       await b.addFillExtrusionLayer(
-        'campus-city3d',
+        'campus-buildings',
         'campus-city3d-volume',
         _city3dProps(selectedId),
         enableInteraction: false,
@@ -923,16 +989,8 @@ class _CampusMapNativeState extends State<CampusMapNative>
             _firstSymbolLayerId(value.styleUrl) ?? _belowAfterGroup(2),
       );
       _registerLayer('campus-city3d-volume', 2);
-      _appliedCity3dBuildingGeoJson = buildings;
-      _appliedCity3dPlaces = value.places;
       _appliedCity3dSelectedId = selectedId;
       return;
-    }
-    if (sourceChanged) {
-      final extruded = _buildCity3dGeoJson(buildings, value.places);
-      await b.setGeoJsonSource('campus-city3d', extruded);
-      _appliedCity3dBuildingGeoJson = buildings;
-      _appliedCity3dPlaces = value.places;
     }
     if (_appliedCity3dSelectedId != selectedId) {
       await b.setLayerProperties(

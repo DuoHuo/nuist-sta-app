@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -17,6 +18,7 @@ import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_resources.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_schedule.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_source.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
 import 'campus_map_api_test.dart' show FakeAdapter, response;
 
@@ -301,6 +303,251 @@ void main() {
         expect(floorBaseElevation(withElevation), 7.2);
         expect(floorBaseElevation(withoutElevation), 2 * kDisplayFloorHeightM);
         expect(floorBaseElevation(basement), -kDisplayFloorHeightM);
+      });
+
+      test('DeviceHeading 首帧立即发射、死区与节流生效、时钟回拨不卡死、取消后释放资源并支持重订阅', () async {
+        var now = DateTime.utc(2026, 6, 1, 12);
+        late StreamController<AccelerometerEvent> accel;
+        late StreamController<MagnetometerEvent> magnet;
+        void resetStreams() {
+          accel = StreamController<AccelerometerEvent>();
+          magnet = StreamController<MagnetometerEvent>();
+        }
+
+        resetStreams();
+        final heading = DeviceHeading(
+          deadbandDegrees: 2.0,
+          minEmitInterval: const Duration(milliseconds: 50),
+          accelerometerStream: () => accel.stream,
+          magnetometerStream: () => magnet.stream,
+          now: () => now,
+        );
+
+        // 辅助：给定磁北方位角 deg（平放手机），构造对应磁力计读数。
+        MagnetometerEvent magnetAt(double deg) {
+          final rad = deg * pi / 180;
+          return MagnetometerEvent(-20 * sin(rad), 20 * cos(rad), -40, now);
+        }
+
+        final received = <double>[];
+        final sub = heading.watch().listen(received.add);
+        addTearDown(() async {
+          await sub.cancel();
+          await accel.close();
+          await magnet.close();
+        });
+
+        // 1. 首帧重力 + 地磁到达即刻发射（无视死区与节流）
+        accel.add(AccelerometerEvent(0, 0, g, now));
+        magnet.add(magnetAt(0));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(1));
+        expect(
+          received.first,
+          closeTo((0 + kCampusMagneticDeclination + 360) % 360, 0.1),
+        );
+
+        // 2. 小于 2° 的微小抖动，即使间隔超过 50ms 也不推送
+        now = now.add(const Duration(milliseconds: 100));
+        magnet.add(magnetAt(1.0));
+        now = now.add(const Duration(milliseconds: 100));
+        magnet.add(magnetAt(0.5));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(1));
+
+        // 3. 超过死区且满足节流间隔后发射第 2 帧；随后 50ms 节流窗口内大角度变化被抑制，满 50ms 后再推送
+        now = now.add(const Duration(milliseconds: 100));
+        magnet.add(magnetAt(45));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(2));
+
+        now = now.add(const Duration(milliseconds: 20));
+        magnet.add(magnetAt(90));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(2));
+
+        now = now.add(const Duration(milliseconds: 50));
+        magnet.add(magnetAt(90));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(3));
+
+        // 4. 时钟/时区回拨时不会卡死节流，超过死区立即放行
+        now = now.subtract(const Duration(hours: 1));
+        magnet.add(magnetAt(180));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(4));
+
+        // 5. 取消订阅完全释放底层传感器监听；重新进入页面再次 watch() 首帧立即发射
+        await sub.cancel();
+        expect(accel.hasListener, isFalse);
+        expect(magnet.hasListener, isFalse);
+        await accel.close();
+        await magnet.close();
+
+        resetStreams();
+        final secondReceived = <double>[];
+        final sub2 = heading.watch().listen(secondReceived.add);
+        addTearDown(() async {
+          await sub2.cancel();
+          await accel.close();
+          await magnet.close();
+        });
+        accel.add(AccelerometerEvent(0, 0, g, now));
+        magnet.add(magnetAt(270));
+        await Future<void>.delayed(Duration.zero);
+        expect(secondReceived, hasLength(1));
+        expect(
+          secondReceived.first,
+          closeTo((270 + kCampusMagneticDeclination + 360) % 360, 0.1),
+        );
+      });
+
+      test('DeviceHeading 在 359° ↔ 1° 跨 0° 边界处按最短圆弧应用死区', () async {
+        var now = DateTime.utc(2026, 6, 1, 12);
+        final accel = StreamController<AccelerometerEvent>();
+        final magnet = StreamController<MagnetometerEvent>();
+        final heading = DeviceHeading(
+          deadbandDegrees: 2.0,
+          minEmitInterval: const Duration(milliseconds: 50),
+          accelerometerStream: () => accel.stream,
+          magnetometerStream: () => magnet.stream,
+          now: () => now,
+        );
+
+        // 按期望的正北输出角 trueDeg 反推出磁北方位角，消除磁偏角偏移。
+        MagnetometerEvent magnetForTrueHeading(double trueDeg) {
+          final magDeg = (trueDeg - kCampusMagneticDeclination + 360) % 360;
+          final rad = magDeg * pi / 180;
+          return MagnetometerEvent(-20 * sin(rad), 20 * cos(rad), -40, now);
+        }
+
+        final received = <double>[];
+        final sub = heading.watch().listen(received.add);
+        addTearDown(() async {
+          await sub.cancel();
+          await accel.close();
+          await magnet.close();
+        });
+
+        // 1. 首帧定在 359.0°
+        accel.add(AccelerometerEvent(0, 0, g, now));
+        magnet.add(magnetForTrueHeading(359.0));
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(1));
+        expect(received.last, closeTo(359.0, 0.05));
+
+        // 2. 顺时针跨过 0° 抖动到 0.9°（与 359.0° 实际角差 1.9° < 2.0° 死区），反复逼近仍不误触发。
+        for (var i = 0; i < 25; i++) {
+          now = now.add(const Duration(milliseconds: 100));
+          magnet.add(magnetForTrueHeading(0.9));
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(1));
+
+        // 3. 继续顺时针到 1.5°（相对 359.0° 超过 2.0° 死区），收敛后触发发射。
+        for (var i = 0; i < 15; i++) {
+          now = now.add(const Duration(milliseconds: 100));
+          magnet.add(magnetForTrueHeading(1.5));
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(received.length, greaterThanOrEqualTo(2));
+        final baseline = received.last;
+        expect(baseline, greaterThanOrEqualTo(1.0));
+        expect(baseline, lessThan(2.0));
+
+        // 4. 逆时针跨过 0° 回到 359.5°（相对约 1.1°~1.5° 实际角差 < 2.0° 死区），不误触发。
+        final countBeforeReverse = received.length;
+        for (var i = 0; i < 25; i++) {
+          now = now.add(const Duration(milliseconds: 100));
+          magnet.add(magnetForTrueHeading((baseline - 1.5 + 360) % 360));
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(received, hasLength(countBeforeReverse));
+
+        // 5. 逆时针继续超过死区至 355.0°，正常跨 0° 发射新朝向。
+        for (var i = 0; i < 15; i++) {
+          now = now.add(const Duration(milliseconds: 100));
+          magnet.add(magnetForTrueHeading(355.0));
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(received.length, greaterThan(countBeforeReverse));
+        expect(received.last, greaterThan(354.0));
+      });
+
+      test('3D 建筑高度提取与单 Source GeoJSON 预注入保持正确且不篡改原数据', () {
+        const places = [
+          CampusPlace(
+            id: 'b1',
+            name: '明德楼',
+            floors: [
+              CampusFloor(id: 'f1', label: '1F', number: 1, levelIndex: 0),
+              CampusFloor(id: 'f2', label: '2F', number: 2, levelIndex: 1),
+              CampusFloor(id: 'f3', label: '3F', number: 3, levelIndex: 2),
+              CampusFloor(id: 'f4', label: '4F', number: 4, levelIndex: 3),
+              CampusFloor(id: 'f5', label: '5F', number: 5, levelIndex: 4),
+            ],
+          ),
+          CampusPlace(id: 'b2', name: '无楼层记录楼'),
+          CampusPlace(id: 'poi-1', name: '超市', poiId: 42),
+        ];
+
+        final heights = CampusMapNative.extractBuildingHeights(places);
+        expect(heights, {
+          'b1': 5 * kDisplayFloorHeightM,
+          'b2': 3 * kDisplayFloorHeightM,
+        });
+        expect(heights.containsKey('poi-1'), isFalse);
+
+        final rawBuildings = <String, dynamic>{
+          'type': 'FeatureCollection',
+          'features': [
+            {
+              'type': 'Feature',
+              'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                  [
+                    [118.7, 32.2],
+                    [118.701, 32.2],
+                    [118.701, 32.201],
+                    [118.7, 32.2],
+                  ],
+                ],
+              },
+              'properties': {'building_id': 'b1', 'name': '明德楼'},
+            },
+            {
+              'type': 'Feature',
+              'geometry': {
+                'type': 'Polygon',
+                'coordinates': [
+                  [
+                    [118.702, 32.2],
+                    [118.703, 32.2],
+                    [118.703, 32.201],
+                    [118.702, 32.2],
+                  ],
+                ],
+              },
+              'properties': {'building_id': 'unknown'},
+            },
+          ],
+        };
+
+        final enriched = CampusMapNative.buildBuildingsGeoJsonWithHeights(
+          rawBuildings,
+          heights,
+        );
+        final features = enriched['features'] as List;
+        expect(features[0]['properties']['height_m'], 5 * kDisplayFloorHeightM);
+        expect(features[0]['properties']['name'], '明德楼');
+        expect(features[1]['properties']['height_m'], 3 * kDisplayFloorHeightM);
+        // 原始 GeoJSON 保持不可变
+        expect(
+          ((rawBuildings['features'] as List)[0]['properties'] as Map)
+              .containsKey('height_m'),
+          isFalse,
+        );
       });
     });
   });

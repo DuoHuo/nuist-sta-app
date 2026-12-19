@@ -195,6 +195,115 @@ void main() {
     });
   });
 
+  test('快照内容未变时不通知监听者，无在线车辆按 3s->10s->30s 退避且在线或回前台立即恢复 3s', () {
+    fakeAsync((async) {
+      final source = FakeShuttleSource();
+      final controller = ShuttleController(source);
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+      try {
+        controller.setActive(true);
+        final v1 = ShuttleVehicle.parse(row('bus-1'))!;
+        source.pending.last.complete([v1]);
+        async.flushMicrotasks();
+        expect(notifications, 1);
+        final firstVehiclesRef = controller.vehicles;
+        final firstDirectionsRef = controller.directions;
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.activePollInterval,
+        );
+
+        // 相同坐标、朝向、在线状态 -> 跳过 notifyListeners 并复用原引用
+        async.elapse(const Duration(seconds: 3));
+        source.pending.last.complete([ShuttleVehicle.parse(row('bus-1'))!]);
+        async.flushMicrotasks();
+        expect(notifications, 1);
+        expect(identical(controller.vehicles, firstVehiclesRef), isTrue);
+        expect(identical(controller.directions, firstDirectionsRef), isTrue);
+
+        // 车辆变为全部离线（无在线车辆）：第 1 次仍保持 3s，第 2 次退避到 10s，第 3 次退避到 30s
+        async.elapse(const Duration(seconds: 3));
+        source.pending.last.complete([
+          ShuttleVehicle.parse(row('bus-1', online: 0))!,
+        ]);
+        async.flushMicrotasks();
+        expect(notifications, 2);
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.activePollInterval,
+        );
+
+        // 3s 后发起第 2 次空闲轮询 -> 退避到 10s
+        async.elapse(const Duration(seconds: 3));
+        expect(source.pending, hasLength(4));
+        source.pending.last.complete([]);
+        async.flushMicrotasks();
+        expect(notifications, 3);
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.backoffStep1Interval,
+        );
+
+        // 未满 10s 不会发起请求；满 10s 发起第 3 次空闲轮询 -> 退避到 30s
+        async.elapse(const Duration(seconds: 9));
+        expect(source.pending, hasLength(4));
+        async.elapse(const Duration(seconds: 1));
+        expect(source.pending, hasLength(5));
+        source.pending.last.complete([]);
+        async.flushMicrotasks();
+        // 再次空列表，内容无变化不重复通知
+        expect(notifications, 3);
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.backoffStep2Interval,
+        );
+
+        // 未满 30s 不请求；满 30s 检测到在线车辆后立即恢复 3s 活跃轮询
+        async.elapse(const Duration(seconds: 29));
+        expect(source.pending, hasLength(5));
+        async.elapse(const Duration(seconds: 1));
+        expect(source.pending, hasLength(6));
+        source.pending.last.complete([ShuttleVehicle.parse(row('bus-1'))!]);
+        async.flushMicrotasks();
+        expect(notifications, 4);
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.activePollInterval,
+        );
+
+        // 再次退避至 30s，然后切后台再回前台 -> 立即刷新且重置为 3s 活跃轮询
+        for (final wait in [
+          const Duration(seconds: 3),
+          const Duration(seconds: 3),
+          const Duration(seconds: 10),
+        ]) {
+          async.elapse(wait);
+          source.pending.last.complete([]);
+          async.flushMicrotasks();
+        }
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.backoffStep2Interval,
+        );
+
+        final countBeforeBg = source.pending.length;
+        controller.setActive(false);
+        async.elapse(const Duration(seconds: 60));
+        expect(source.pending, hasLength(countBeforeBg));
+
+        controller.setActive(true);
+        expect(source.pending, hasLength(countBeforeBg + 1));
+        expect(
+          controller.currentPollInterval,
+          ShuttleController.activePollInterval,
+        );
+      } finally {
+        controller.dispose();
+      }
+    });
+  });
+
   test('坐标逆变换匹配校准工具，在线状态只看 ol', () {
     final v = ShuttleVehicle.parse(row('bus-a'))!;
     expect(v.point.longitude, closeTo(118.71900271346217, 1e-9));
