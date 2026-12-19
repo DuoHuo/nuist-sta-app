@@ -2705,6 +2705,333 @@ void main() {
       expect(sharedPool.hasDirectAdapter, isFalse);
     },
   );
+
+  test('onCampus 下通过 CampusTransport.stateless 传 forceVpnKey: true 在准备与 AIA 预补链阶段均触发 ensureReady', () async {
+    final proxy = ConnectProxy();
+    await proxy.start();
+    final native = FakeNative(proxy.server.port);
+    final gateway = VpnGateway(
+      native: native,
+      auth: _BoundFakeAuth(),
+      campusNetworkDetector: () async => CampusNetworkState.onCampus,
+    );
+    final target = url.replace(host: 'campus.test');
+    final trust = _PreparationRecorderTrust(onPrepare: () => native.starts);
+    final rawDio = vpnDio(
+      connector: gateway,
+      detectCampusNetwork: () async => CampusNetworkState.onCampus,
+      securityContextProvider: () => trust.context,
+      onBadCertificate: trust.onBadCertificate,
+    );
+    // 保持与 CampusTransport 默认一致的拦截器顺序：VpnPreparationInterceptor 在 AiaTrustInterceptor 之前。
+    rawDio.interceptors.add(VpnPreparationInterceptor(rawDio));
+    rawDio.interceptors.add(
+      AiaTrustInterceptor(rawDio, trust, prepareHosts: {target.host}),
+    );
+    final transport = CampusTransport.stateless(dio: rawDio, trust: trust);
+    addTearDown(() async {
+      transport.close(force: true);
+      await gateway.dispose();
+      await native.controller.close();
+      await proxy.close();
+    });
+
+    final response = await transport.dio.getUri<Map<String, dynamic>>(
+      target,
+      options: Options(extra: {forceVpnKey: true}),
+    );
+    expect(response.statusCode, 200);
+    expect(native.starts, 1);
+    expect(proxy.connects, greaterThanOrEqualTo(1));
+    expect(trust.prepareHostCalls, 1);
+    expect(trust.startsObservedDuringPrepareHost, [1]);
+    expect(trust.probeClientsCreated, 1);
+
+    final native2 = FakeNative(proxy.server.port);
+    final gateway2 = VpnGateway(
+      native: native2,
+      auth: _BoundFakeAuth(),
+      campusNetworkDetector: () async => CampusNetworkState.onCampus,
+    );
+    final adapter2 = VpnHttpClientAdapter(
+      connector: gateway2,
+      detectCampusNetwork: () async => CampusNetworkState.onCampus,
+    );
+    addTearDown(() async {
+      adapter2.close(force: true);
+      await gateway2.dispose();
+      await native2.controller.close();
+    });
+    final prepClient = await adapter2.createPreparationClient(forceVpn: true);
+    prepClient.close(force: true);
+    expect(native2.starts, 1);
+  });
+  test(
+    'CampusTransport 遇到非 bool 的 forceVpnKey 抛出 ArgumentError 而非 TypeError',
+    () async {
+      final transport = CampusTransport.stateless(
+        dio: vpnDio(connector: LocalConnector()),
+      );
+      addTearDown(() => transport.close(force: true));
+
+      await expectLater(
+        transport.dio.getUri<dynamic>(
+          url,
+          options: Options(extra: {forceVpnKey: 'yes'}),
+        ),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'error',
+            isA<ArgumentError>(),
+          ),
+        ),
+      );
+
+      var beforeCalled = 0;
+      final customDio = Dio();
+      customDio.interceptors.add(
+        VpnPreparationInterceptor(
+          customDio,
+          beforeRequest: () async => beforeCalled++,
+        ),
+      );
+      addTearDown(() => customDio.close(force: true));
+      await expectLater(
+        customDio.getUri<dynamic>(
+          url,
+          options: Options(extra: {forceVpnKey: 1}),
+        ),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'error',
+            isA<ArgumentError>(),
+          ),
+        ),
+      );
+      expect(beforeCalled, 0);
+    },
+  );
+
+  test('VPN 失败重放前切回校内时，非强制走直连不二次拉起隧道，强制仍拉起隧道', () async {
+    final server1 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var state1 = CampusNetworkState.offCampus;
+    var hits1 = 0;
+    server1.listen((request) async {
+      hits1++;
+      if (hits1 == 1) {
+        state1 = CampusNetworkState.onCampus;
+        (await request.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
+      request.response.write('direct-replayed');
+      await request.response.close();
+    });
+    final proxy1 = ConnectProxy();
+    await proxy1.start();
+    final native1 = FakeNative(proxy1.server.port);
+    final gateway1 = VpnGateway(
+      native: native1,
+      auth: _BoundFakeAuth(),
+      campusNetworkDetector: () async => state1,
+    );
+    final client1 = vpnDio(
+      connector: gateway1,
+      detectCampusNetwork: () async => state1,
+    );
+    addTearDown(() async {
+      client1.close(force: true);
+      await gateway1.dispose();
+      await native1.controller.close();
+      await proxy1.close();
+      await server1.close(force: true);
+    });
+
+    final res1 = await client1.getUri<String>(
+      Uri.parse('http://localhost:${server1.port}/ok'),
+    );
+    expect(res1.data, 'direct-replayed');
+    expect(native1.starts, 1);
+    expect(native1.stopped, [1]);
+    expect(proxy1.connects, 1);
+
+    final server2 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var state2 = CampusNetworkState.offCampus;
+    var hits2 = 0;
+    server2.listen((request) async {
+      hits2++;
+      if (hits2 == 1) {
+        state2 = CampusNetworkState.onCampus;
+        (await request.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
+      request.response.write('vpn-replayed');
+      await request.response.close();
+    });
+    final proxy2 = ConnectProxy();
+    await proxy2.start();
+    final native2 = FakeNative(proxy2.server.port);
+    final gateway2 = VpnGateway(
+      native: native2,
+      auth: _BoundFakeAuth(),
+      campusNetworkDetector: () async => state2,
+    );
+    final client2 = vpnDio(
+      connector: gateway2,
+      detectCampusNetwork: () async => state2,
+    );
+    addTearDown(() async {
+      client2.close(force: true);
+      await gateway2.dispose();
+      await native2.controller.close();
+      await proxy2.close();
+      await server2.close(force: true);
+    });
+
+    final res2 = await client2.getUri<String>(
+      Uri.parse('http://localhost:${server2.port}/forced'),
+      options: Options(extra: {forceVpnKey: true}),
+    );
+    expect(res2.data, 'vpn-replayed');
+    expect(native2.starts, 2);
+    expect(native2.stopped, [1]);
+    expect(proxy2.connects, 2);
+  });
+  test('裸 vpnDio 短 connectTimeout 不截断慢启动 prepareSession，准备超时不触发二次重放', () async {
+    final proxy = ConnectProxy();
+    await proxy.start();
+    final slowNative = FakeNative(proxy.server.port)
+      ..startGate = Completer<void>();
+    final slowGateway = VpnGateway(
+      native: slowNative,
+      auth: _BoundFakeAuth(),
+      campusNetworkDetector: () async => CampusNetworkState.offCampus,
+    );
+    final slowClient = vpnDio(
+      connector: slowGateway,
+      options: BaseOptions(connectTimeout: const Duration(milliseconds: 50)),
+      preparationTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(() async {
+      slowClient.close(force: true);
+      await slowGateway.dispose();
+      await slowNative.controller.close();
+      await proxy.close();
+    });
+
+    unawaited(
+      Future<void>.delayed(
+        const Duration(milliseconds: 120),
+        () => slowNative.startGate!.complete(),
+      ),
+    );
+    final ok = await slowClient.getUri<Map<String, dynamic>>(
+      url.replace(host: 'campus.test'),
+    );
+    expect(ok.statusCode, 200);
+    expect(slowNative.starts, 1);
+
+    final stuckNative = FakeNative(proxy.server.port)
+      ..startGate = Completer<void>();
+    final stuckGateway = VpnGateway(
+      native: stuckNative,
+      auth: _BoundFakeAuth(),
+      campusNetworkDetector: () async => CampusNetworkState.offCampus,
+    );
+    final timeoutClient = vpnDio(
+      connector: stuckGateway,
+      preparationTimeout: const Duration(milliseconds: 50),
+    );
+    addTearDown(() async {
+      if (!stuckNative.startGate!.isCompleted) {
+        stuckNative.startGate!.complete();
+      }
+      timeoutClient.close(force: true);
+      await stuckGateway.dispose();
+      await stuckNative.controller.close();
+    });
+
+    await expectLater(
+      timeoutClient.getUri<dynamic>(url.replace(host: 'campus.test')),
+      throwsA(
+        isA<DioException>()
+            .having((e) => e.type, 'type', DioExceptionType.connectionTimeout)
+            .having(
+              (e) => e.error,
+              'error',
+              isA<PortalNetworkError>().having(
+                (e) => e.code,
+                'code',
+                'request_preparation_timeout',
+              ),
+            )
+            .having(
+              (e) => e.requestOptions.extra['_vpnReplayed'],
+              '_vpnReplayed',
+              isNull,
+            ),
+      ),
+    );
+    expect(stuckNative.starts, 1);
+  });
+
+  test('followRedirects 第二跳前置拦截器失败时不误读第一跳残留的 VPN 选路元数据', () async {
+    final redirectServer = await HttpServer.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    redirectServer.listen((request) async {
+      if (request.uri.path == '/hop1') {
+        request.response.statusCode = 302;
+        request.response.headers.set('location', '/hop2');
+        await request.response.close();
+        return;
+      }
+      request.response.write('unexpected-hop2');
+      await request.response.close();
+    });
+    final sharedPool = _CountingSharedVpnTransportPool(owned: false);
+    var invalidations = 0;
+    var hop2PrepAttempts = 0;
+    final rawDio = vpnDio(
+      connector: LocalConnector(),
+      detectCampusNetwork: () async => CampusNetworkState.onCampus,
+      onInvalidateCampusNetwork:
+          ({
+            String reason = 'direct_transport_failed',
+            bool discardPools = false,
+          }) {
+            invalidations++;
+          },
+      sharedPool: sharedPool,
+    );
+    rawDio.interceptors.add(
+      VpnPreparationInterceptor(
+        rawDio,
+        beforeRequestWithOptions: (options, forceVpn) async {
+          if (options.uri.path == '/hop2') {
+            hop2PrepAttempts++;
+            throw const SocketException('hop2 preparation failed');
+          }
+        },
+      ),
+    );
+    final transport = CampusTransport.stateless(dio: rawDio);
+    addTearDown(() async {
+      transport.close(force: true);
+      sharedPool.resetClients(force: true);
+      await redirectServer.close(force: true);
+    });
+
+    await expectLater(
+      transport.get(Uri.parse('http://127.0.0.1:${redirectServer.port}/hop1')),
+      throwsA(isA<PortalNetworkError>()),
+    );
+    expect(hop2PrepAttempts, 1);
+    expect(invalidations, 0);
+    expect(sharedPool.directDiscards, 0);
+  });
 }
 
 class _MemoryStorageForVpnTest implements Storage {
@@ -2722,5 +3049,38 @@ class _MemoryStorageForVpnTest implements Storage {
     for (final key in keys) {
       values.remove(key);
     }
+  }
+}
+
+class _PreparationRecorderTrust extends AiaTrust {
+  _PreparationRecorderTrust({required this.onPrepare})
+    : super(withTrustedRoots: false);
+  final int Function() onPrepare;
+  int prepareHostCalls = 0;
+  int probeClientsCreated = 0;
+  final startsObservedDuringPrepareHost = <int>[];
+  @override
+  Future<bool> prepareHost(
+    Uri uri, {
+    FutureOr<HttpClient> Function()? createProbeClient,
+    FutureOr<HttpClient> Function()? createFetchClient,
+  }) async {
+    prepareHostCalls++;
+    startsObservedDuringPrepareHost.add(onPrepare());
+    if (createProbeClient != null) {
+      final client = await createProbeClient();
+      probeClientsCreated++;
+      client.close(force: true);
+    }
+    return false;
+  }
+}
+
+class _BoundFakeAuth extends FakeAuth {
+  int boundChecks = 0;
+
+  @override
+  Future<void> ensureBound() async {
+    boundChecks++;
   }
 }

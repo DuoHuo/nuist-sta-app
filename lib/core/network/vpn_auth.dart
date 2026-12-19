@@ -178,7 +178,11 @@ class VpnAuth {
     Response<dynamic> response;
     try {
       response = await http.followRedirects(
-        await http.get(authentication.landingUri, cancelToken: cancelToken),
+        await http.get(
+          authentication.landingUri,
+          cancelToken: cancelToken,
+          idempotent: false,
+        ),
         cancelToken: cancelToken,
       );
     } catch (_) {
@@ -198,7 +202,11 @@ class VpnAuth {
       check();
       try {
         response = await http.followRedirects(
-          await http.get(authentication.landingUri, cancelToken: cancelToken),
+          await http.get(
+            authentication.landingUri,
+            cancelToken: cancelToken,
+            idempotent: false,
+          ),
           cancelToken: cancelToken,
         );
       } catch (_) {
@@ -314,7 +322,7 @@ class VpnAuth {
           () => http.dio.get<dynamic>(
             '$controller/enlink/api/client/user/terminal/rules/$uid',
             cancelToken: cancelToken,
-            options: PortalHttp.options()
+            options: PortalHttp.options(idempotent: true)
               ..validateStatus = (status) => status != null,
           ),
         );
@@ -537,7 +545,10 @@ class VpnAuth {
             'virtualIpV6': '',
             'gateway': gateway,
           },
-          options: PortalHttp.options(contentType: Headers.jsonContentType),
+          options: PortalHttp.options(
+            contentType: Headers.jsonContentType,
+            idempotent: false,
+          ),
         ),
       );
       vpnLog('registration.completed');

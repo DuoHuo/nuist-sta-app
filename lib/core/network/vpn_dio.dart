@@ -11,13 +11,19 @@ import 'vpn_gateway.dart';
 import 'vpn_http_adapter.dart';
 
 export 'vpn_http_adapter.dart'
-    show CampusNetworkDetector, CampusNetworkState, VpnConnector, forceVpnKey;
+    show
+        CampusNetworkDetector,
+        CampusNetworkState,
+        VpnConnector,
+        clearVpnRequestMetadata,
+        forceVpnKey,
+        resolveForceVpn;
 
 /// 创建显式使用校园网络的 Dio，不影响其他客户端或原生组件。
 ///
-/// forceVpn 默认为 false：检测确认在校时直连，否则使用 VPN。
-/// 单次请求可通过 Options(extra: {forceVpnKey: true}) 覆盖客户端默认值。
-/// 未实现校园网检测前默认走 VPN；强制 VPN 失败不会降级直连。
+/// forceVpn 默认为 false：默认通过 [CampusNetworkProbe] 探测校园网，确认在校时直连，
+/// 校外或未知时使用 VPN。单次请求可通过 `Options(extra: {forceVpnKey: true})`
+/// 覆盖客户端默认值；强制 VPN 失败不会降级直连。
 ///
 /// 使用默认网关、默认探针与默认系统根证书时，自动复用 [CoreHttpPools.campusVpnDefault] 底层连接池；
 /// 传入自定义 `connector`、自定义探针或自定义 TLS 参数（如单测或独立信任上下文）时保持独立私有连接池，
@@ -25,6 +31,7 @@ export 'vpn_http_adapter.dart'
 Dio vpnDio({
   BaseOptions? options,
   bool forceVpn = false,
+  Duration preparationTimeout = const Duration(seconds: 70),
   VpnConnector? connector,
   CampusNetworkDetector? detectCampusNetwork,
   CampusNetworkProbe? campusProbe,
@@ -55,6 +62,7 @@ Dio vpnDio({
   final adapter = VpnHttpClientAdapter(
     connector: connector ?? VpnGateway.instance,
     forceVpn: forceVpn,
+    preparationTimeout: preparationTimeout,
     detectCampusNetwork:
         detectCampusNetwork ??
         campusProbe?.detect ??

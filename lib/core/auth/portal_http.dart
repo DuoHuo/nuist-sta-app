@@ -39,14 +39,16 @@ class PortalHttp {
     Map<String, String>? headers,
     String? contentType,
     ResponseType responseType = ResponseType.plain,
-  }) => Options(
+    bool followRedirects = false,
+    bool idempotent = false,
+    Map<String, dynamic>? extra,
+  }) => CampusTransport.options(
     headers: headers,
     contentType: contentType,
     responseType: responseType,
-    followRedirects: false,
-    validateStatus: (status) => status != null && status < 500,
-    sendTimeout: timeout,
-    receiveTimeout: timeout,
+    followRedirects: followRedirects,
+    idempotent: idempotent,
+    extra: extra,
   );
 
   Future<Response<dynamic>> get(
@@ -54,12 +56,14 @@ class PortalHttp {
     Map<String, String>? headers,
     ResponseType responseType = ResponseType.plain,
     CancelToken? cancelToken,
+    bool idempotent = true,
   }) => _transport.get(
     uri,
     headers: headers,
     responseType: responseType,
     cancelToken: cancelToken,
     followRedirects: false,
+    idempotent: idempotent,
   );
 
   Future<Response<dynamic>> post(

@@ -200,6 +200,7 @@ class NuistLogin {
         Uri.parse(loginUrl),
         cancelToken: cancelToken,
         headers: {'Accept': 'text/html,application/xhtml+xml'},
+        idempotent: false,
       ),
       loginUrl,
       followServiceRedirects: followServiceRedirects,
@@ -257,7 +258,11 @@ class NuistLogin {
               !target.path.startsWith('/authserver/'))) {
         return (current, target.toString());
       }
-      current = await http.get(target, cancelToken: cancelToken);
+      current = await http.get(
+        target,
+        cancelToken: cancelToken,
+        idempotent: false,
+      );
     }
     throw const PortalLoginError(
       '登录重定向次数过多，请稍后再试',

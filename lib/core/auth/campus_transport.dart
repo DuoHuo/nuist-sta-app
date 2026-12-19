@@ -11,6 +11,7 @@ import '../logging/http_diagnostics.dart';
 import '../logging/diagnostic_error.dart';
 import '../network/shared_http_pool.dart';
 import '../network/vpn_dio.dart';
+import '../network/vpn_gateway.dart';
 import '../network/vpn_http_adapter.dart';
 import '../network/vpn_log.dart';
 import 'aia_trust.dart';
@@ -24,10 +25,15 @@ class VpnPreparationInterceptor extends Interceptor {
   VpnPreparationInterceptor(
     this.dio, {
     this.beforeRequest,
+    this.beforeRequestWithOptions,
     this.timeout = const Duration(seconds: 70),
   });
   final Dio dio;
   final Future<void> Function()? beforeRequest;
+
+  /// 按当前请求上下文与解析后的强制 VPN 标记准备校园传输。
+  final Future<void> Function(RequestOptions options, bool forceVpn)?
+  beforeRequestWithOptions;
   final Duration timeout;
   @override
   void onRequest(
@@ -37,21 +43,40 @@ class VpnPreparationInterceptor extends Interceptor {
     final log = VpnRequestLog.start(options, managedByInterceptor: true)!;
     try {
       await log.run(() async {
+        final adapter = unwrapHttpDiagnostics(dio.httpClientAdapter);
+        final forced = resolveForceVpn(
+          options,
+          fallback: adapter is VpnHttpClientAdapter ? adapter.forceVpn : false,
+        );
         final preparing = () async {
+          if (beforeRequestWithOptions != null) {
+            await beforeRequestWithOptions!(options, forced);
+            return;
+          }
           if (beforeRequest != null) {
             await beforeRequest!();
             return;
           }
-          final adapter = unwrapHttpDiagnostics(dio.httpClientAdapter);
           if (adapter is! VpnHttpClientAdapter) return;
-          final forced =
-              options.extra[forceVpnKey] as bool? ?? adapter.forceVpn;
           final useVpn =
               forced ||
               await adapter.detectCampusNetwork?.call() !=
                   CampusNetworkState.onCampus;
-          if (useVpn && adapter.connector is VpnPreparedConnector) {
-            await (adapter.connector as VpnPreparedConnector).prepare();
+          if (!useVpn) {
+            if (adapter.connector is VpnBoundConnector) {
+              await (adapter.connector as VpnBoundConnector).ensureBound();
+            }
+            return;
+          }
+          if (adapter.connector case final VpnPreparedConnector prepared) {
+            if (forced && prepared is VpnGateway) {
+              await prepared.ensureReady();
+            } else {
+              final locked = await prepared.prepare();
+              if (locked.engineId <= 0 && prepared is VpnGateway) {
+                await prepared.ensureReady();
+              }
+            }
           }
         }().timeout(timeout);
         final cancelled = options.cancelToken?.whenCancel.then<void>(
@@ -125,13 +150,16 @@ class AiaTrustInterceptor extends Interceptor {
         await trust.preload();
         var repaired = false;
         if (prepareHosts.contains(options.uri.host)) {
+          final forced = adapter is VpnHttpClientAdapter
+              ? resolveForceVpn(options, fallback: adapter.forceVpn)
+              : false;
           repaired = await trust.prepareHost(
             options.uri,
             createProbeClient: adapter is VpnHttpClientAdapter
-                ? adapter.createPreparationClient
+                ? () => adapter.createPreparationClient(forceVpn: forced)
                 : null,
             createFetchClient: adapter is VpnHttpClientAdapter
-                ? adapter.createPreparationClient
+                ? () => adapter.createPreparationClient(forceVpn: forced)
                 : null,
           );
         }
@@ -197,8 +225,10 @@ class ManualRedirectInterceptor extends Interceptor {
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final validate = options.validateStatus;
     options.extra.putIfAbsent('_redirectValidateStatus', () => validate);
-    options.validateStatus = (status) =>
-        CampusTransport.isRedirect(status) || validate(status);
+    if (options.extra['followRedirects'] != false) {
+      options.validateStatus = (status) =>
+          CampusTransport.isRedirect(status) || validate(status);
+    }
     options.followRedirects = false;
     handler.next(options);
   }
@@ -248,6 +278,8 @@ class CampusTransport {
     bool forceVpn = false,
     AiaTrust? trust,
     Future<void> Function()? beforeRequest,
+    Future<void> Function(RequestOptions options, bool forceVpn)?
+    beforeRequestWithOptions,
     void Function()? checkSession,
   }) : this._(
          dio: dio,
@@ -256,6 +288,7 @@ class CampusTransport {
          forceVpn: forceVpn,
          trust: trust,
          beforeRequest: beforeRequest,
+         beforeRequestWithOptions: beforeRequestWithOptions,
          checkSession: checkSession,
        );
   CampusTransport.stateless({
@@ -291,6 +324,8 @@ class CampusTransport {
     AiaTrust? trust,
     bool installInterceptors = true,
     Future<void> Function()? beforeRequest,
+    Future<void> Function(RequestOptions options, bool forceVpn)?
+    beforeRequestWithOptions,
     void Function()? checkSession,
     bool stateless = false,
   }) : trust = trust ?? AiaTrust.shared {
@@ -330,7 +365,11 @@ class CampusTransport {
       if (retry != null) this.dio.interceptors.remove(retry);
       if (!this.dio.interceptors.any((i) => i is VpnPreparationInterceptor)) {
         this.dio.interceptors.add(
-          VpnPreparationInterceptor(this.dio, beforeRequest: beforeRequest),
+          VpnPreparationInterceptor(
+            this.dio,
+            beforeRequest: beforeRequest,
+            beforeRequestWithOptions: beforeRequestWithOptions,
+          ),
         );
       }
       if (!this.dio.interceptors.any((i) => i is AiaTrustInterceptor)) {
@@ -422,6 +461,7 @@ class CampusTransport {
     ResponseType responseType = ResponseType.plain,
     CancelToken? cancelToken,
     bool followRedirects = true,
+    bool idempotent = true,
   }) => sendCallback(
     () => dio.getUri<dynamic>(
       uri,
@@ -429,6 +469,7 @@ class CampusTransport {
         headers: headers,
         responseType: responseType,
         followRedirects: followRedirects,
+        idempotent: idempotent,
       ),
       cancelToken: cancelToken,
     ),
@@ -621,8 +662,8 @@ class CampusTransport {
       final nextExtra = Map<String, dynamic>.from(old.extra)
         ..remove('_vpnReplayed')
         ..remove('_aiaRepaired')
-        ..remove('_redirectValidateStatus')
-        ..remove('vpnDio.engineId');
+        ..remove('_redirectValidateStatus');
+      clearVpnRequestMetadata(nextExtra);
       nextExtra['followRedirects'] = false;
       final next = old.copyWith(
         path: target.toString(),
@@ -644,7 +685,8 @@ class CampusTransport {
       current = await dio.fetch<dynamic>(next);
     }
     current.redirects = redirects;
-    final validate = original.extra['_redirectValidateStatus'];
+    final validate =
+        original.extra['_redirectValidateStatus'] ?? original.validateStatus;
     if (validate is bool Function(int?) && !validate(current.statusCode)) {
       throw DioException.badResponse(
         statusCode: current.statusCode!,

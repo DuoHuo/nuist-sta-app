@@ -21,6 +21,7 @@ import 'package:nuist_sta_app/core/auth/session_executor.dart';
 import 'package:nuist_sta_app/core/config/campus_config.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/network/vpn_auth.dart';
+import 'package:nuist_sta_app/core/network/vpn_dio.dart';
 import 'package:nuist_sta_app/mini_apps/library/library_api.dart';
 // 与现有 WebView 测试一致，仅使用已安装插件的平台接口模拟 Cookie 写入。
 // ignore: depend_on_referenced_packages
@@ -2338,5 +2339,202 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('CampusTransport 与 PortalHttp 的 idempotent 默认契约一致且可按需覆盖', () async {
+    expect(CampusTransport.options().extra?['idempotent'], isFalse);
+    expect(PortalHttp.options().extra?['idempotent'], isFalse);
+    expect(PortalHttp.options(idempotent: true).extra?['idempotent'], isTrue);
+
+    final seen = <(String, Object?)>[];
+    final dio = Dio()
+      ..httpClientAdapter = _Adapter((options) {
+        seen.add((options.method, options.extra['idempotent']));
+        return ResponseBody.fromString('ok', 200);
+      });
+    addTearDown(() => dio.close(force: true));
+
+    final transport = CampusTransport.fromDio(dio);
+    await transport.get(Uri.parse('https://campus.test/read'));
+    await transport.get(
+      Uri.parse('https://campus.test/cas-ticket'),
+      idempotent: false,
+    );
+    await transport.post(Uri.parse('https://campus.test/write'), data: 'x');
+
+    final portalHttp = PortalHttp(dio);
+    await portalHttp.get(Uri.parse('https://campus.test/portal-read'));
+    await portalHttp.get(
+      Uri.parse('https://campus.test/portal-ticket'),
+      idempotent: false,
+    );
+    await portalHttp.post(
+      Uri.parse('https://campus.test/portal-write'),
+      data: 'x',
+    );
+
+    expect(seen, [
+      ('GET', true),
+      ('GET', false),
+      ('POST', false),
+      ('GET', true),
+      ('GET', false),
+      ('POST', false),
+    ]);
+  });
+
+  test('PortalSession 传输层透传单次请求 forceVpnKey 并校验非法类型', () async {
+    final store = PortalCookieStore(storage: _MemoryStorage());
+    final campus = _Campus(store);
+    var defaultPrep = 0;
+    var forcedPrep = 0;
+    final dio = Dio()
+      ..httpClientAdapter = _Adapter((options) {
+        return ResponseBody.fromString('ok', 200);
+      });
+    addTearDown(() => dio.close(force: true));
+
+    final portal = PortalSession.forTesting(
+      cas: campus.cas,
+      transportDio: dio,
+      prepareNetwork: () async => defaultPrep++,
+      prepareForcedVpn: () async => forcedPrep++,
+    );
+    final transport = portal.executor.transport;
+
+    await transport.dio.getUri<dynamic>(
+      Uri.parse('https://campus.test/normal'),
+    );
+    expect(defaultPrep, 1);
+    expect(forcedPrep, 0);
+
+    await transport.dio.getUri<dynamic>(
+      Uri.parse('https://campus.test/forced'),
+      options: Options(extra: {forceVpnKey: true}),
+    );
+    expect(defaultPrep, 1);
+    expect(forcedPrep, 1);
+
+    await expectLater(
+      transport.dio.getUri<dynamic>(
+        Uri.parse('https://campus.test/invalid'),
+        options: Options(extra: {forceVpnKey: 'invalid'}),
+      ),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.error,
+          'error',
+          isA<ArgumentError>(),
+        ),
+      ),
+    );
+  });
+  test('ServiceAuthSpec 与 _PortalLandingSpec 的一次性 CAS 票据落地均标记 idempotent: false', () async {
+    final recorded = <(String, Object?)>[];
+    final store = PortalCookieStore(storage: _MemoryStorage());
+    final dio = Dio()
+      ..httpClientAdapter = _Adapter((options) {
+        recorded.add((options.uri.toString(), options.extra['idempotent']));
+        final path = options.uri.path;
+        if (path.contains('/UnifiedAuthenticationLogin') &&
+            options.method == 'GET') {
+          return ResponseBody.fromString(
+            '<input name="__RequestVerificationToken" value="tok123" />',
+            200,
+          );
+        }
+        if (path.contains('/UnifiedAuthenticationLogin') &&
+            options.method == 'POST') {
+          return ResponseBody.fromString(
+            jsonEncode({
+              'Success': true,
+              'Data': {'RedirectUrl': '/Home/Index'},
+            }),
+            200,
+          );
+        }
+        if (path.contains('/AccessSubsystem/')) {
+          return ResponseBody.fromString(
+            '',
+            302,
+            headers: {
+              'location': ['https://${CampusHosts.cxxf}/ticket?st=sub-1'],
+            },
+          );
+        }
+        return ResponseBody.fromString('ok', 200);
+      });
+    addTearDown(() => dio.close(force: true));
+    final transport = CampusTransport.fromDio(dio, cookieStore: store);
+
+    // 1. JwxtAppSpec: CAS 落地 false，indexUrl 只读 GET 为 true。
+    recorded.clear();
+    final jwxtIndex =
+        'https://${CampusHosts.jwxt}/jwapp/sys/wdkb/*default/index.do';
+    await JwxtAppSpec(
+      appId: 'wdkb',
+      indexUrl: jwxtIndex,
+      refererUrl: jwxtIndex,
+    ).establish(
+      transport,
+      Uri.parse('https://${CampusHosts.jwxt}/cas?ticket=ST-1'),
+    );
+    expect(recorded, [
+      ('https://${CampusHosts.jwxt}/cas?ticket=ST-1', false),
+      (jwxtIndex, true),
+    ]);
+
+    // 2. IportalSpec / IcardSpec / LibrarySpec / LaborSpec
+    recorded.clear();
+    await const IportalSpec().establish(
+      transport,
+      Uri.parse('https://${CampusHosts.iportal}/login?ticket=ST-2'),
+    );
+    await const IcardSpec().establish(
+      transport,
+      Uri.parse(
+        'https://${CampusHosts.icard}/cb?synjones-auth=tok&ticket=ST-3',
+      ),
+    );
+    await const LibrarySpec().establish(
+      transport,
+      Uri.parse('https://${CampusHosts.library}/cas?ticket=ST-4'),
+    );
+    await const LaborSpec().establish(
+      transport,
+      Uri.parse(
+        'https://${CampusHosts.labor}/UnifiedAuth/CASLogin?ticket=ST-5',
+      ),
+    );
+    expect(recorded.every((e) => e.$2 == false), isTrue);
+
+    // 3. InnovationSpec: CAS 落地、AccessSubsystem 跳板与子系统换票均为 false，RedirectUrl 纯只读为 true。
+    recorded.clear();
+    await const InnovationSpec().establish(
+      transport,
+      Uri.parse(
+        'https://${CampusHosts.cxcyjy}/pt/HomePage/UnifiedAuthenticationLogin?ticket=ST-6',
+      ),
+    );
+    expect(recorded[0].$2, false); // casLandingUri
+    expect(recorded[1].$2, false); // POST UnifiedAuthenticationLogin
+    expect(recorded[2].$2, true); // GET RedirectUrl
+    expect(recorded[3].$2, false); // GET AccessSubsystem
+    expect(recorded[4].$2, false); // GET subsystem ticket landing
+
+    // 4. _PortalLandingSpec（经 PortalSession.ensureLoggedIn）
+    final landingIdempotent = <Object?>[];
+    final campus = _Campus(PortalCookieStore(storage: _MemoryStorage()));
+    final portal = PortalSession.forTesting(
+      cas: campus.cas,
+      createHttp: (jar) => _http(jar, (options) {
+        if (options.uri.path == '/callback') {
+          landingIdempotent.add(options.extra['idempotent']);
+        }
+        return campus.business(options);
+      }),
+    );
+    await portal.ensureLoggedIn('https://jwxt.test/callback');
+    expect(landingIdempotent, [false]);
   });
 }

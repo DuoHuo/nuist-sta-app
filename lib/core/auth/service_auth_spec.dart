@@ -99,7 +99,7 @@ class JwxtAppSpec extends ServiceAuthSpec<void> {
   List<String> get cookieHosts => [CampusHosts.jwxt];
   @override
   Future<void> establish(CampusTransport transport, Uri casLandingUri) async {
-    _validateLanding(await transport.get(casLandingUri));
+    _validateLanding(await transport.get(casLandingUri, idempotent: false));
     _validateLanding(await transport.get(Uri.parse(indexUrl)));
     if (roleId case final role? when role.isNotEmpty) {
       _validateLanding(
@@ -151,7 +151,7 @@ class IportalSpec extends ServiceAuthSpec<void> {
   List<String> get cookieHosts => [CampusHosts.iportal];
   @override
   Future<void> establish(CampusTransport transport, Uri casLandingUri) async {
-    _validateLanding(await transport.get(casLandingUri));
+    _validateLanding(await transport.get(casLandingUri, idempotent: false));
   }
 
   @override
@@ -191,7 +191,7 @@ class IcardSpec extends ServiceAuthSpec<IcardSession> {
     CampusTransport transport,
     Uri casLandingUri,
   ) async {
-    final response = await transport.get(casLandingUri);
+    final response = await transport.get(casLandingUri, idempotent: false);
     _validateLanding(response);
     final token = response.realUri.queryParameters['synjones-auth'];
     if (token == null || token.isEmpty) {
@@ -241,7 +241,7 @@ class LibrarySpec extends ServiceAuthSpec<LibrarySession> {
     CampusTransport transport,
     Uri casLandingUri,
   ) async {
-    _validateLanding(await transport.get(casLandingUri));
+    _validateLanding(await transport.get(casLandingUri, idempotent: false));
     final cookies = await transport.cookieStore!.openJar().loadForRequest(
       Uri.https(CampusHosts.library, '/mspace/'),
     );
@@ -299,7 +299,7 @@ class InnovationSpec extends ServiceAuthSpec<void> {
   @override
   Future<void> establish(CampusTransport transport, Uri casLandingUri) async {
     final platform = 'https://${CampusHosts.cxcyjy}/pt';
-    final page = await transport.get(casLandingUri);
+    final page = await transport.get(casLandingUri, idempotent: false);
     _validateLanding(page);
     final token = RegExp(
       r'name="__RequestVerificationToken"[^>]*value="([^"]+)"',
@@ -349,6 +349,7 @@ class InnovationSpec extends ServiceAuthSpec<void> {
       ),
       headers: referer,
       followRedirects: false,
+      idempotent: false,
     );
     final location = hop.headers.value('location');
     if (!CampusTransport.isRedirect(hop.statusCode) ||
@@ -362,7 +363,11 @@ class InnovationSpec extends ServiceAuthSpec<void> {
       );
     }
     _validateLanding(
-      await transport.get(hop.realUri.resolve(location), headers: referer),
+      await transport.get(
+        hop.realUri.resolve(location),
+        headers: referer,
+        idempotent: false,
+      ),
     );
   }
 
@@ -382,7 +387,7 @@ class LaborSpec extends ServiceAuthSpec<void> {
   List<String> get cookieHosts => [CampusHosts.labor];
   @override
   Future<void> establish(CampusTransport transport, Uri casLandingUri) async {
-    _validateLanding(await transport.get(casLandingUri));
+    _validateLanding(await transport.get(casLandingUri, idempotent: false));
   }
 
   @override

@@ -93,12 +93,18 @@ class PortalSession {
   PortalSession._({
     CasSession? cas,
     Future<void> Function()? prepareNetwork,
+    Future<void> Function()? prepareForcedVpn,
     Future<void> Function()? resetNetwork,
     this._createHttp,
+    this._transportDio,
     Future<Map<String, EstablishedEntry>> Function()? readEstablished,
     Future<void> Function(Map<String, EstablishedEntry>)? writeEstablished,
   }) : _cas = cas ?? CasSession.instance,
        _prepareNetwork = prepareNetwork ?? VpnGateway.instance.prepare,
+       _prepareForcedVpn =
+           prepareForcedVpn ??
+           prepareNetwork ??
+           VpnGateway.instance.ensureReady,
        _resetNetwork = resetNetwork ?? VpnGateway.instance.reset,
        _readEstablished = readEstablished ?? EstablishedStore.read,
        _writeEstablished = writeEstablished ?? EstablishedStore.write;
@@ -107,15 +113,19 @@ class PortalSession {
   @visibleForTesting
   factory PortalSession.forTesting({
     required CasSession cas,
-    required PortalHttp Function(CookieJar jar) createHttp,
+    PortalHttp Function(CookieJar jar)? createHttp,
+    Dio? transportDio,
     Future<void> Function()? prepareNetwork,
+    Future<void> Function()? prepareForcedVpn,
     Future<void> Function()? resetNetwork,
     Future<Map<String, EstablishedEntry>> Function()? readEstablished,
     Future<void> Function(Map<String, EstablishedEntry>)? writeEstablished,
   }) => PortalSession._(
     cas: cas,
     createHttp: createHttp,
+    transportDio: transportDio,
     prepareNetwork: prepareNetwork ?? () async {},
+    prepareForcedVpn: prepareForcedVpn,
     resetNetwork: resetNetwork ?? () async {},
     readEstablished: readEstablished ?? () async => {},
     writeEstablished: writeEstablished ?? (_) async {},
@@ -133,8 +143,10 @@ class PortalSession {
 
   final CasSession _cas;
   final Future<void> Function() _prepareNetwork;
+  final Future<void> Function() _prepareForcedVpn;
   final Future<void> Function() _resetNetwork;
   final PortalHttp Function(CookieJar jar)? _createHttp;
+  final Dio? _transportDio;
   final Future<Map<String, EstablishedEntry>> Function() _readEstablished;
   final Future<void> Function(Map<String, EstablishedEntry>) _writeEstablished;
 
@@ -560,6 +572,7 @@ class PortalSession {
       return;
     }
     _transport = CampusTransport.authenticated(
+      dio: _transportDio,
       cookieStore: _cas.cookies,
       options: BaseOptions(
         headers: {
@@ -567,10 +580,10 @@ class PortalSession {
           'Accept-Language': 'zh-CN,en;q=0.9,en-US;q=0.8',
         },
       ),
-      beforeRequest: () async {
+      beforeRequestWithOptions: (options, forceVpn) async {
         if (_clearing case final clearing?) await clearing;
         _cas.cookies.checkGeneration(generation);
-        await _prepareNetwork();
+        await (forceVpn ? _prepareForcedVpn() : _prepareNetwork());
         _cas.cookies.checkGeneration(generation);
       },
       checkSession: () => _cas.cookies.checkGeneration(generation),
@@ -925,6 +938,7 @@ class _PortalLandingSpec extends ServiceAuthSpec<Response<dynamic>> {
     final response = await transport.get(
       casLandingUri,
       cancelToken: cancelToken,
+      idempotent: false,
     );
     if (isGlobalAuthExpired(response) || (response.statusCode ?? 0) >= 400) {
       throw PortalLoginError(

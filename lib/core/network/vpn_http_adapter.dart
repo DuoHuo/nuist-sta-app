@@ -17,6 +17,23 @@ export 'shared_http_pool.dart' show DirectPoolResettable;
 /// 单次请求是否必须经过校园 VPN；只用于本地选路，不会发送给服务器。
 const forceVpnKey = 'forceVpn';
 
+/// 解析单次请求的强制 VPN 覆盖标记，非 bool 时抛出 [ArgumentError]。
+bool resolveForceVpn(RequestOptions options, {bool fallback = false}) {
+  final override = options.extra[forceVpnKey];
+  if (override != null && override is! bool) {
+    throw ArgumentError.value(override, forceVpnKey, '必须是 bool');
+  }
+  return override as bool? ?? fallback;
+}
+
+/// 清理单次请求写入 extra 的 VPN 选路与连接池元数据。
+void clearVpnRequestMetadata(Map<String, dynamic> extra) {
+  extra
+    ..remove('vpnDio.engineId')
+    ..remove('vpnDio.usedVpn')
+    ..remove('vpnDio.directGeneration');
+}
+
 /// 校园网检测结果。未知时使用 VPN，不通过实际业务请求试探网络。
 enum CampusNetworkState { unknown, onCampus, offCampus }
 
@@ -292,6 +309,7 @@ class VpnIdempotentRetryInterceptor extends Interceptor {
         if (options.data is FormData) {
           options.data = (options.data as FormData).clone();
         }
+        clearVpnRequestMetadata(options.extra);
         final response = await dio.fetch<dynamic>(options);
         handler.resolve(response);
         return;
@@ -320,21 +338,63 @@ class VpnIdempotentRetryInterceptor extends Interceptor {
           if (options.cancelToken?.isCancelled == true) {
             throw options.cancelToken!.cancelError!;
           }
-          final preparing = connector is VpnGateway
-              ? connector.ensureReady()
-              : connector.prepare();
-          final cancelled = options.cancelToken?.whenCancel.then<VpnSession>(
-            (error) => throw error,
+          final mustUseVpn = resolveForceVpn(
+            options,
+            fallback: adapter.forceVpn,
           );
-          await (cancelled == null
-              ? preparing
-              : Future.any([preparing, cancelled]));
+          var shouldUseVpn = mustUseVpn;
+          if (!mustUseVpn) {
+            final routeTimeout =
+                options.connectTimeout ?? const Duration(seconds: 30);
+            final selecting = adapter._selectRoute();
+            final cancelledRoute = options.cancelToken?.whenCancel.then<bool>(
+              (error) => throw error,
+            );
+            shouldUseVpn =
+                await (cancelledRoute == null
+                        ? selecting
+                        : Future.any<bool>([selecting, cancelledRoute]))
+                    .timeout(
+                      routeTimeout,
+                      onTimeout: () => throw DioException.connectionTimeout(
+                        requestOptions: options,
+                        timeout: routeTimeout,
+                      ),
+                    );
+          }
+          if (shouldUseVpn) {
+            final preparing = connector is VpnGateway
+                ? connector.ensureReady()
+                : connector.prepare();
+            final cancelled = options.cancelToken?.whenCancel.then<VpnSession>(
+              (error) => throw error,
+            );
+            await (cancelled == null
+                    ? preparing
+                    : Future.any<VpnSession>([preparing, cancelled]))
+                .timeout(
+                  adapter.preparationTimeout,
+                  onTimeout: () => throw DioException.connectionTimeout(
+                    requestOptions: options,
+                    timeout: adapter.preparationTimeout,
+                    error: PortalNetworkError(
+                      '校园网络准备超时，请检查网络后重试',
+                      code: 'request_preparation_timeout',
+                      stage: 'request.prepare',
+                      context: {
+                        'timeout_ms': adapter.preparationTimeout.inMilliseconds,
+                      },
+                    ),
+                  ),
+                );
+          }
           if (options.cancelToken?.isCancelled == true) {
             throw options.cancelToken!.cancelError!;
           }
           if (options.data is FormData) {
             options.data = (options.data as FormData).clone();
           }
+          clearVpnRequestMetadata(options.extra);
           final response = await dio.fetch<dynamic>(options);
           handler.resolve(response);
           return;
@@ -379,6 +439,7 @@ class VpnHttpClientAdapter
     required this.connector,
     this.detectCampusNetwork,
     this.forceVpn = false,
+    this.preparationTimeout = const Duration(seconds: 70),
     this.securityContext,
     this.securityContextProvider,
     this.onBadCertificate,
@@ -393,6 +454,9 @@ class VpnHttpClientAdapter
   final VpnConnector connector;
   final CampusNetworkDetector? detectCampusNetwork;
   final bool forceVpn;
+
+  /// VPN 隧道冷启动/恢复准备的独立超时，避免被短 connectTimeout 提前截断。
+  final Duration preparationTimeout;
   final SecurityContext? securityContext;
 
   /// 证书缓存到期重建时取得最新上下文，不捕获过期对象。
@@ -470,12 +534,28 @@ class VpnHttpClientAdapter
   }
 
   /// TLS 预补链沿用与普通请求相同的选路策略，不试探业务接口。
-  Future<HttpClient> createPreparationClient() async {
-    final useVpn = forceVpn || await _selectRoute();
+  Future<HttpClient> createPreparationClient({bool? forceVpn}) async {
+    final mustUseVpn = forceVpn ?? this.forceVpn;
+    final useVpn = mustUseVpn || await _selectRoute();
     if (!useVpn && connector is VpnBoundConnector) {
       await (connector as VpnBoundConnector).ensureBound();
     }
-    return createRoutedClient(useVpn: useVpn);
+    VpnSession? session;
+    if (useVpn && connector is VpnPreparedConnector) {
+      final prepared = connector as VpnPreparedConnector;
+      if (mustUseVpn && prepared is VpnGateway) {
+        session = await prepared.ensureReady();
+      } else {
+        final locked = await prepared.prepare();
+        session = locked.engineId <= 0 && prepared is VpnGateway
+            ? await prepared.ensureReady()
+            : locked;
+      }
+    }
+    return createRoutedClient(
+      useVpn: useVpn,
+      session: connector is VpnGateway ? session : null,
+    );
   }
 
   IOHttpClientAdapter _vpnAdapter({VpnSession? session}) {
@@ -575,18 +655,13 @@ class VpnHttpClientAdapter
     }
 
     try {
-      options.extra.remove('vpnDio.engineId');
-      options.extra.remove('vpnDio.usedVpn');
-      options.extra.remove('vpnDio.directGeneration');
+      clearVpnRequestMetadata(options.extra);
       log?.route = '选路中';
       if (_closed) throw StateError('VPN 客户端已关闭');
       if (!['http', 'https'].contains(options.uri.scheme)) {
         throw ArgumentError('vpnDio 仅支持 HTTP 和 HTTPS');
       }
-      final override = options.extra[forceVpnKey];
-      if (override != null && override is! bool) {
-        throw ArgumentError.value(override, forceVpnKey, '必须是 bool');
-      }
+      final mustUseVpn = resolveForceVpn(options, fallback: forceVpn);
       final aborted = Completer<bool>();
       if (cancelFuture != null) {
         unawaited(
@@ -598,7 +673,6 @@ class VpnHttpClientAdapter
               .then<void>((_) {}, onError: (Object _, StackTrace _) {}),
         );
       }
-      final mustUseVpn = override as bool? ?? forceVpn;
       final selection = mustUseVpn ? Future.value(true) : _selectRoute();
       useVpn = await Future.any([selection, aborted.future]).timeout(
         options.connectTimeout ?? const Duration(seconds: 30),
@@ -640,8 +714,6 @@ class VpnHttpClientAdapter
         }
         if (_closed) throw StateError('VPN 客户端已关闭');
       }
-      // 同一次尝试只选路一次，重放时按最新探测重新选路。
-      options.extra['vpnDio.usedVpn'] = useVpn;
       if (useVpn && connector is VpnGateway) {
         final gateway = connector as VpnGateway;
         gateway.beginVpnRequest();
@@ -670,10 +742,16 @@ class VpnHttpClientAdapter
                 ),
               ),
             ]).timeout(
-              options.connectTimeout ?? const Duration(seconds: 70),
+              preparationTimeout,
               onTimeout: () => throw DioException.connectionTimeout(
                 requestOptions: options,
-                timeout: options.connectTimeout ?? const Duration(seconds: 70),
+                timeout: preparationTimeout,
+                error: PortalNetworkError(
+                  '校园网络准备超时，请检查网络后重试',
+                  code: 'request_preparation_timeout',
+                  stage: 'request.prepare',
+                  context: {'timeout_ms': preparationTimeout.inMilliseconds},
+                ),
               ),
             );
         if (cancelled) {
@@ -684,6 +762,8 @@ class VpnHttpClientAdapter
         }
         if (_closed) throw StateError('VPN 客户端已关闭');
       }
+      // 准备阶段完成后再标记实际出口，避免准备超时/失败误触发传输断连重放。
+      options.extra['vpnDio.usedVpn'] = useVpn;
       if (useVpn && session != null) {
         options.extra['vpnDio.engineId'] = session.engineId;
       } else if (useVpn &&
