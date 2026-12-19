@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../config/campus_config.dart';
+import 'campus_transport.dart';
 import 'passkey_bundle.dart';
 import 'portal_exceptions.dart';
 import 'portal_http.dart';
@@ -252,7 +253,26 @@ class NuistLogin {
           },
         );
       }
-      final target = current.realUri.resolve(location);
+      final resolved = current.realUri.resolve(location);
+      final target = CampusTransport.rewriteIcardCasRedirect(
+        resolved,
+        source: current.realUri,
+      );
+      if (target != resolved) {
+        portalLog(
+          'icard.cas_redirect_rewritten',
+          fields: {
+            'service': 'icard',
+            'stage': 'cas.redirect',
+            'status_code': current.statusCode,
+            'reason_code': 'icard_internal_cas_redirect',
+            'details': {
+              'original_path': resolved.path,
+              'rewritten_path': target.path,
+            },
+          },
+        );
+      }
       if (!followServiceRedirects &&
           (target.host != auth.host ||
               !target.path.startsWith('/authserver/'))) {

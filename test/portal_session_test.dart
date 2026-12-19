@@ -2537,4 +2537,205 @@ void main() {
     await portal.ensureLoggedIn('https://jwxt.test/callback');
     expect(landingIdempotent, [false]);
   });
+
+  test('一卡通 CAS 内网 302 兜底改写规则准确且不误伤其他地址', () {
+    final icardSource = Uri.parse(
+      'https://${CampusHosts.icard}/berserker-auth/cas/callback/wisedu?ticket=ST-1',
+    );
+    final encodedRedirect =
+        'redirectUrl=https%3A%2F%2F${CampusHosts.icard}'
+        '%2Fplat-pc%2F%3Fname%3DloginTransit';
+    final leaked = Uri.parse(
+      'http://172.16.39.83:60021/cas/callback/wisedu?$encodedRedirect',
+    );
+    final expected =
+        'https://${CampusHosts.icard}/berserker-auth/cas/callback/wisedu'
+        '?$encodedRedirect';
+
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(
+        leaked,
+        source: icardSource,
+      ).toString(),
+      expected,
+    );
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(leaked).toString(),
+      expected,
+    );
+
+    final withExtra = Uri.parse(
+      'http://172.16.39.83:60021/cas/callback/wisedu?$encodedRedirect&ticket=ST-2#ok',
+    );
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(
+        withExtra,
+        source: icardSource,
+      ).toString(),
+      'https://${CampusHosts.icard}/berserker-auth/cas/callback/wisedu'
+      '?$encodedRedirect&ticket=ST-2#ok',
+    );
+    final alreadyPrefixed = Uri.parse(
+      'http://172.16.39.83:60021/berserker-auth/cas/callback/wisedu?$encodedRedirect',
+    );
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(
+        alreadyPrefixed,
+        source: icardSource,
+      ).toString(),
+      expected,
+    );
+
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(
+        leaked,
+        source: Uri.parse('https://${CampusHosts.jwxt}/cas'),
+      ),
+      leaked,
+    );
+    final nonCas = Uri.parse('http://172.16.39.83:60021/plat-pc/?a=1');
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(nonCas, source: icardSource),
+      nonCas,
+    );
+    final loopback = Uri.parse(
+      'http://127.0.0.1:60021/cas/callback/wisedu?$encodedRedirect',
+    );
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(loopback, source: icardSource),
+      loopback,
+    );
+    final normal = Uri.parse(expected);
+    expect(
+      CampusTransport.rewriteIcardCasRedirect(normal, source: icardSource),
+      normal,
+    );
+  });
+
+  test('IcardSpec.establish 遇到内网 302 回调时改写为外部域名并保留会话 Cookie', () async {
+    final store = PortalCookieStore(storage: _MemoryStorage());
+    final requested = <String>[];
+    String? secondHopCookie;
+    final encodedRedirect =
+        'redirectUrl=https%3A%2F%2F${CampusHosts.icard}'
+        '%2Fplat-pc%2F%3Fname%3DloginTransit';
+    final dio = Dio()
+      ..httpClientAdapter = _Adapter((options) {
+        requested.add(options.uri.toString());
+        if (options.uri.host == CampusHosts.icard &&
+            options.uri.path == '/berserker-auth/cas/callback/wisedu' &&
+            options.uri.queryParameters['ticket'] == 'ST-icard-1') {
+          return ResponseBody.fromString(
+            '',
+            302,
+            headers: {
+              'set-cookie': ['JSESSIONID=icard-sid; Path=/; HttpOnly'],
+              'location': [
+                'http://172.16.39.83:60021/cas/callback/wisedu?$encodedRedirect',
+              ],
+            },
+          );
+        }
+        if (options.uri.host == CampusHosts.icard &&
+            options.uri.path == '/berserker-auth/cas/callback/wisedu' &&
+            !options.uri.queryParameters.containsKey('ticket')) {
+          secondHopCookie = options.headers['cookie']?.toString();
+          return ResponseBody.fromString(
+            '',
+            302,
+            headers: {
+              'location': [
+                'https://${CampusHosts.icard}/plat-pc/?name=loginTransit&synjones-auth=icard-jwt-1',
+              ],
+            },
+          );
+        }
+        if (options.uri.host == CampusHosts.icard &&
+            options.uri.path == '/plat-pc/') {
+          return ResponseBody.fromString('ok', 200);
+        }
+        return ResponseBody.fromString('unexpected ${options.uri}', 404);
+      });
+    addTearDown(() => dio.close(force: true));
+
+    final transport = CampusTransport.authenticated(
+      dio: dio,
+      cookieStore: store,
+    );
+    final session = await const IcardSpec().establish(
+      transport,
+      Uri.parse('${PortalServices.icard}&ticket=ST-icard-1'),
+    );
+    expect(session.token, 'icard-jwt-1');
+    expect(secondHopCookie, contains('JSESSIONID=icard-sid'));
+    expect(requested, [
+      '${PortalServices.icard}&ticket=ST-icard-1',
+      'https://${CampusHosts.icard}/berserker-auth/cas/callback/wisedu?$encodedRedirect',
+      'https://${CampusHosts.icard}/plat-pc/?name=loginTransit&synjones-auth=icard-jwt-1',
+    ]);
+    expect(requested.any((url) => url.contains('172.16.39.83')), isFalse);
+  });
+
+  test('NuistLogin 跟随服务重定向时同样对一卡通内网 302 进行兜底改写', () async {
+    final store = PortalCookieStore(storage: _MemoryStorage());
+    final requested = <String>[];
+    final encodedRedirect =
+        'redirectUrl=https%3A%2F%2F${CampusHosts.icard}'
+        '%2Fplat-pc%2F%3Fname%3DloginTransit';
+    final http = _http(store.openJar(), (options) {
+      requested.add(options.uri.toString());
+      if (options.uri.host == CampusHosts.authserver &&
+          options.uri.path == '/authserver/login') {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': ['${PortalServices.icard}&ticket=ST-sso-1'],
+          },
+        );
+      }
+      if (options.uri.host == CampusHosts.icard &&
+          options.uri.path == '/berserker-auth/cas/callback/wisedu' &&
+          options.uri.queryParameters['ticket'] == 'ST-sso-1') {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': [
+              'http://172.16.39.83:60021/cas/callback/wisedu?$encodedRedirect',
+            ],
+          },
+        );
+      }
+      if (options.uri.host == CampusHosts.icard &&
+          options.uri.path == '/berserker-auth/cas/callback/wisedu' &&
+          !options.uri.queryParameters.containsKey('ticket')) {
+        return ResponseBody.fromString(
+          '',
+          302,
+          headers: {
+            'location': [
+              'https://${CampusHosts.icard}/plat-pc/?name=loginTransit&synjones-auth=icard-jwt-2',
+            ],
+          },
+        );
+      }
+      if (options.uri.host == CampusHosts.icard &&
+          options.uri.path == '/plat-pc/') {
+        return ResponseBody.fromString('ok', 200);
+      }
+      return ResponseBody.fromString('unexpected ${options.uri}', 404);
+    });
+    addTearDown(() => http.dio.close(force: true));
+
+    final landed = await NuistLogin(
+      http: http,
+      bundle: _bundle(),
+    ).login(PortalServices.icard, followServiceRedirects: true);
+    expect(
+      landed,
+      'https://${CampusHosts.icard}/plat-pc/?name=loginTransit&synjones-auth=icard-jwt-2',
+    );
+    expect(requested.any((url) => url.contains('172.16.39.83')), isFalse);
+  });
 }

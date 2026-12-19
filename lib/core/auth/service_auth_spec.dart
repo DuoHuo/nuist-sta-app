@@ -191,7 +191,8 @@ class IcardSpec extends ServiceAuthSpec<IcardSession> {
     CampusTransport transport,
     Uri casLandingUri,
   ) async {
-    final response = await transport.get(casLandingUri, idempotent: false);
+    final landing = CampusTransport.rewriteIcardCasRedirect(casLandingUri);
+    final response = await transport.get(landing, idempotent: false);
     _validateLanding(response);
     final token = response.realUri.queryParameters['synjones-auth'];
     if (token == null || token.isEmpty) {

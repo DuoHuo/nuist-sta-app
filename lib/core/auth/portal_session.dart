@@ -935,8 +935,13 @@ class _PortalLandingSpec extends ServiceAuthSpec<Response<dynamic>> {
     CampusTransport transport,
     Uri casLandingUri,
   ) async {
+    final landing =
+        Uri.parse(casServiceUrl).host.toLowerCase() ==
+            CampusHosts.icard.toLowerCase()
+        ? CampusTransport.rewriteIcardCasRedirect(casLandingUri)
+        : casLandingUri;
     final response = await transport.get(
-      casLandingUri,
+      landing,
       cancelToken: cancelToken,
       idempotent: false,
     );

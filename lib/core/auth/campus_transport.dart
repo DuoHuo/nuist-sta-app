@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 
 import '../config/campus_config.dart';
 import '../network/mock_transport.dart';
+import '../logging/app_log.dart';
 import '../logging/http_diagnostics.dart';
 import '../logging/diagnostic_error.dart';
 import '../network/shared_http_pool.dart';
@@ -392,12 +393,70 @@ class CampusTransport {
     }
     installHttpDiagnostics(this.dio);
   }
+  static final _log = AppLog.logger('core.auth.campus_transport');
   late final Dio dio;
   final AiaTrust trust;
   final PortalCookieStore? cookieStore;
   static const timeout = Duration(seconds: 30);
   static bool isRedirect(int? status) =>
       const {301, 302, 303, 307, 308}.contains(status);
+
+  /// 一卡通 CAS 回调后端经反代后，偶发将 302 Location 拼成内网地址
+  ///（如 `http://<内网IP>:<端口>/cas/callback/wisedu?redirectUrl=...`），
+  /// 此处将其兜底改写回 `https://<icard>/berserker-auth/cas/...`。
+  ///
+  /// 仅当 [source] 为空或指向 [CampusHosts.icard]，且 [target] 指向私有 IPv4
+  /// 的 `/cas` 路径时生效；其余情况原样返回 [target]。
+  static Uri rewriteIcardCasRedirect(Uri target, {Uri? source}) {
+    if (source != null &&
+        source.host.toLowerCase() != CampusHosts.icard.toLowerCase()) {
+      return target;
+    }
+    if (target.scheme != 'http' && target.scheme != 'https') {
+      return target;
+    }
+    if (!_isPrivateIpv4(target.host)) {
+      return target;
+    }
+    final path = target.path;
+    final String rewrittenPath;
+    if (path == '/cas' || path.startsWith('/cas/')) {
+      rewrittenPath = '/berserker-auth$path';
+    } else if (path == '/berserker-auth/cas' ||
+        path.startsWith('/berserker-auth/cas/')) {
+      rewrittenPath = path;
+    } else {
+      return target;
+    }
+    return Uri(
+      scheme: 'https',
+      host: CampusHosts.icard,
+      path: rewrittenPath,
+      query: target.hasQuery ? target.query : null,
+      fragment: target.hasFragment ? target.fragment : null,
+    );
+  }
+
+  static bool _isPrivateIpv4(String host) {
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    final octets = <int>[];
+    for (final part in parts) {
+      if (part.isEmpty ||
+          part.length > 3 ||
+          !part.codeUnits.every((c) => c >= 48 && c <= 57)) {
+        return false;
+      }
+      final value = int.tryParse(part);
+      if (value == null || value > 255) return false;
+      octets.add(value);
+    }
+    final a = octets[0];
+    final b = octets[1];
+    return a == 10 ||
+        (a == 172 && b >= 16 && b <= 31) ||
+        (a == 192 && b == 168);
+  }
 
   /// 全局失效只识别非 5xx 的拒绝状态及明确的 CAS 登录特征。
   static bool isGlobalAuthExpired(
@@ -597,9 +656,9 @@ class CampusTransport {
           context: {'status_code': current.statusCode},
         );
       }
-      final Uri target;
+      final Uri resolved;
       try {
-        target = current.realUri.resolve(location);
+        resolved = current.realUri.resolve(location);
       } on FormatException catch (error, stack) {
         Error.throwWithStackTrace(
           PortalLoginError(
@@ -614,6 +673,22 @@ class CampusTransport {
             },
           ),
           stack,
+        );
+      }
+      final target = rewriteIcardCasRedirect(resolved, source: current.realUri);
+      if (target != resolved) {
+        _log.info(
+          'icard.cas_redirect_rewritten',
+          fields: {
+            'service': 'icard',
+            'stage': 'http.redirect',
+            'status_code': current.statusCode,
+            'reason_code': 'icard_internal_cas_redirect',
+            'details': {
+              'original_path': resolved.path,
+              'rewritten_path': target.path,
+            },
+          },
         );
       }
       if (sameHost &&
