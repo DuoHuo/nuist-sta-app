@@ -368,4 +368,112 @@ void main() {
     expect(importBtn.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('静默刷新成功后短暂显示对勾并恢复，手动刷新与点击打断行为正常', (tester) async {
+    _load(manual: [_course('a', '测试课甲')]);
+    await bind(tester, true);
+    final autoPending = Completer<TimetableSnapshot>();
+    TimetableController.fetchSnapshot = (term, {baseSettings}) =>
+        autoPending.future;
+
+    await pumpPage(tester);
+    await tester.pump();
+    expect(
+      find.byKey(const Key('timetable_syncing_indicator')),
+      findsOneWidget,
+    );
+
+    autoPending.complete(
+      TimetableSnapshot(
+        courses: [_course('K1|01', '测试课乙', source: CourseSource.jwxt)],
+        periods: TimetableController.defaultPeriods(),
+        settings: TimetableSettings(
+          termStartDate: _termStart,
+          termStartFromJwxt: true,
+        ),
+      ),
+    );
+    await _settleIo(tester);
+
+    // 静默刷新成功：不弹 SnackBar，顶栏短暂置为对勾。
+    expect(_c.lastSyncOutcome?.automatic, isTrue);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      find.byKey(const Key('timetable_sync_success_icon')),
+      findsOneWidget,
+    );
+
+    // 停留结束后自动恢复为同步图标。
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('timetable_sync_success_icon')), findsNothing);
+    expect(find.byIcon(Icons.sync), findsOneWidget);
+
+    // 手动刷新成功仍弹「已更新」，不触发静默对勾。
+    TimetableController.fetchSnapshot = (term, {baseSettings}) async =>
+        TimetableSnapshot(
+          courses: [_course('K1|01', '测试课丙', source: CourseSource.jwxt)],
+          periods: TimetableController.defaultPeriods(),
+          settings: TimetableSettings(
+            termStartDate: _termStart,
+            termStartFromJwxt: true,
+          ),
+        );
+    await tester.tap(find.byTooltip('同步'));
+    await _settleIo(tester);
+    expect(find.text('已更新'), findsOneWidget);
+    expect(find.byKey(const Key('timetable_sync_success_icon')), findsNothing);
+    ScaffoldMessenger.of(tester.element(find.byType(TimetablePage)))
+        .hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+
+    // 对勾显示期间点击同步按钮可直接打断并开始手动同步。
+    final manualPending = Completer<TimetableSnapshot>();
+    var firstAuto = true;
+    final origSyncClock = TimetableController.syncClock;
+    addTearDown(() => TimetableController.syncClock = origSyncClock);
+    TimetableController.syncClock = () =>
+        DateTime.now().add(const Duration(hours: 3));
+    TimetableController.fetchSnapshot = (term, {baseSettings}) {
+      if (firstAuto) {
+        firstAuto = false;
+        return Future.value(
+          TimetableSnapshot(
+            courses: [_course('K1|01', '测试课丁', source: CourseSource.jwxt)],
+            periods: TimetableController.defaultPeriods(),
+            settings: TimetableSettings(
+              termStartDate: _termStart,
+              termStartFromJwxt: true,
+            ),
+          ),
+        );
+      }
+      return manualPending.future;
+    };
+    unawaited(_c.onAppStart());
+    await _settleIo(tester);
+    expect(
+      find.byKey(const Key('timetable_sync_success_icon')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byTooltip('同步'));
+    await tester.pump();
+    expect(
+      find.byKey(const Key('timetable_syncing_indicator')),
+      findsOneWidget,
+    );
+    manualPending.complete(
+      TimetableSnapshot(
+        courses: [_course('K1|01', '测试课戊', source: CourseSource.jwxt)],
+        periods: TimetableController.defaultPeriods(),
+        settings: TimetableSettings(
+          termStartDate: _termStart,
+          termStartFromJwxt: true,
+        ),
+      ),
+    );
+    await _settleIo(tester);
+    expect(find.byKey(const Key('timetable_sync_success_icon')), findsNothing);
+  });
 }

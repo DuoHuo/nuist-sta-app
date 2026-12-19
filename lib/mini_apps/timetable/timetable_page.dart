@@ -85,6 +85,11 @@ class _TimetablePageState extends State<TimetablePage> {
   static bool _sessionExpiryNotified = false;
   static bool _sessionExpiryWatching = false;
 
+  static const _syncSuccessDuration = Duration(milliseconds: 1500);
+  StreamSubscription<TimetableSyncOutcome>? _syncOutcomeSub;
+  Timer? _syncSuccessTimer;
+  final ValueNotifier<bool> _showSyncSuccess = ValueNotifier<bool>(false);
+
   /// AS-1：顶栏同步图标是否显示失败圆点（最近一次自动同步失败，下次成功后清除）。
   bool get _showSyncErrorDot => _host.lastAutoSyncFailed;
 
@@ -109,6 +114,7 @@ class _TimetablePageState extends State<TimetablePage> {
     );
     _host.addListener(_onHostChanged);
     _host.addListener(_maybeShowSessionExpired);
+    _syncOutcomeSub = _host.syncOutcomes.listen(_onSyncOutcome);
     _syncViewingListener();
     _watchSessionExpiry(_host);
     unawaited(_host.refreshNextDayReminderWeather(_weather));
@@ -135,10 +141,42 @@ class _TimetablePageState extends State<TimetablePage> {
   }
 
   void _onHostChanged() {
+    if (!identical(_controller, _host) ||
+        _host.manualSyncing ||
+        _host.syncStatus == TimetableSyncStatus.syncing) {
+      _clearSyncSuccessHint();
+    }
     _syncViewingListener();
     _syncAlertCoordinator();
     _syncPageToViewingWeek();
     _queuePendingChangeAlert();
+  }
+
+  /// 仅在静默（自动）刷新成功且当前停留在主课表可见页时，短暂把同步图标置为「√」。
+  void _onSyncOutcome(TimetableSyncOutcome outcome) {
+    if (!outcome.automatic || !outcome.success) return;
+    if (!mounted ||
+        !_ready ||
+        !identical(_controller, _host) ||
+        _host.manualSyncing ||
+        !AppNavigation.isVisibleOf(context) ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    _syncSuccessTimer?.cancel();
+    _showSyncSuccess.value = true;
+    _syncSuccessTimer = Timer(_syncSuccessDuration, () {
+      _syncSuccessTimer = null;
+      if (mounted) _showSyncSuccess.value = false;
+    });
+  }
+
+  void _clearSyncSuccessHint() {
+    _syncSuccessTimer?.cancel();
+    _syncSuccessTimer = null;
+    if (_showSyncSuccess.value) {
+      _showSyncSuccess.value = false;
+    }
   }
 
   void _syncViewingListener() {
@@ -385,6 +423,7 @@ class _TimetablePageState extends State<TimetablePage> {
   /// 顶栏同步图标：[TimetableController.manualSync]（不受节流）；未绑定门户时直接去登录，
   /// 不发请求也不弹网络失败。导入课表不支持教务同步。
   Future<void> _manualSync() async {
+    _clearSyncSuccessHint();
     final controller = _controller;
     if (controller.manualSyncing) return;
     final result = await controller.manualSync();
@@ -487,6 +526,9 @@ class _TimetablePageState extends State<TimetablePage> {
     if (!identical(_attachedViewing, _host)) {
       _attachedViewing?.removeListener(_syncPageToViewingWeek);
     }
+    _syncOutcomeSub?.cancel();
+    _syncSuccessTimer?.cancel();
+    _showSyncSuccess.dispose();
     _host.removeListener(_maybeShowSessionExpired);
     _host.removeListener(_onHostChanged);
     _pageController?.dispose();
@@ -612,6 +654,7 @@ class _TimetablePageState extends State<TimetablePage> {
           active.viewingWeekListenable,
           active.syncStateListenable,
           active.scheduleViewListenable,
+          _showSyncSuccess,
           if (!isViewingPrimary) _host.syncStateListenable,
         ]);
         final emptyStateListenable = Listenable.merge([
@@ -663,6 +706,8 @@ class _TimetablePageState extends State<TimetablePage> {
                                 (hostState.isViewingPrimary &&
                                     _host.syncStatus ==
                                         TimetableSyncStatus.syncing),
+                            syncSuccess:
+                                isViewingPrimary && _showSyncSuccess.value,
                             syncError: _showSyncErrorDot,
                             onSettings: _openSettings,
                             onExport: _openExport,
@@ -871,6 +916,7 @@ class _TopBar extends StatelessWidget {
     required this.scheduleLabel,
     this.weekPending = false,
     this.syncing = false,
+    this.syncSuccess = false,
     this.syncError = false,
     required this.onWeekTap,
     required this.onSwitchSchedule,
@@ -890,6 +936,9 @@ class _TopBar extends StatelessWidget {
   final String scheduleLabel;
   final bool weekPending;
   final bool syncing;
+
+  /// 静默刷新成功后短暂显示「√」反馈。
+  final bool syncSuccess;
 
   /// AS-1：上次自动同步失败（同步图标右上角画圆点，读屏「同步，上次同步失败」）。
   final bool syncError;
@@ -1062,24 +1111,87 @@ class _TopBar extends StatelessWidget {
               onTap: onExport,
               tooltip: '导出到 WakeUp',
             ),
-            if (syncing)
-              SizedBox(
+            _SyncActionButton(
+              syncing: syncing,
+              syncSuccess: syncSuccess,
+              syncError: syncError,
+              color: titleColor,
+              onSync: onSync,
+            ),
+            _IconBtn(
+              key: const Key('timetable_settings_button'),
+              icon: Icons.settings_outlined,
+              onTap: onSettings,
+              tooltip: '设置',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SyncActionButton extends StatelessWidget {
+  const _SyncActionButton({
+    required this.syncing,
+    required this.syncSuccess,
+    required this.syncError,
+    required this.color,
+    required this.onSync,
+  });
+
+  final bool syncing;
+  final bool syncSuccess;
+  final bool syncError;
+  final Color color;
+  final VoidCallback onSync;
+
+  static Widget _fadeScaleTransition(
+    Widget child,
+    Animation<double> animation, {
+    bool rotateSync = false,
+  }) {
+    Widget result = ScaleTransition(
+      scale: animation.drive(Tween<double>(begin: 0.72, end: 1.0)),
+      child: child,
+    );
+    if (rotateSync) {
+      result = RotationTransition(
+        turns: animation.drive(Tween<double>(begin: -0.125, end: 0.0)),
+        child: result,
+      );
+    }
+    return FadeTransition(opacity: animation, child: result);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : Duration(milliseconds: syncSuccess ? 260 : 220);
+    return SizedBox(
+      width: TimetableTheme.iconTapSize,
+      height: TimetableTheme.iconTapSize,
+      child: AnimatedSwitcher(
+        duration: duration,
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, animation) =>
+            _fadeScaleTransition(child, animation),
+        child: syncing
+            ? Center(
                 key: const Key('timetable_syncing_indicator'),
-                width: TimetableTheme.iconTapSize,
-                height: TimetableTheme.iconTapSize,
-                child: Center(
-                  child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: titleColor,
-                    ),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: color,
                   ),
                 ),
               )
-            else
-              Semantics(
+            : Semantics(
                 key: const Key('timetable_sync_button'),
                 container: true,
                 button: true,
@@ -1090,8 +1202,40 @@ class _TopBar extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    _IconBtn(icon: Icons.sync, onTap: onSync, tooltip: '同步'),
-                    if (syncError)
+                    SizedBox(
+                      width: TimetableTheme.iconTapSize,
+                      height: TimetableTheme.iconTapSize,
+                      child: IconButton(
+                        tooltip: '同步',
+                        onPressed: onSync,
+                        color: color,
+                        icon: AnimatedSwitcher(
+                          duration: duration,
+                          switchInCurve: Curves.easeOutCubic,
+                          switchOutCurve: Curves.easeInCubic,
+                          transitionBuilder: (child, animation) =>
+                              _fadeScaleTransition(
+                                child,
+                                animation,
+                                rotateSync:
+                                    child.key ==
+                                    const ValueKey('timetable_sync_idle_icon'),
+                              ),
+                          child: syncSuccess
+                              ? const Icon(
+                                  Icons.check,
+                                  key: Key('timetable_sync_success_icon'),
+                                  size: TimetableTheme.iconSize,
+                                )
+                              : const Icon(
+                                  Icons.sync,
+                                  key: ValueKey('timetable_sync_idle_icon'),
+                                  size: TimetableTheme.iconSize,
+                                ),
+                        ),
+                      ),
+                    ),
+                    if (syncError && !syncSuccess)
                       const Positioned(
                         top: 10,
                         right: 10,
@@ -1112,14 +1256,6 @@ class _TopBar extends StatelessWidget {
                   ],
                 ),
               ),
-            _IconBtn(
-              key: const Key('timetable_settings_button'),
-              icon: Icons.settings_outlined,
-              onTap: onSettings,
-              tooltip: '设置',
-            ),
-          ],
-        ),
       ),
     );
   }
