@@ -17,6 +17,7 @@ class ElectricityController extends ChangeNotifier {
     Future<bool> Function()? bindingCheck,
     Future<ElecRoom?> Function()? readRoom,
     Future<ElecReading?> Function(ElecRoom room)? readLatest,
+    Future<List<ElecReading>> Function(ElecRoom room)? readHistory,
     Future<double> Function(ElecRoom room)? queryBalance,
     Future<void> Function(ElecRoom room, ElecReading reading)? appendReading,
     Future<DateTime?> Function()? readLastAutomaticAttempt,
@@ -25,6 +26,7 @@ class ElectricityController extends ChangeNotifier {
   }) : _bindingCheck = bindingCheck ?? PortalIdentity.isBound,
        _readRoom = readRoom ?? ElectricityStore.readRoom,
        _readLatest = readLatest ?? ElectricityStore.latest,
+       _readHistory = readHistory ?? ElectricityStore.readHistory,
        _queryBalance = queryBalance ?? ElectricityApi.queryBalance,
        _appendReading = appendReading ?? ElectricityStore.appendReading,
        _readLastAutomaticAttempt =
@@ -41,6 +43,7 @@ class ElectricityController extends ChangeNotifier {
     required Future<bool> Function() bindingCheck,
     required Future<ElecRoom?> Function() readRoom,
     required Future<ElecReading?> Function(ElecRoom room) readLatest,
+    Future<List<ElecReading>> Function(ElecRoom room)? readHistory,
     required Future<double> Function(ElecRoom room) queryBalance,
     required Future<void> Function(ElecRoom room, ElecReading reading)
     appendReading,
@@ -51,6 +54,7 @@ class ElectricityController extends ChangeNotifier {
     bindingCheck: bindingCheck,
     readRoom: readRoom,
     readLatest: readLatest,
+    readHistory: readHistory,
     queryBalance: queryBalance,
     appendReading: appendReading,
     readLastAutomaticAttempt: readLastAutomaticAttempt ?? () async => null,
@@ -70,6 +74,7 @@ class ElectricityController extends ChangeNotifier {
   final Future<bool> Function() _bindingCheck;
   final Future<ElecRoom?> Function() _readRoom;
   final Future<ElecReading?> Function(ElecRoom room) _readLatest;
+  final Future<List<ElecReading>> Function(ElecRoom room) _readHistory;
   final Future<double> Function(ElecRoom room) _queryBalance;
   final Future<void> Function(ElecRoom room, ElecReading reading)
   _appendReading;
@@ -250,6 +255,7 @@ class ElectricityController extends ChangeNotifier {
     }
   }
 
+  /// 保存新绑定宿舍并立即刷新一次余额。
   Future<void> bindRoom(ElecRoom room) async {
     await _ensureLocalLoaded();
     await _log.operation('room.bind', () async {
@@ -262,9 +268,10 @@ class ElectricityController extends ChangeNotifier {
     });
   }
 
+  /// 读取当前绑定宿舍的本地历史电费读数列表。
   Future<List<ElecReading>> history() {
     final room = _room;
     if (room == null) return Future.value(const []);
-    return ElectricityStore.readHistory(room);
+    return _readHistory(room);
   }
 }
