@@ -13,12 +13,22 @@ const bulletinManifest = AppManifest(
   icon: Icons.campaign_outlined,
   entry: _entry,
   homeCard: _homeCard,
+  homeCardContribution: HomeCardContribution(
+    builder: _homeCardSized,
+    supportedSizes: {HomeCardSize.compact, HomeCardSize.full},
+    defaultSize: HomeCardSize.full,
+    defaultOrder: 5,
+    onRefresh: _homeRefresh,
+  ),
   onHomeRefresh: _homeRefresh,
 );
 
 Widget _entry(BuildContext context) => const BulletinPage();
 
 Widget _homeCard(BuildContext context) => const BulletinHomeCard();
+
+Widget _homeCardSized(BuildContext context, HomeCardSize size) =>
+    BulletinHomeCard(size: size);
 
 /// 订阅关闭时 [BulletinController.refreshFeed] 自己会直接返回。
 Future<void> _homeRefresh() => BulletinController.instance.refreshFeed();
