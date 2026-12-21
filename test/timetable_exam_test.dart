@@ -1730,10 +1730,6 @@ void main() {
               return const Scaffold(body: Text('TIMETABLE_TARGET'));
             },
           ),
-          GoRoute(
-            path: '/apps/exam-schedule/settings',
-            builder: (_, _) => const TimetableExamSettingsPage(),
-          ),
         ],
       );
       addTearDown(router.dispose);
