@@ -61,7 +61,8 @@ include(flutter/generated_plugins.cmake)
 # 复用原生校园网络库，由 Cargo 负责增量编译和锁文件校验。
 set(VPN_TARGET_DIR "${CMAKE_BINARY_DIR}/rust-vpn")
 add_custom_target(nuist_vpn ALL
-  COMMAND cargo build --locked --target-dir "${VPN_TARGET_DIR}" $<$<NOT:$<CONFIG:Debug>>:--release>
+  COMMAND cargo build --locked --target-dir "${VPN_TARGET_DIR}"
+          --profile $<IF:$<CONFIG:Debug>,dev,release>
   WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../native/vpn"
   VERBATIM)
 add_dependencies(${BINARY_NAME} nuist_vpn)
