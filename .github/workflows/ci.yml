@@ -348,3 +348,63 @@ jobs:
           flutter build apk --release --target-platform android-arm64 --config-only
           cd android
           gradle :app:lintVitalRelease
+
+  build-windows:
+    if: "!startsWith(github.event.head_commit.message, 'chore(release)') && !startsWith(github.event.pull_request.title, 'chore(release)')"
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Set up Rust
+        working-directory: native/vpn
+        run: |
+          rustup show
+          cargo --version
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/vpn -> ../../build/rust-host
+          shared-key: windows-vpn
+          key: ${{ hashFiles('native/vpn/rust-toolchain.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test Rust VPN core and build host library
+        working-directory: native/vpn
+        run: |
+          cargo test --locked --target-dir ../../build/rust-host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked --target-dir ../../build/rust-host
+
+      - name: Run Windows Flutter tests
+        run: flutter test --no-pub "--dart-define=VPN_NATIVE_LIBRARY=$pwd/build/rust-host/debug/nuist_vpn.dll"
+
+      - name: Build Windows x64 package
+        run: |
+          flutter build windows --no-pub --release --dart-define=APP_CHANNEL=ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bundle = 'build/windows/x64/runner/Release'
+          foreach ($file in 'nuist_sta_app.exe','nuist_vpn.dll','flutter_windows.dll','WebView2Loader.dll','flutter_inappwebview_windows_plugin.dll','data/app.so','data/flutter_assets/assets/map/windows/maplibre-gl.js') {
+            if (!(Test-Path "$bundle/$file")) { throw "缺少 $file" }
+          }
+          Compress-Archive -Path "$bundle/*" -DestinationPath build/NUIST-Desktop-x64.zip
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v7
+        with:
+          name: NUIST-Desktop-x64
+          path: build/NUIST-Desktop-x64.zip
+          retention-days: 14
+          if-no-files-found: error
