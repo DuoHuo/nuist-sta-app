@@ -21,6 +21,7 @@ class PullToRefresh extends StatefulWidget {
     super.key,
     required RefreshCallback this._onRefresh,
     required this.child,
+    this.enabled = true,
   }) : _onBatch = null;
 
   /// 整页刷新结束后统一提示，重试与下拉共用指示器和进行中的任务。
@@ -28,12 +29,16 @@ class PullToRefresh extends StatefulWidget {
     super.key,
     required Future<RefreshBatch> Function() onRefresh,
     required this.child,
+    this.enabled = true,
   }) : _onBatch = onRefresh,
        _onRefresh = null;
 
   final RefreshCallback? _onRefresh;
   final Future<RefreshBatch> Function()? _onBatch;
   final Widget child;
+
+  /// 为 `false` 时禁用下拉手势，但保持子树结构稳定，不重置子滚动位置。
+  final bool enabled;
 
   @override
   State<PullToRefresh> createState() => _PullToRefreshState();
@@ -52,6 +57,14 @@ class _PullToRefreshState extends State<PullToRefresh> {
   final ValueNotifier<double> _progress = ValueNotifier<double>(0.0);
   bool _refreshing = false;
 
+  @override
+  void didUpdateWidget(covariant PullToRefresh oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && _drag != null) {
+      _setDrag(null);
+    }
+  }
+
   void _setDrag(double? value) {
     _drag = value;
     _progress.value = value == null || value <= 0
@@ -60,7 +73,10 @@ class _PullToRefreshState extends State<PullToRefresh> {
   }
 
   bool _handleScroll(ScrollNotification n) {
-    if (n.depth != 0 || n.metrics.axis != Axis.vertical || _refreshing) {
+    if (!widget.enabled ||
+        n.depth != 0 ||
+        n.metrics.axis != Axis.vertical ||
+        _refreshing) {
       return false;
     }
     final atTop = n.metrics.pixels <= n.metrics.minScrollExtent;

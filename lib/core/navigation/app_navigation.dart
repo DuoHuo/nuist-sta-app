@@ -40,6 +40,7 @@ class AppNavigationController extends ChangeNotifier {
   Completer<void>? _gestureEnd;
   int? _pendingIndex;
   bool _notificationScheduled = false;
+  bool _lastCanHandleBack = false;
   bool _disposed = false;
 
   /// 当前路由所属的分支。
@@ -148,6 +149,15 @@ class AppNavigationController extends ChangeNotifier {
   /// 可见分支或全局弹层需要处理返回时，由 Flutter 接管 Android 系统返回。
   bool get canHandleBack =>
       _rootObserver.hasRouteAboveRoot || _backBranch != null;
+
+  /// 当可见分支内 `PopScope.canPop` 动态变化（如进入/退出首页原地编辑）时，
+  /// 触发根壳同步系统返回登记；仅在状态真实变化时通知，避免多余重建。
+  void syncBackRegistration() {
+    final current = canHandleBack;
+    if (current == _lastCanHandleBack) return;
+    _lastCanHandleBack = current;
+    _notifyLater();
+  }
 
   /// 分支是否实际可见，用于首页公告等编排。
   bool isVisible(int index) => _visible.contains(index);
@@ -286,7 +296,10 @@ class AppNavigationController extends ChangeNotifier {
     _notificationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _notificationScheduled = false;
-      if (!_disposed) notifyListeners();
+      if (!_disposed) {
+        _lastCanHandleBack = canHandleBack;
+        notifyListeners();
+      }
     });
     WidgetsBinding.instance.scheduleFrame();
   }

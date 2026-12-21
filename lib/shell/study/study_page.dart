@@ -37,7 +37,7 @@ class StudyPage extends StatelessWidget {
         'labor-score',
       };
       final p = AppPalette.of(context);
-      final bulletin = all.byId['bulletin']?.homeCard;
+      final bulletin = all.byId['bulletin']?.effectiveHomeCard;
       Widget card(AppManifest app) => DeferredWhileHidden(
         key: ValueKey(app.id),
         delay: Duration(milliseconds: 2000 + apps.indexOf(app) * 200),
@@ -70,7 +70,8 @@ class StudyPage extends StatelessWidget {
               const SizedBox(height: 14),
               DeferredWhileHidden(
                 delay: const Duration(milliseconds: 1200),
-                builder: bulletin,
+                builder: (context) =>
+                    bulletin.builder(context, HomeCardSize.full),
               ),
             ],
             for (final app in apps)

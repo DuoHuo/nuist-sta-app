@@ -59,10 +59,11 @@ class AppRegistry {
     final pending = <Future<bool>>[];
     for (final app in apps) {
       final handler = app.onPortalBindingChanged;
+      final homeCard = app.effectiveHomeCard;
       final callbacks = handler != null
           ? <Future<void> Function()>[() => handler(bound)]
           : <Future<void> Function()>{
-              if (app.homeCard != null) ?app.onHomeRefresh,
+              if (homeCard != null) ?(homeCard.onRefresh ?? app.onHomeRefresh),
               ?app.studyCard?.onRefresh,
             };
       for (final callback in callbacks) {

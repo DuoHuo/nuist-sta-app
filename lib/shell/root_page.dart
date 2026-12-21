@@ -343,8 +343,13 @@ class _RootPageState extends State<RootPage> {
                 windowSize: windowSize,
                 child: ClipRect(
                   child: NotificationListener<NavigationNotification>(
-                    // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
-                    onNotification: (_) => !visible,
+                    // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记；
+                    // 可见分支内 PopScope 变化时同步外层返回接管状态。
+                    onNotification: (_) {
+                      if (!visible) return true;
+                      widget.navigation.syncBackRegistration();
+                      return false;
+                    },
                     child: _BranchRootFrame(
                       spec: barSpec,
                       navigation: widget.navigation,
