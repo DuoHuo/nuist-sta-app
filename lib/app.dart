@@ -92,7 +92,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   bool get _askConsent =>
       widget.consent != null ||
       (!kIsWeb &&
-          Platform.isAndroid &&
+          (Platform.isAndroid || Platform.isWindows) &&
           !Platform.environment.containsKey('FLUTTER_TEST'));
 
   bool get _listenForUpdates =>

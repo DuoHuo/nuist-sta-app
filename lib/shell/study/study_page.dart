@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/app_registry.dart';
+import '../../core/colors.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../mini_apps/registry.dart';
@@ -25,7 +27,61 @@ class StudyPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final apps = (registry ?? appRegistry).studyApps;
+    final all = registry ?? appRegistry;
+    final apps = all.studyApps;
+    if (AppNavigationScope.desktopOf(context)) {
+      const summary = {
+        'academic',
+        'scores',
+        'innovation-credit',
+        'labor-score',
+      };
+      final p = AppPalette.of(context);
+      final bulletin = all.byId['bulletin']?.homeCard;
+      Widget card(AppManifest app) => DeferredWhileHidden(
+        key: ValueKey(app.id),
+        delay: Duration(milliseconds: 2000 + apps.indexOf(app) * 200),
+        builder: app.studyCard!.builder,
+      );
+      return Scaffold(
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(0, 0, 24, 24),
+          children: [
+            for (final app in apps.where((a) => a.id == 'student-info'))
+              card(app),
+            if (apps.any((a) => summary.contains(a.id))) ...[
+              const SizedBox(height: 14),
+              Material(
+                color: p.surface,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(13),
+                  side: BorderSide(color: p.divider),
+                ),
+                child: Column(
+                  children: [
+                    for (final app in apps.where((a) => summary.contains(a.id)))
+                      card(app),
+                  ],
+                ),
+              ),
+            ],
+            if (bulletin != null) ...[
+              const SizedBox(height: 14),
+              DeferredWhileHidden(
+                delay: const Duration(milliseconds: 1200),
+                builder: bulletin,
+              ),
+            ],
+            for (final app in apps)
+              if (app.id != 'student-info' && !summary.contains(app.id)) ...[
+                const SizedBox(height: 14),
+                card(app),
+              ],
+          ],
+        ),
+      );
+    }
     return Scaffold(
       appBar: AppBar(title: const Text('学习')),
       body: PullToRefresh.batch(

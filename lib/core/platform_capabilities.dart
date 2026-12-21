@@ -1,0 +1,26 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+/// 只在入口判断插件能力，业务层继续使用同一份数据和会话。
+abstract final class PlatformCapabilities {
+  static bool get _windows =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  static bool get cameraScan => !_windows;
+}
+
+/// 保留原导航栈和返回入口，避免创建没有平台实现的原生视图。
+class MobileOnlyPage extends StatelessWidget {
+  const MobileOnlyPage(this.label, {super.key});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(label)),
+    body: const Center(
+      child: Padding(
+        padding: EdgeInsets.all(24),
+        child: Text('Windows 版暂不支持此功能，请在手机端使用。'),
+      ),
+    ),
+  );
+}

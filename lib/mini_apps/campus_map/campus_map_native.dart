@@ -310,7 +310,6 @@ class CampusMapNative extends StatefulWidget {
   debugBridgeOverride;
 
   /// 从地物列表提取楼宇 ID 到 3D 拉伸高度（米）的映射表，缺省按 3 层估算。
-  @visibleForTesting
   static Map<String, double> extractBuildingHeights(List<CampusPlace> places) =>
       <String, double>{
         for (final place in places)
@@ -321,7 +320,6 @@ class CampusMapNative extends StatefulWidget {
       };
 
   /// 生成预注入 `height_m` 属性的单一楼宇 GeoJSON，同时服务 2D 碰撞箱、选中高亮与 3D 拉伸层。
-  @visibleForTesting
   static Map<String, dynamic> buildBuildingsGeoJsonWithHeights(
     Map<String, dynamic> buildings,
     Map<String, double> heights,

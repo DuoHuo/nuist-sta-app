@@ -5,6 +5,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/layout/app_pane_layout.dart';
 
 void main() {
+  test('桌面布局按安全宽度启用，超宽窗口居中并为右栏留足空间', () {
+    AppPaneLayout layout(double width, {bool desktop = true}) =>
+        AppPaneLayout.resolveGeometry(
+          size: Size(width, 800),
+          viewPadding: const EdgeInsets.symmetric(horizontal: 10),
+          displayFeatures: const [],
+          enableDesktop: desktop,
+        );
+    expect(layout(1019).desktop, isFalse);
+    expect(layout(1020, desktop: false).desktop, isFalse);
+    final normal = layout(1020);
+    expect(normal.desktop, isTrue);
+    expect(normal.home!.width / normal.study!.width, closeTo(1.5, 0.001));
+    expect(
+      normal.study!.width,
+      greaterThanOrEqualTo(AppPaneLayout.minPaneWidth),
+    );
+    final large = layout(2200);
+    expect(large.region.center, large.windowRegion.center);
+    expect(large.region.width, AppPaneLayout.desktopMaxWidth);
+    expect(large.study!.right, closeTo(large.region.right, 0.001));
+  });
+
   test('面板换算保留键盘与无障碍配置，根几何不受键盘避让影响', () {
     final media = MediaQueryData(
       size: const Size(800, 900),

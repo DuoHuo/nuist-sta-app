@@ -26,6 +26,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
       '(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
   late final WebViewController web;
   bool checking = false;
+  bool _loadFailed = false;
   String message = '';
 
   @override
@@ -36,6 +37,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
   }
 
   Future<void> _open() async {
+    if (_loadFailed) setState(() => _loadFailed = false);
     try {
       await web.setJavaScriptMode(JavaScriptMode.unrestricted);
       await web.setUserAgent(_desktopUserAgent);
@@ -43,6 +45,13 @@ class _PuLoginPageState extends State<PuLoginPage> {
         NavigationDelegate(
           onUrlChange: (change) => _checkHome(change.url),
           onPageFinished: _checkHome,
+          onWebResourceError: (error) {
+            if (mounted &&
+                error.isForMainFrame == true &&
+                error.url == 'about:blank') {
+              setState(() => _loadFailed = true);
+            }
+          },
           onHttpError: (error) {
             final uri = error.request?.uri;
             final code = error.response?.statusCode;
@@ -73,7 +82,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
       final login = Uri(path: '/login', queryParameters: {'sid': school});
       await web.loadRequest(Uri.parse('$origin/#$login'));
     } catch (_) {
-      if (mounted) setState(() => message = '无法打开 PU 登录页，请返回后重试');
+      if (mounted) setState(() => _loadFailed = true);
     }
   }
 
@@ -134,17 +143,24 @@ class _PuLoginPageState extends State<PuLoginPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('PU 官方登录')),
-    body: Column(
-      children: [
-        if (checking) const LinearProgressIndicator(),
-        if (message.isNotEmpty)
-          TextButton(
-            onPressed: () async => _checkHome(await web.currentUrl()),
-            child: Text(message),
+    body: _loadFailed
+        ? Center(
+            child: TextButton(
+              onPressed: _open,
+              child: const Text('PU 登录页未能正常显示，点击重新加载'),
+            ),
+          )
+        : Column(
+            children: [
+              if (checking) const LinearProgressIndicator(),
+              if (message.isNotEmpty)
+                TextButton(
+                  onPressed: () async => _checkHome(await web.currentUrl()),
+                  child: Text(message),
+                ),
+              Expanded(child: WebViewWidget(controller: web)),
+            ],
           ),
-        Expanded(child: WebViewWidget(controller: web)),
-      ],
-    ),
   );
 }
 

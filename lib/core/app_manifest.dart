@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'colors.dart';
+
 /// 一个「小程序」在注册表里的描述。
 ///
 /// 壳按注册信息展示宫格与卡片；有入口的模块统一走 `/apps/[id]`。
@@ -22,6 +24,7 @@ class AppManifest {
     this.iconWidget,
     this.entry,
     this.url,
+    this.desktopListCss,
     this.requiresPortal = false,
     this.useCampusVpn = false,
     this.showAppBar = true,
@@ -65,6 +68,7 @@ class AppManifest {
        iconWidget = null,
        entry = null,
        url = null,
+       desktopListCss = null,
        requiresPortal = false,
        useCampusVpn = false,
        showAppBar = true,
@@ -102,6 +106,9 @@ class AppManifest {
 
   /// H5 小程序的地址。
   final String? url;
+
+  /// 仅用于 H5 入口同源同路径页面的桌面样式，其他页面保持原样。
+  final String Function(AppPalette)? desktopListCss;
 
   /// H5 小程序是否需要统一门户登录态。
   ///

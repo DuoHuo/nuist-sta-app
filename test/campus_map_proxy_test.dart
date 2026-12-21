@@ -10,6 +10,8 @@ import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_building_model.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_building_model_page.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_api.dart';
+import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_canvas.dart';
+import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_data.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_photos.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_proxy.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_source.dart';
@@ -258,6 +260,48 @@ Future<void> _expectDiskCache(
 void main() {
   final upstream = Uri.parse('https://map.duohuo.org.cn/');
   final proxyOrigin = Uri.parse('http://127.0.0.1:45678');
+
+  testWidgets('Windows 地图仅加载本机页面并将已知地点回传给详情入口', (tester) async {
+    final previous = WebViewPlatform.instance;
+    final platform = _FakeWebViewPlatform();
+    WebViewPlatform.instance = platform;
+    addTearDown(() {
+      if (previous != null) WebViewPlatform.instance = previous;
+    });
+    const place = CampusPlace(id: 'building:1', name: '教学楼');
+    CampusPlace? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CampusMapCanvas(
+          styleUrl: '{}',
+          proxyOrigin: proxyOrigin,
+          places: const [place],
+          selectedPlace: null,
+          floor: null,
+          selectedRoom: null,
+          onPlaceSelected: (p) => selected = p,
+          onRoomSelected: (_) {},
+        ),
+      ),
+    );
+    final web = platform.controllers.single;
+    expect(web.loaded, proxyOrigin.resolve('/desktop/map.html'));
+    expect(
+      await web.delegate.navigation(
+        const NavigationRequest(
+          url: 'https://example.test/',
+          isMainFrame: true,
+        ),
+      ),
+      NavigationDecision.prevent,
+    );
+    final send = web.channels['CampusMap']!.onMessageReceived;
+    send(const JavaScriptMessage(message: 'ready'));
+    send(const JavaScriptMessage(message: 'place:missing'));
+    expect(selected, isNull);
+    send(const JavaScriptMessage(message: 'place:building:1'));
+    expect(selected, place);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   group('CampusMapProxy URL & style rewriting', () {
     test('allows only whitelisted prefixes and rejects traversal', () {

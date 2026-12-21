@@ -1,7 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/app.dart';
+import 'package:nuist_sta_app/core/app_directories.dart';
 import 'package:nuist_sta_app/core/auth/passkey_bundle.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
 import 'package:nuist_sta_app/core/refresh/silent_refresh.dart';
@@ -21,6 +24,32 @@ import 'package:nuist_sta_app/shell/profile/portal_bind/portal_binding_actions.d
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('Windows 门户提供绑定和导入入口，导入不启动相机', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    AppDirectories.overrideForTesting(
+      applicationDocuments: () async => throw UnsupportedError('测试无文档目录'),
+    );
+    addTearDown(AppDirectories.resetForTesting);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1080, 720);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('未绑定统一门户'));
+    await tester.pumpAndSettle();
+    expect(find.text('立即绑定'), findsOneWidget);
+    await tester.tap(find.text('从其他设备导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('扫描二维码'), findsNothing);
+    expect(find.text('选择文件'), findsOneWidget);
+    expect(find.text('粘贴文本'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('从其他设备导入'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   group('PortalBindingActions 串行排队与副作用顺序', () {
     final bundle = PasskeyBundle(

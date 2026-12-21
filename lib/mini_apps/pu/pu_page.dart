@@ -208,6 +208,30 @@ class _PuPageState extends State<PuPage> {
     }
   }
 
+  Widget _activity(PuActivity row, {required bool grid}) =>
+      FutureBuilder<PuActivity>(
+        key: ValueKey(row),
+        future: row.id != null && (row.category == null || row.hours == null)
+            ? detailRequests.putIfAbsent(
+                row.id!,
+                () => PuController.instance.client
+                    .queries(PuController.instance.session.value!)
+                    .activityDetail(row.id!),
+              )
+            : null,
+        builder: (_, snapshot) => _ActivityCard(
+          activity: row,
+          grid: grid,
+          detail: snapshot.data,
+          status: rowStatuses[row],
+          onTap: () => showPuActivityDetails(
+            context,
+            PuController.instance.session.value!,
+            row,
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final signed = PuController.instance.session.value != null;
@@ -228,68 +252,91 @@ class _PuPageState extends State<PuPage> {
         onRefresh: () async {
           if (signed && !busy) await _query(manual: true);
         },
-        child: ListView(
+        child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (signed) ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Builder(
-                  builder: (anchor) => TextButton.icon(
-                    icon: const Icon(Icons.filter_list),
-                    label: Text(status?.label ?? '全部活动'),
-                    onPressed: () async {
-                      final choice = await showMiuixOptionMenu<int>(
-                        anchor,
-                        anchorBounds: miuixAnchorRect(anchor),
-                        items: [
-                          const MiuixOptionItem(value: -1, label: '全部活动'),
-                          for (final s in PuActivityStatus.values)
-                            MiuixOptionItem(value: s.index, label: s.label),
-                        ],
-                      );
-                      if (!mounted || choice == null) return;
-                      setState(() {
-                        status = choice < 0
-                            ? null
-                            : PuActivityStatus.values[choice];
-                        rows = personalRows;
-                      });
-                    },
-                  ),
-                ),
-              ),
-              for (final row in rows)
-                Builder(
-                  key: ValueKey(row),
-                  builder: (_) => FutureBuilder<PuActivity>(
-                    future:
-                        row.id != null &&
-                            (row.category == null || row.hours == null)
-                        ? detailRequests.putIfAbsent(
-                            row.id!,
-                            () => PuController.instance.client
-                                .queries(PuController.instance.session.value!)
-                                .activityDetail(row.id!),
-                          )
-                        : null,
-                    builder: (_, snapshot) => _ActivityCard(
-                      activity: row,
-                      detail: snapshot.data,
-                      status: rowStatuses[row],
-                      onTap: () => showPuActivityDetails(
-                        context,
-                        PuController.instance.session.value!,
-                        row,
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.all(16),
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  if (signed) ...[
+                    SliverToBoxAdapter(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Builder(
+                          builder: (anchor) => TextButton.icon(
+                            icon: const Icon(Icons.filter_list),
+                            label: Text(status?.label ?? '全部活动'),
+                            onPressed: () async {
+                              final choice = await showMiuixOptionMenu<int>(
+                                anchor,
+                                anchorBounds: miuixAnchorRect(anchor),
+                                items: [
+                                  const MiuixOptionItem(
+                                    value: -1,
+                                    label: '全部活动',
+                                  ),
+                                  for (final s in PuActivityStatus.values)
+                                    MiuixOptionItem(
+                                      value: s.index,
+                                      label: s.label,
+                                    ),
+                                ],
+                              );
+                              if (!mounted || choice == null) return;
+                              setState(() {
+                                status = choice < 0
+                                    ? null
+                                    : PuActivityStatus.values[choice];
+                                rows = personalRows;
+                              });
+                            },
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              if (rows.isEmpty && !busy && message.isEmpty) const Text('暂无活动'),
-            ],
-            if (busy) const LinearProgressIndicator(),
-            if (message.isNotEmpty) Text(message),
+                    if (AppNavigationScope.desktopOf(context))
+                      SliverLayoutBuilder(
+                        builder: (context, constraints) {
+                          const gap = 12.0;
+                          final scale =
+                              (MediaQuery.textScalerOf(context).scale(14) / 14)
+                                  .clamp(1.0, double.infinity);
+                          final columns =
+                              ((constraints.crossAxisExtent + gap) /
+                                      (332 * scale + gap))
+                                  .floor()
+                                  .clamp(1, 4);
+                          return SliverGrid.builder(
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: columns,
+                                  crossAxisSpacing: gap,
+                                  mainAxisSpacing: gap,
+                                  mainAxisExtent: 64 + 124 * scale,
+                                ),
+                            itemCount: rows.length,
+                            itemBuilder: (_, index) =>
+                                _activity(rows[index], grid: true),
+                          );
+                        },
+                      )
+                    else
+                      SliverList.builder(
+                        itemCount: rows.length,
+                        itemBuilder: (_, index) =>
+                            _activity(rows[index], grid: false),
+                      ),
+                    if (rows.isEmpty && !busy && message.isEmpty)
+                      const SliverToBoxAdapter(child: Text('暂无活动')),
+                  ],
+                  if (busy)
+                    const SliverToBoxAdapter(child: LinearProgressIndicator()),
+                  if (message.isNotEmpty)
+                    SliverToBoxAdapter(child: Text(message)),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -312,14 +359,125 @@ BoxDecoration _cardDecoration(AppPalette colors) => BoxDecoration(
 class _ActivityCard extends StatelessWidget {
   const _ActivityCard({
     required this.activity,
+    required this.grid,
     required this.status,
     this.detail,
     required this.onTap,
   });
   final PuActivity activity;
+  final bool grid;
   final PuActivity? detail;
   final VoidCallback onTap;
   final PuActivityStatus? status;
+
+  Widget _gridCard(AppPalette colors, TextTheme theme) {
+    final tone = switch (status) {
+      PuActivityStatus.pending => colors.warning,
+      PuActivityStatus.upcoming => colors.accent,
+      PuActivityStatus.ongoing => colors.success,
+      PuActivityStatus.ended ||
+      PuActivityStatus.completed ||
+      null => colors.hint,
+    };
+    final name = activity.name ?? '活动';
+    final category = activity.category ?? detail?.category;
+    final address = activity.address?.trim() ?? '';
+    final label = theme.bodySmall?.copyWith(color: colors.labelText);
+    Widget line(IconData icon, String text) => Row(
+      children: [
+        Icon(icon, size: 16, color: colors.labelText),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: label,
+          ),
+        ),
+      ],
+    );
+    return Material(
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.divider),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: colors.accent.withValues(alpha: .07),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      name,
+                      style: theme.titleMedium?.copyWith(
+                        color: colors.titleText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (status case final value?) ...[
+                    const SizedBox(width: 8),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: tone.withValues(alpha: .14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.circle, size: 8, color: tone),
+                            const SizedBox(width: 5),
+                            Text(
+                              value.label,
+                              style: theme.labelMedium?.copyWith(
+                                color: colors.titleText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                [
+                  ?category,
+                  'PU 学时  ${activity.hours ?? detail?.hours ?? '暂无数据'}',
+                ].join('   ·   '),
+                style: label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const Spacer(),
+              if (address.isNotEmpty) ...[
+                line(Icons.location_on_outlined, address),
+                const SizedBox(height: 6),
+              ],
+              line(Icons.schedule_outlined, activity.compactTimeRange),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   String _range(String? start, String? end) =>
       '${start ?? "待定"} ～ ${end ?? "待定"}';
@@ -328,6 +486,7 @@ class _ActivityCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppPalette.of(context);
     final theme = Theme.of(context).textTheme;
+    if (grid) return _gridCard(colors, theme);
     final badgeColor = Color.alphaBlend(
       colors.warning.withValues(alpha: .18),
       colors.surface,

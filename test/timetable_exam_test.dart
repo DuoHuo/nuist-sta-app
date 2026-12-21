@@ -12,6 +12,7 @@ import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_exam_merge.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_exam_parser.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_exam_settings_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_exams_card.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_exams_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_models.dart';
@@ -1717,6 +1718,10 @@ void main() {
             builder: (_, _) => TimetableExamsPage(now: () => today),
           ),
           GoRoute(
+            path: '/apps/exam-schedule/settings',
+            builder: (_, _) => const TimetableExamSettingsPage(),
+          ),
+          GoRoute(
             path: '/apps/timetable',
             builder: (_, state) {
               pushedTargets.add((state.extra as ScheduleEvent?)?.id ?? '');
@@ -1864,16 +1869,15 @@ void main() {
       expect(find.text('离散数学'), findsOneWidget);
 
       // 7. 考试显示设置打开后有预置卡片预览，切换批次开关会同步作用到预览和考试列表。
-      await tester.tap(find.byKey(const Key('exams_page_settings_button')));
-      await tester.pumpAndSettle();
-      expect(find.text('显示考试批次'), findsOneWidget);
-      expect(find.textContaining('期末集中考试'), findsNWidgets(3));
       final examRow = find.byKey(
         const Key('exams_page_row_jwxt-exam:MATH01|2026-12-02|09:00'),
       );
       Finder rowText(String value) =>
           find.descendant(of: examRow, matching: find.textContaining(value));
       Future<void> toggleSetting(String key) async {
+        await tester.tap(find.byKey(const Key('exams_page_settings_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('显示考试类型'), findsOneWidget);
         final preference = find.byKey(Key(key));
         await tester.ensureVisible(preference);
         await tester.tap(preference);
@@ -1881,15 +1885,23 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
+        if (key == 'exam_settings_batch') {
+          expect(
+            find.textContaining('期末集中考试'),
+            _c.settings.showExamBatch ? findsOneWidget : findsNothing,
+          );
+        }
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(examRow, findsOneWidget);
       }
 
       await toggleSetting('exam_settings_batch');
       expect(_c.settings.showExamBatch, isFalse);
-      // 仅保留设置行的说明文字，示例卡与实际考试行均隐藏批次。
-      expect(find.textContaining('期末集中考试'), findsOneWidget);
+      expect(rowText('期末集中考试'), findsNothing);
       await toggleSetting('exam_settings_batch');
       expect(_c.settings.showExamBatch, isTrue);
-      expect(find.textContaining('期末集中考试'), findsNWidgets(3));
+      expect(rowText('期末集中考试'), findsOneWidget);
 
       // 校区与楼栋可分别隐藏，教室名称始终保留。
       await toggleSetting('exam_settings_campus');

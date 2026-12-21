@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'campus_map_data.dart';
 import 'campus_map_native.dart';
+import 'campus_map_windows.dart';
 import 'shuttle_models.dart';
 
 /// A renderer for the unified basemap and backend-owned campus overlays.
@@ -13,6 +14,7 @@ class CampusMapCanvas extends StatelessWidget {
   const CampusMapCanvas({
     super.key,
     required this.styleUrl,
+    this.proxyOrigin,
     required this.selectedPlace,
     required this.floor,
     required this.selectedRoom,
@@ -55,6 +57,7 @@ class CampusMapCanvas extends StatelessWidget {
   final Map<String, ShuttleDirection> shuttleDirections;
 
   final String styleUrl;
+  final Uri? proxyOrigin;
   final CampusPlace? selectedPlace;
   final CampusFloor? floor;
   final CampusRoom? selectedRoom;
@@ -113,6 +116,22 @@ class CampusMapCanvas extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        useNativeMap &&
+        styleUrl.isNotEmpty) {
+      final origin = proxyOrigin;
+      if (origin == null ||
+          origin.host != '127.0.0.1' ||
+          origin.scheme != 'http') {
+        return const Center(child: Text('地图本地服务不可用，请重新打开校园地图'));
+      }
+      return CampusMapWindows(
+        key: ValueKey((origin, styleUrl)),
+        configuration: this,
+        origin: origin,
+      );
+    }
     final mobile =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||

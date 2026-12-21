@@ -3,6 +3,7 @@ import 'timetable_persistence_feedback.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_change_format.dart';
@@ -24,6 +25,9 @@ Future<void> showCourseDetailSheet(
 }) {
   // 叠加选色/备注入口时键盘每帧更新弹层约束，复用详情避免重建底层文字。
   final detail = CourseDetailSheet(cell: cell, controller: controller);
+  if (AppNavigationScope.readOf(context)?.desktop == true) {
+    return showTimetableDetailDialog(context, detail);
+  }
   return showAppModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -32,6 +36,19 @@ Future<void> showCourseDetailSheet(
     builder: (_) => detail,
   );
 }
+
+/// 桌面端在当前导航器内居中展示原详情，编辑和删除仍使用相同的业务入口。
+Future<void> showTimetableDetailDialog(BuildContext context, Widget detail) =>
+    showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      builder: (_) => Dialog(
+        constraints: const BoxConstraints(maxWidth: 560),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        clipBehavior: Clip.antiAlias,
+        child: detail,
+      ),
+    );
 
 /// 课程详情：紧凑层次化信息卡片、颜色预览与编辑操作。
 class CourseDetailSheet extends StatefulWidget {
@@ -131,8 +148,15 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Center(child: SheetDragHandle()),
-                const SizedBox(height: 14),
+                if (ModalRoute.of(context) is DialogRoute)
+                  const Align(
+                    alignment: Alignment.centerRight,
+                    child: CloseButton(),
+                  )
+                else ...[
+                  const Center(child: SheetDragHandle()),
+                  const SizedBox(height: 14),
+                ],
                 Row(
                   key: const Key('course_detail_header'),
                   crossAxisAlignment: CrossAxisAlignment.center,

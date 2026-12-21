@@ -6,6 +6,7 @@ import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/auth/student_id_mask.dart';
 import '../../core/colors.dart';
+import '../../core/theme_mode.dart';
 import 'profile_list_tile.dart';
 import 'user_card.dart';
 
@@ -54,16 +55,46 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final desktop = AppNavigationScope.desktopOf(context);
+    final side = desktop
+        ? ((MediaQuery.sizeOf(context).width - 670) / 2).clamp(
+            16.0,
+            double.infinity,
+          )
+        : 16.0;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      appBar: AppBar(title: const Text('我的')),
+      appBar: desktop ? null : AppBar(title: const Text('我的')),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
+          side,
+          desktop ? 24 : 8,
+          side,
           16 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
+          if (desktop) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '我的',
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                    color: palette.titleText,
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      AppNavigationScope.readOf(context)!.navigation
+                          .showBranch(0),
+                  child: const Text('返回概览'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
           // 凭据被门户拒绝过的话，表头要能看出来，否则用户只会觉得
           // 「明明绑了，功能却用不了」。
           ValueListenableBuilder<PortalCredentialError?>(
@@ -82,6 +113,20 @@ class _ProfilePageState extends State<ProfilePage> {
             clipBehavior: Clip.antiAlias,
             child: Column(
               children: [
+                if (desktop)
+                  ProfileListTile(
+                    tile: ProfileTile(
+                      icon: dark
+                          ? Icons.dark_mode_outlined
+                          : Icons.light_mode_outlined,
+                      label: '外观',
+                      trailing: dark ? '深色' : '浅色',
+                    ),
+                    showDivider: true,
+                    onTap: () => AppThemeMode.instance.set(
+                      dark ? ThemeMode.light : ThemeMode.dark,
+                    ),
+                  ),
                 ProfileListTile(
                   tile: _settingsTile,
                   showDivider: true,

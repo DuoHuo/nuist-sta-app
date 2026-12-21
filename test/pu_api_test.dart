@@ -4,6 +4,21 @@ import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 
 void main() {
+  test('活动卡片只在同日省略结束日期，保留跨日和待定信息', () {
+    String range(String? start, String? end) =>
+        PuActivity.fromJson({'startTime': start, 'endTime': end})
+            .compactTimeRange;
+    expect(
+      range('2026-03-01 13:30:00', '2026-03-01 14:30:00'),
+      '2026-03-01 13:30–14:30',
+    );
+    expect(
+      range('2026-03-01 23:00', '2026-03-02 01:30'),
+      '2026-03-01 23:00 ～ 2026-03-02 01:30',
+    );
+    expect(range(null, '另行通知'), '待定 ～ 另行通知');
+  });
+
   test('未登录与自动刷新冷却期不产生新的课表活动快照', () async {
     final controller = PuController.instance;
     await controller.ensureStarted();

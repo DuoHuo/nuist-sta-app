@@ -110,6 +110,8 @@ class DeviceUserLocation implements LiveUserLocationSource {
         case _Permission.granted:
           break;
       }
+    } on MissingPluginException {
+      throw const CampusLocationException('当前设备不支持定位，请在路线规划中手动选择起点');
     } on PlatformException catch (error, stackTrace) {
       throw CampusLocationException(
         '定位暂时不可用',
@@ -146,6 +148,8 @@ class DeviceUserLocation implements LiveUserLocationSource {
     try {
       return await _serviceEnabled() &&
           await _permission(request: false) == _Permission.granted;
+    } on MissingPluginException {
+      return false;
     } on PlatformException {
       return false;
     }

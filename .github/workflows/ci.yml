@@ -83,7 +83,10 @@ jobs:
             local pattern="$2"
             local allow="${3:-}"
             local hits
-            hits=$(grep -rInE "$pattern" lib test assets android ios native docs \
+            # 有白名单时逐个匹配，避免放过压缩脚本同一行中的其他命中。
+            local options=(-rInHE)
+            if [ -n "$allow" ]; then options+=(-o); fi
+            hits=$(grep "${options[@]}" "$pattern" lib test assets android ios native docs \
               README.md AGENTS.md CONTRIBUTING.md 2>/dev/null || true)
             if [ -n "$allow" ]; then
               hits=$(printf '%s\n' "$hits" | grep -vE "$allow" || true)
@@ -111,10 +114,11 @@ jobs:
           # 硬编码的导出密钥
           scan "发现硬编码的通行密钥导出密钥" \
             "_appKey[[:space:]]*=[[:space:]]*'"
-          # 12 位学号（合成夹具白名单除外）
+          # 整体匹配 MapLibre 常量，仅在指定文件中豁免其 12 位小数部分。
           scan "发现疑似真实学号，测试数据必须脱敏" \
-            '\b[0-9]{12}\b' \
-            '202512340001'
+            '\b4\.000244140625\b|\b[0-9]{12}\b' \
+            '^[^:]+:[0-9]+:202512340001$|^assets/map/windows/maplibre-gl\.js:[0-9]+:4\.000244140625$'
+          exit "$fail"
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
