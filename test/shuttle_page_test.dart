@@ -155,7 +155,7 @@ void main() {
     await tester.pump();
     expect(find.textContaining('暂无投入运行'), findsOneWidget);
 
-    // 3 秒轮询：图书馆停靠、行政楼北 22m 捕获吸附、中苑老食堂 60m 站外排队不叠字、滨江食堂双车同站、离线车过滤
+    // 3 秒轮询：图书馆在轨行驶、行政楼北 16m 低速进站吸附、中苑老食堂站外排队不叠字、滨江食堂双车同站、离线车过滤
     final adminNorth = shuttleStations[13].unifiedPoint();
     final qixiangNorth = shuttleStations[12].unifiedPoint();
     final oldCanteen = shuttleStations[3].unifiedPoint();
@@ -171,7 +171,7 @@ void main() {
       ),
       ShuttleVehicle(
         id: 'NXD06',
-        point: _lerpPoint(adminNorth, qixiangNorth, 0.12),
+        point: _lerpPoint(adminNorth, qixiangNorth, 0.09),
         heading: 85,
         online: true,
         speedKmh: 8.0,

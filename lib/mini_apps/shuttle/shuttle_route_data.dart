@@ -219,8 +219,17 @@ const String kFengyunTheaterStationId = 'nuist-bus-stop-15';
 /// 判定车辆仍在校园线网上的最大允许垂直偏离距离（米）。
 const double kShuttleMaxOffLoopMeters = 180.0;
 
-/// 判定车辆已进入站点捕获半径的距离阈值（米）。
-const double kShuttleStationCaptureMeters = 35.0;
+/// 判定车辆即将进站的站前捕获距离阈值（米）。
+const double kShuttleStationCaptureMeters = 20.0;
+
+/// 判定车辆已离站的站后释放距离阈值（米），超过后立刻恢复在轨滑行。
+const double kShuttleStationReleaseMeters = 14.0;
+
+/// 车辆经过站点前方时判定为高速直过（不触发进站锁停）的车速阈值（km/h）。
+const double kShuttleStationPassThroughKmh = 16.5;
+
+/// 车辆已驶过站心时判定为加速离站（立即释放站框）的车速阈值（km/h）。
+const double kShuttleStationDepartReleaseKmh = 12.0;
 
 /// 校园小公交典型巡航速度基准（km/h），用于停站时稳定预测到站时间。
 const double kShuttleDefaultCruiseKmh = 15.0;

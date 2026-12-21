@@ -177,7 +177,7 @@ void main() {
       expect(passed.lineKind, ShuttleLineKind.suspectedPeak);
     });
 
-    test('到站 ETA、35m 站点捕获与分方向到站汇总排序', () {
+    test('到站 ETA、不对称站点捕获释放与分方向到站汇总排序', () {
       final tracker = ShuttleTracker();
       final p0 = pointOnSegment(0, 0.5);
       final enRoute = tracker.update([
@@ -188,6 +188,7 @@ void main() {
           speedKmh: 12,
         ),
       ], now: timeAt(0)).single;
+      expect(enRoute.currentSegmentLengthMeters, inInclusiveRange(150, 200));
       final target = enRoute.upcomingStations.singleWhere(
         (e) => e.station.id == shuttleTopologyStations[2].id,
       );
@@ -199,17 +200,43 @@ void main() {
       );
 
       final stopPt = stationPoint(1);
+      final stopDeg = ShuttleTracker().project(stopPt).clockwiseTangentDeg;
       final docked = ShuttleTracker().update([
-        makeVehicle(
-          'docked',
-          stopPt,
-          heading: ShuttleTracker().project(stopPt).clockwiseTangentDeg,
-          speedKmh: 0,
-        ),
+        makeVehicle('docked', stopPt, heading: stopDeg, speedKmh: 0),
       ], now: timeAt(0)).single;
       expect(docked.isArrivingAtStation, isTrue);
       expect(docked.dockedStationId, shuttleTopologyStations[1].id);
       expect(docked.nextStation?.eta, Duration.zero);
+
+      // 不对称捕获：站前 ~16m 低速进站锁定、高速直过不锁；站后 ~18m 或加速离站立即释放
+      final approach16m = pointOnSegment(0, 0.91);
+      final approachDeg = ShuttleTracker()
+          .project(approach16m)
+          .clockwiseTangentDeg;
+      final slowApproach = ShuttleTracker().update([
+        makeVehicle('slow', approach16m, heading: approachDeg, speedKmh: 9),
+      ], now: timeAt(0)).single;
+      expect(slowApproach.dockedStationId, shuttleTopologyStations[1].id);
+
+      final fastPass = ShuttleTracker().update([
+        makeVehicle('fast', approach16m, heading: approachDeg, speedKmh: 18),
+      ], now: timeAt(0)).single;
+      expect(fastPass.dockedStationId, isNull);
+
+      final departed18m = pointOnSegment(1, 0.05);
+      final departedDeg = ShuttleTracker()
+          .project(departed18m)
+          .clockwiseTangentDeg;
+      final releasedByDist = ShuttleTracker().update([
+        makeVehicle('dep1', departed18m, heading: departedDeg, speedKmh: 6),
+      ], now: timeAt(0)).single;
+      expect(releasedByDist.dockedStationId, isNull);
+
+      final departed9m = pointOnSegment(1, 0.025);
+      final releasedBySpeed = ShuttleTracker().update([
+        makeVehicle('dep2', departed9m, heading: departedDeg, speedKmh: 14),
+      ], now: timeAt(0)).single;
+      expect(releasedBySpeed.dockedStationId, isNull);
 
       TrackedShuttle trackOne(String id, int seg, double frac, bool inner) {
         final t = ShuttleTracker();

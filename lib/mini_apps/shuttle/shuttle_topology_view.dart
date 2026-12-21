@@ -47,8 +47,20 @@ const double _kMaxMeniscusExpand = 5.8;
 /// 非聚焦线路或非高峰站点的淡化透明度。
 const double _kDimmedAlpha = 0.14;
 
-/// 车辆位置平滑插值时长。
-const Duration _kVehicleMoveDuration = Duration(milliseconds: 650);
+/// 两次 GPS 采样间隙内限幅航位推算的最大外推时长（秒）。
+const double _kMaxDeadReckoningSec = 4.0;
+
+/// 限幅航位推算的保守阻尼系数（防止超前过多并在下次真实 GPS 到达时回拉）。
+const double _kDeadReckoningDamping = 0.85;
+
+/// 区间连续滑行时的一阶指数跟随速率（每秒）。
+const double _kPositionFollowRateInTransit = 3.2;
+
+/// 进站捕获吸附时的一阶指数跟随速率（每秒）。
+const double _kPositionFollowRateDocked = 5.6;
+
+/// 行驶态流光与微尾迹进退平滑速率（每秒）。
+const double _kKineticFollowRate = 6.5;
 
 /// 站点与车辆的最小交互热区边长（符合触控可及性要求）。
 const double _kMinTapTarget = 44.0;
@@ -58,10 +70,10 @@ const double _kMinTapTarget = 44.0;
 /// - 左侧北路 7 站与右侧南路 7 站严格水平对齐，形成建筑感「日」字对称网格；
 /// - 普通环线（红轨）围合全部 14 站；
 /// - 高峰线（紫轨）沿真实走向经由中央联络桥穿过「风云剧场」直通行政楼南与滨江食堂；
-/// - 逻辑进站与图形落位严格统一：进入 35m 捕获区时车辆目标平滑吸附至站心整数锚点，
-///   未进站车辆在区间内留足站端净空，不擦碰静息站框；
-/// - 站框舒张仅由离散进站态驱动，副标题采用无重叠两段式淡切，杜绝半开卡死与叠字；
-/// - 同轨会车自动沿轨切线分离，同站多车自动分配对称双泊位，全面消除元素重叠。
+/// - 逻辑进站与图形落位严格统一：进入不对称站点捕获区时平滑吸附至站心整数锚点，
+///   未进站车辆在采样间隙按实测车速做限幅航位推算并留足站端净空，消除僵直停顿；
+/// - 行驶中叠加轨内弯曲微尾流与前缘航向迎光月牙弧（严控 11dp 轨宽内），停滞与进站自动收敛；
+/// - 站框舒张仅由离散进站态驱动，副标题采用无重叠两段式淡切，同站多车自动分配对称双泊位。
 class ShuttleTopologyView extends StatefulWidget {
   const ShuttleTopologyView({
     super.key,
@@ -97,13 +109,9 @@ class ShuttleTopologyView extends StatefulWidget {
 
 class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     with TickerProviderStateMixin {
-  late final AnimationController _moveController;
-  late final CurvedAnimation _moveCurved;
   late final AnimationController _ambientController;
 
-  final Map<String, _TrackPos> _fromPositions = {};
-  final Map<String, _TrackPos> _targetPositions = {};
-  final Map<String, _TrackPos> _currentPositions = {};
+  final Map<String, _VehicleMotionState> _vehicleMotions = {};
   final Map<String, _StationSpringState> _stationSprings = {
     for (final s in shuttleTopologyStations) s.id: _StationSpringState(),
   };
@@ -116,30 +124,13 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   @override
   void initState() {
     super.initState();
-    _moveController = AnimationController(
-      vsync: this,
-      duration: _kVehicleMoveDuration,
-      value: 1.0,
-    );
-    _moveCurved = CurvedAnimation(
-      parent: _moveController,
-      curve: Curves.easeOutCubic,
-    );
-    _moveCurved.addListener(_onMoveTick);
-
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
     );
 
     _lastSpringSec = _nowSec;
-    for (final v in widget.vehicles) {
-      final pos = _trackPosOf(v);
-      _fromPositions[v.id] = pos;
-      _targetPositions[v.id] = pos;
-      _currentPositions[v.id] = pos;
-      _vehicleMorphs[v.id] = _VehicleMorphState();
-    }
+    _syncVehicles(widget.vehicles);
   }
 
   @override
@@ -151,7 +142,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   @override
   void didUpdateWidget(covariant ShuttleTopologyView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _syncVehicleTargets(widget.vehicles);
+    _syncVehicles(widget.vehicles);
     _syncAmbientTicker();
   }
 
@@ -185,19 +176,28 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
   @override
   void dispose() {
-    _moveCurved.removeListener(_onMoveTick);
-    _moveCurved.dispose();
-    _moveController.dispose();
     _ambientController.dispose();
     super.dispose();
   }
 
-  /// 将车辆逻辑位置映射为拓扑目标轨位：
-  /// - 若已判定进站（`dockedStationId != null`），直接吸附至该站精确整数锚点，
-  ///   保证逻辑进站与视觉套环 100% 同心对齐；
-  /// - 若处于区间行驶态，将区间比例线性压缩至 `[pad, 1 - pad]`，
-  ///   确保非进站车环与静息站框保持清晰间隔，绝不擦碰站圈边沿。
-  _TrackPos _trackPosOf(TrackedShuttle v) {
+  /// 提取车辆对应的原始连续轨位（未做站端压缩，供物理米数航位推算使用）。
+  _TrackPos _rawTrackPosOf(TrackedShuttle v) {
+    if (v.isOnPeakTrack && v.peakTopologyPosition != null) {
+      return _TrackPos(
+        onPeak: true,
+        pos: v.peakTopologyPosition!.clamp(0.0, _kPeakMaxPosition).toDouble(),
+      );
+    }
+    return _TrackPos(
+      onPeak: false,
+      pos: _normalizeRegularPosition(v.topologyStationPosition),
+    );
+  }
+
+  /// 计算车辆在无航位推算偏移时的目标显示轨位：
+  /// - 若已判定进站（`dockedStationId != null`），直接吸附至该站精确整数锚点；
+  /// - 若处于区间行驶态，将区间比例线性压缩至 `[pad, 1 - pad]`，与静息站框保持净空。
+  _TrackPos _baseDisplayPosOf(TrackedShuttle v) {
     final dockedId = v.dockedStationId;
     if (v.isOnPeakTrack && v.peakTopologyPosition != null) {
       if (dockedId != null) {
@@ -222,83 +222,152 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     return _TrackPos(onPeak: false, pos: _padInTransitRegularPos(raw));
   }
 
-  void _onMoveTick() {
-    final t = _moveCurved.value;
-    for (final entry in _targetPositions.entries) {
-      final id = entry.key;
-      final target = entry.value;
-      final from = _fromPositions[id] ?? target;
-      if (from.onPeak != target.onPeak) {
-        _currentPositions[id] = target;
-      } else if (target.onPeak) {
-        _currentPositions[id] = _TrackPos(
-          onPeak: true,
-          pos: (from.pos + (target.pos - from.pos) * t)
-              .clamp(0.0, _kPeakMaxPosition)
-              .toDouble(),
-        );
-      } else {
-        final delta = _shortestRegularDelta(from.pos, target.pos);
-        _currentPositions[id] = _TrackPos(
-          onPeak: false,
-          pos: _normalizeRegularPosition(from.pos + delta * t),
-        );
-      }
+  double _targetKineticOf(TrackedShuttle v) {
+    if (v.dockedStationId != null ||
+        !v.isMoving ||
+        v.speedKmh < 2.0 ||
+        v.direction == ShuttleLoopDirection.unknown) {
+      return 0.0;
     }
+    return ((v.speedKmh - 1.5) / 11.0).clamp(0.0, 1.0).toDouble();
   }
 
-  void _syncVehicleTargets(List<TrackedShuttle> nextVehicles) {
-    final activeIds = <String>{};
-    var shouldAnimate = false;
+  /// 按当前 GPS 速度与方向在两次采样间隙执行保守限幅航位推算，避免轮询间隙僵直停顿。
+  _TrackPos _deadReckonedTargetPos(
+    TrackedShuttle v,
+    _VehicleMotionState motion, {
+    required double nowSec,
+    required bool reduceMotion,
+  }) {
+    if (v.dockedStationId != null) {
+      return _baseDisplayPosOf(v);
+    }
 
-    final nextFrom = <String, _TrackPos>{};
-    final nextTarget = <String, _TrackPos>{};
-    final nextCurrent = <String, _TrackPos>{};
-    final rebasedFrom = <String, _TrackPos>{};
+    var estRawPos = motion.rawBasePos;
+    if (!reduceMotion &&
+        v.isMoving &&
+        v.speedKmh >= 2.0 &&
+        v.direction != ShuttleLoopDirection.unknown) {
+      final ageSec = math.max(0.0, nowSec - motion.baseUpdatedSec);
+      final leadSec = math.min(ageSec, _kMaxDeadReckoningSec);
+      if (leadSec > 0.0) {
+        final rawLeadMeters =
+            (v.speedKmh / 3.6) * _kDeadReckoningDamping * leadSec;
+        final nextDist = v.nextStation?.distanceMeters;
+        const stopMargin = kShuttleStationCaptureMeters + 2.0;
+        final safeLeadMeters = nextDist != null
+            ? math.max(0.0, math.min(rawLeadMeters, nextDist - stopMargin))
+            : rawLeadMeters;
+        final segMeters = math.max(60.0, v.currentSegmentLengthMeters);
+        final leadPos = (safeLeadMeters / segMeters).clamp(0.0, 0.45);
+        final dirSign = v.direction == ShuttleLoopDirection.inner ? 1.0 : -1.0;
+
+        if (motion.onPeak) {
+          final clamped = estRawPos.clamp(0.0, _kPeakMaxPosition).toDouble();
+          final seg = clamped >= _kPeakMaxPosition
+              ? 9
+              : clamped.floor().clamp(0, 9);
+          final nextFrac = (clamped - seg + dirSign * leadPos).clamp(
+            0.005,
+            0.995,
+          );
+          estRawPos = (seg + nextFrac).clamp(0.0, _kPeakMaxPosition).toDouble();
+        } else {
+          final norm = _normalizeRegularPosition(estRawPos);
+          final seg = norm.floor().clamp(0, 13);
+          final nextFrac = (norm - seg + dirSign * leadPos).clamp(0.005, 0.995);
+          estRawPos = _normalizeRegularPosition(seg + nextFrac);
+        }
+      }
+    }
+
+    return motion.onPeak
+        ? _TrackPos(onPeak: true, pos: _padInTransitPeakPos(estRawPos))
+        : _TrackPos(onPeak: false, pos: _padInTransitRegularPos(estRawPos));
+  }
+
+  void _syncVehicles(List<TrackedShuttle> nextVehicles) {
+    final activeIds = <String>{};
+    final nowSec = _nowSec;
 
     for (final v in nextVehicles) {
       final id = v.id;
       activeIds.add(id);
       _vehicleMorphs.putIfAbsent(id, _VehicleMorphState.new);
-      final target = _trackPosOf(v);
-      final prevTarget = _targetPositions[id];
-      final existingCurrent = _currentPositions[id];
-      if (prevTarget == null ||
-          existingCurrent == null ||
-          prevTarget.onPeak != target.onPeak) {
-        nextFrom[id] = target;
-        rebasedFrom[id] = target;
-        nextTarget[id] = target;
-        nextCurrent[id] = target;
+
+      final raw = _rawTrackPosOf(v);
+      final baseDisplay = _baseDisplayPosOf(v);
+      final existing = _vehicleMotions[id];
+      if (existing == null || existing.onPeak != raw.onPeak) {
+        _vehicleMotions[id] = _VehicleMotionState(
+          onPeak: raw.onPeak,
+          rawBasePos: raw.pos,
+          lastDockedStationId: v.dockedStationId,
+          baseUpdatedSec: nowSec,
+          displayPos: baseDisplay.pos,
+          kineticP: _targetKineticOf(v),
+        );
       } else {
-        final shift = target.onPeak
-            ? (target.pos - prevTarget.pos).abs()
-            : _shortestRegularDelta(prevTarget.pos, target.pos).abs();
-        if (shift > 1e-4) shouldAnimate = true;
-        nextFrom[id] = _fromPositions[id] ?? existingCurrent;
-        rebasedFrom[id] = existingCurrent;
-        nextTarget[id] = target;
-        nextCurrent[id] = existingCurrent;
+        final rawShift = raw.onPeak
+            ? (raw.pos - existing.rawBasePos).abs()
+            : _shortestRegularDelta(existing.rawBasePos, raw.pos).abs();
+        if (rawShift > 1e-4 ||
+            existing.lastDockedStationId != v.dockedStationId) {
+          existing.rawBasePos = raw.pos;
+          existing.lastDockedStationId = v.dockedStationId;
+          existing.baseUpdatedSec = nowSec;
+        }
       }
     }
 
+    _vehicleMotions.removeWhere((id, _) => !activeIds.contains(id));
     _vehicleMorphs.removeWhere((id, _) => !activeIds.contains(id));
+  }
 
-    _fromPositions
-      ..clear()
-      ..addAll(shouldAnimate ? rebasedFrom : nextFrom);
-    _targetPositions
-      ..clear()
-      ..addAll(nextTarget);
-    _currentPositions
-      ..clear()
-      ..addAll(nextCurrent);
+  /// 沿真实轨道反向采样 6 个微步点，用于绘制严控在 11dp 轨宽内的弯曲微尾流。
+  List<Offset> _buildWakePoints({
+    required TrackedShuttle vehicle,
+    required _TrackPos currentPos,
+    required _TopologyGeometry geometry,
+  }) {
+    final dirSign = vehicle.direction == ShuttleLoopDirection.outer
+        ? -1.0
+        : 1.0;
+    final speedNorm = ((vehicle.speedKmh - 4.0) / 14.0)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final tailPx = 6.5 + 6.5 * speedNorm;
+    final segPx = currentPos.onPeak
+        ? geometry.peakSegmentLength(
+            currentPos.pos >= _kPeakMaxPosition
+                ? 9
+                : currentPos.pos.floor().clamp(0, 9),
+          )
+        : geometry.regularSegmentLength(
+            _normalizeRegularPosition(currentPos.pos).floor().clamp(0, 13),
+          );
+    if (segPx <= 1.0) return const [];
 
-    if (shouldAnimate) {
-      _moveController.forward(from: 0.0);
-    } else if (_moveController.isAnimating && activeIds.isEmpty) {
-      _moveController.value = 1.0;
-    }
+    const steps = 5;
+    final stepPos = (tailPx / segPx) / steps;
+    return [
+      for (var i = 0; i <= steps; i++)
+        currentPos.onPeak
+            ? geometry
+                  .samplePeakTrack(
+                    (currentPos.pos - dirSign * stepPos * i)
+                        .clamp(0.0, _kPeakMaxPosition)
+                        .toDouble(),
+                  )
+                  .point
+            : geometry
+                  .sampleRegularLoop(
+                    _normalizeRegularPosition(
+                      currentPos.pos - dirSign * stepPos * i,
+                    ),
+                  )
+                  .point,
+    ];
   }
 
   /// 步进各站离散进站弹簧与换乘胶囊舒展弹簧，执行防重叠分离，并产出只读视觉帧快照。
@@ -317,10 +386,58 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     final sorted = List<TrackedShuttle>.from(visibleVehicles)
       ..sort((a, b) => a.id.compareTo(b.id));
 
-    // 1. 计算基础轨位，并对非停靠的同轨近邻车辆执行沿轨防重叠分离
+    // 1. 步进限幅航位推算与指数阻尼平滑轨位，并对非停靠的同轨近邻车辆执行沿轨防重叠分离
+    final dt = math.min(elapsed, 0.75);
     final resolvedPositions = <String, _TrackPos>{};
     for (final v in sorted) {
-      resolvedPositions[v.id] = _currentPositions[v.id] ?? _trackPosOf(v);
+      final raw = _rawTrackPosOf(v);
+      final motion = _vehicleMotions.putIfAbsent(
+        v.id,
+        () => _VehicleMotionState(
+          onPeak: raw.onPeak,
+          rawBasePos: raw.pos,
+          lastDockedStationId: v.dockedStationId,
+          baseUpdatedSec: nowSec,
+          displayPos: _baseDisplayPosOf(v).pos,
+          kineticP: _targetKineticOf(v),
+        ),
+      );
+      final target = _deadReckonedTargetPos(
+        v,
+        motion,
+        nowSec: nowSec,
+        reduceMotion: reduceMotion,
+      );
+      final targetK = _targetKineticOf(v);
+      if (reduceMotion) {
+        motion.displayPos = target.pos;
+        motion.kineticP = targetK;
+      } else if (dt > 0.0) {
+        final rate = v.dockedStationId != null
+            ? _kPositionFollowRateDocked
+            : _kPositionFollowRateInTransit;
+        final alpha = 1.0 - math.exp(-dt * rate);
+        if (target.onPeak) {
+          motion.displayPos =
+              (motion.displayPos + (target.pos - motion.displayPos) * alpha)
+                  .clamp(0.0, _kPeakMaxPosition)
+                  .toDouble();
+        } else {
+          final delta = _shortestRegularDelta(motion.displayPos, target.pos);
+          motion.displayPos = _normalizeRegularPosition(
+            motion.displayPos + delta * alpha,
+          );
+        }
+        final kAlpha = 1.0 - math.exp(-dt * _kKineticFollowRate);
+        motion.kineticP =
+            (motion.kineticP + (targetK - motion.kineticP) * kAlpha)
+                .clamp(0.0, 1.0)
+                .toDouble();
+      }
+      resolvedPositions[v.id] = _TrackPos(
+        onPeak: motion.onPeak,
+        pos: motion.displayPos,
+      );
       _vehicleMorphs.putIfAbsent(v.id, _VehicleMorphState.new);
     }
     _separateInTransitVehicles(
@@ -555,6 +672,17 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         ShuttleLoopDirection.unknown => sample.angleRad,
       };
 
+      final inStationP = vehicleStationP[v.id] ?? 0.0;
+      final kineticP = _vehicleMotions[v.id]?.kineticP ?? 0.0;
+      final effectiveKinetic = kineticP * (1.0 - inStationP);
+      final wakePoints = effectiveKinetic > 0.04
+          ? _buildWakePoints(
+              vehicle: v,
+              currentPos: resolvedPositions[v.id]!,
+              geometry: geometry,
+            )
+          : const <Offset>[];
+
       rendered.add(
         _RenderedVehicle(
           shuttle: v,
@@ -562,7 +690,9 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           leftCx: leftCx,
           rightCx: rightCx,
           headingAngle: headingAngle,
-          inStationP: vehicleStationP[v.id] ?? 0.0,
+          inStationP: inStationP,
+          kineticP: kineticP,
+          wakePoints: wakePoints,
           isSelected: v.id == widget.selectedVehicleId,
         ),
       );
@@ -604,7 +734,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           width: width,
           height: height,
           child: AnimatedBuilder(
-            animation: Listenable.merge([_moveCurved, _ambientController]),
+            animation: _ambientController,
             builder: (context, _) {
               final nowSec = reduceMotion ? 0.0 : _nowSec;
               final frame = _computeFrame(
@@ -1215,6 +1345,24 @@ class _TrackPos {
   final double pos;
 }
 
+class _VehicleMotionState {
+  _VehicleMotionState({
+    required this.onPeak,
+    required this.rawBasePos,
+    required this.lastDockedStationId,
+    required this.baseUpdatedSec,
+    required this.displayPos,
+    required this.kineticP,
+  });
+
+  final bool onPeak;
+  double rawBasePos;
+  String? lastDockedStationId;
+  double baseUpdatedSec;
+  double displayPos;
+  double kineticP;
+}
+
 class _StationSpringState {
   double p = 0.0;
   double vel = 0.0;
@@ -1258,6 +1406,8 @@ class _RenderedVehicle {
     required this.rightCx,
     required this.headingAngle,
     required this.inStationP,
+    required this.kineticP,
+    required this.wakePoints,
     required this.isSelected,
   });
 
@@ -1267,6 +1417,8 @@ class _RenderedVehicle {
   final double rightCx;
   final double headingAngle;
   final double inStationP;
+  final double kineticP;
+  final List<Offset> wakePoints;
   final bool isSelected;
 }
 
@@ -1754,6 +1906,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _drawOrientationCaptions(canvas);
     _drawTracks(canvas);
+    _drawTrackWakes(canvas);
     _drawDockRipples(canvas);
     _drawStations(canvas);
     _drawVehicles(canvas);
@@ -2006,13 +2159,47 @@ class _ShuttleTopologyPainter extends CustomPainter {
     }
   }
 
-  void _drawVehicles(Canvas canvas) {
-    final breathe = reduceMotion
-        ? 0.5
-        : 0.5 + 0.5 * math.sin(nowSec * math.pi * 1.25);
-
+  /// 绘制行驶态车辆的轨内弯曲微尾流（位于轨道表面、车站标记下方，严控在 11dp 轨宽内）。
+  void _drawTrackWakes(Canvas canvas) {
+    final pulse = reduceMotion ? 0.85 : (0.76 + 0.24 * math.sin(nowSec * 4.4));
     for (final item in vehicles) {
-      _drawEnamelVehicleRing(canvas, item, breathe);
+      final pts = item.wakePoints;
+      if (pts.length < 2) continue;
+      final effectiveK =
+          item.kineticP * (1.0 - item.inStationP.clamp(0.0, 1.0));
+      if (effectiveK <= 0.04) continue;
+      final ringColor = mtrPalette.ringColorFor(item.shuttle.direction);
+      final segCount = pts.length - 1;
+      for (var i = 0; i < segCount; i++) {
+        final frac = i / segCount;
+        final fade = math.pow(1.0 - frac, 1.75).toDouble() * effectiveK * pulse;
+        if (fade <= 0.01) continue;
+        final width = 4.8 + (1.1 - 4.8) * frac;
+        canvas.drawLine(
+          pts[i],
+          pts[i + 1],
+          Paint()
+            ..color = ringColor.withValues(alpha: (0.34 * fade).clamp(0.0, 1.0))
+            ..strokeWidth = width
+            ..strokeCap = StrokeCap.round,
+        );
+        canvas.drawLine(
+          pts[i],
+          pts[i + 1],
+          Paint()
+            ..color = Colors.white.withValues(
+              alpha: (0.50 * fade).clamp(0.0, 1.0),
+            )
+            ..strokeWidth = math.max(0.6, width * 0.34)
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+  }
+
+  void _drawVehicles(Canvas canvas) {
+    for (final item in vehicles) {
+      _drawEnamelVehicleRing(canvas, item);
     }
   }
 
@@ -2032,14 +2219,17 @@ class _ShuttleTopologyPainter extends CustomPainter {
     };
   }
 
-  /// ② 珐琅光学透镜环（支持正圆 ↔ 同心椭圆胶囊环平滑形变）。
-  void _drawEnamelVehicleRing(
-    Canvas canvas,
-    _RenderedVehicle item,
-    double breathe,
-  ) {
+  /// ② 珐琅光学透镜环（支持正圆 ↔ 同心椭圆胶囊环平滑形变，行驶态叠加前缘航向迎光月牙弧）。
+  void _drawEnamelVehicleRing(Canvas canvas, _RenderedVehicle item) {
     final isDark = appPalette.isDark;
     final p = item.inStationP.clamp(0.0, 1.0);
+    final k = item.kineticP.clamp(0.0, 1.0) * (1.0 - p);
+    final speedNorm = (item.shuttle.speedKmh / 18.0).clamp(0.0, 1.0).toDouble();
+    final breathFreq = 1.15 + (2.05 - 1.15) * k * speedNorm;
+    final breathe = reduceMotion
+        ? 0.5
+        : 0.5 + 0.5 * math.sin(nowSec * math.pi * breathFreq);
+
     final trackColor = mtrPalette.ringColorFor(item.shuttle.direction);
     final cradleColor = _cradleRingColor(item.shuttle.direction);
     final ringColor = Color.lerp(trackColor, cradleColor, p)!;
@@ -2101,10 +2291,11 @@ class _ShuttleTopologyPainter extends CustomPainter {
     );
 
     // 4. 4 段对角高光釉边（顺行驶方向轻柔扫光，内收于 outerR 内不侵占扣缝）
+    final sweepFreq = 2.0 + (3.6 - 2.0) * k;
     final sweepA =
         item.headingAngle -
         0.8 +
-        (reduceMotion ? 0.0 : math.sin(nowSec * 2.2) * 0.45);
+        (reduceMotion ? 0.0 : math.sin(nowSec * sweepFreq) * 0.45);
     final gradR = outerR + halfSpan;
     final lx = math.cos(sweepA) * gradR;
     final ly = math.sin(sweepA) * outerR;
@@ -2129,7 +2320,39 @@ class _ShuttleTopologyPainter extends CustomPainter {
         ..strokeWidth = 0.78,
     );
 
-    // 5. 进站中央光学芯标（单站为圆点，胶囊舒展时同步拉伸为对称短光条）
+    // 5. 行驶态前缘航向迎光月牙弧与车头微流光点（严控 outerR 内，明确指示行进方向与活力）
+    if (k > 0.04 && halfSpan < 0.5) {
+      final arcSpan = 0.55 + (0.92 - 0.55) * speedNorm;
+      final shimmer = reduceMotion
+          ? 0.85
+          : (0.68 + 0.32 * math.sin(nowSec * 4.4));
+      final leadR = outerR - 0.58;
+      canvas.drawArc(
+        Rect.fromCircle(center: Offset.zero, radius: leadR),
+        item.headingAngle - arcSpan,
+        arcSpan * 2.0,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..color = Colors.white.withValues(
+            alpha: (0.92 * k * shimmer).clamp(0.0, 1.0),
+          )
+          ..strokeWidth = 1.25
+          ..strokeCap = StrokeCap.round,
+      );
+      final noseR = outerR - 1.0;
+      canvas.drawCircle(
+        Offset(
+          math.cos(item.headingAngle) * noseR,
+          math.sin(item.headingAngle) * noseR,
+        ),
+        0.95,
+        Paint()
+          ..color = Colors.white.withValues(alpha: (0.96 * k).clamp(0.0, 1.0)),
+      );
+    }
+
+    // 6. 进站中央光学芯标（单站为圆点，胶囊舒展时同步拉伸为对称短光条）
     if (p > 0.04) {
       final coreHalfSpan = halfSpan * 0.38;
       final dotR = (1.35 + 0.18 * breathe) * _ramp(p);

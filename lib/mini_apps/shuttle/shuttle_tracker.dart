@@ -386,6 +386,9 @@ class ShuttleTracker {
             upcomingStations: upcoming,
             isOnPeakTrack: true,
             peakTopologyPosition: peakProjected.topologyPosition,
+            currentSegmentLengthMeters: _peakSegmentLength(
+              peakProjected.segmentIndex,
+            ),
           ),
         );
         continue;
@@ -427,6 +430,9 @@ class ShuttleTracker {
             moving,
           ),
           upcomingStations: upcoming,
+          currentSegmentLengthMeters: _regularSegmentLength(
+            projected.projection.segmentIndex,
+          ),
         ),
       );
     }
@@ -565,8 +571,12 @@ class ShuttleTracker {
       final signedAhead = direction == ShuttleLoopDirection.inner
           ? stationMeters - currentMeters
           : currentMeters - stationMeters;
-      if (signedAhead < -kShuttleStationCaptureMeters) continue;
-      final arriving = signedAhead.abs() <= kShuttleStationCaptureMeters;
+      if (signedAhead < -kShuttleStationReleaseMeters) continue;
+      final arriving = _isCapturedAtStation(
+        signedAhead: signedAhead,
+        speedKmh: speedKmh,
+      );
+      if (signedAhead < 0 && !arriving) continue;
       final distance = arriving ? 0.0 : signedAhead;
       final eta = arriving
           ? Duration.zero
@@ -979,7 +989,11 @@ class ShuttleTracker {
           ? _positiveArcDelta(projection.loopMeters, stationMeters)
           : _positiveArcDelta(stationMeters, projection.loopMeters);
       final back = _loopTotalMeters - forward;
-      final arriving = math.min(forward, back) <= kShuttleStationCaptureMeters;
+      final signedAhead = forward <= back ? forward : -back;
+      final arriving = _isCapturedAtStation(
+        signedAhead: signedAhead,
+        speedKmh: speedKmh,
+      );
       forwardDistances.add(arriving ? 0 : forward);
       captured.add(arriving);
     }
@@ -1048,6 +1062,34 @@ class ShuttleTracker {
   }
 
   double _stationMeters(int index) => _stationLoopMeters[index];
+
+  bool _isCapturedAtStation({
+    required double signedAhead,
+    required double speedKmh,
+  }) {
+    if (signedAhead >= 0) {
+      return signedAhead <= kShuttleStationCaptureMeters &&
+          speedKmh < kShuttleStationPassThroughKmh;
+    }
+    return -signedAhead <= kShuttleStationReleaseMeters &&
+        speedKmh < kShuttleStationDepartReleaseKmh;
+  }
+
+  double _regularSegmentLength(int segmentIndex) {
+    for (final seg in _segments) {
+      if (seg.index == segmentIndex) return seg.length;
+    }
+    return _loopTotalMeters / _stations.length;
+  }
+
+  double _peakSegmentLength(int segmentIndex) {
+    for (final seg in _peakSegments) {
+      if (seg.index == segmentIndex) return seg.length;
+    }
+    return _peakSegments.isEmpty
+        ? _loopTotalMeters / _stations.length
+        : _peakTotalMeters / _peakSegments.length;
+  }
 
   /// 查询指定站点（含普通环线 14 站与高峰线风云剧场站）的分方向到站班车汇总。
   StationArrivalSummary arrivalsForStation(

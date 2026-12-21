@@ -60,7 +60,7 @@ class ShuttleStationEta {
   /// 预测到站耗时；[arriving] 为 true 时为 [Duration.zero]。
   final Duration eta;
 
-  /// 是否已进入站点捕获半径（<= 35m）。
+  /// 是否已进入站点不对称捕获区（站前 <= 20m 非高速直过，或站后 <= 14m 尚未加速离站）。
   final bool arriving;
 
   /// 格式化友好的中文预计到站文案，例如「进站中」「约 1 分钟」「约 4 分钟」。
@@ -94,6 +94,7 @@ class TrackedShuttle {
     required this.upcomingStations,
     this.isOnPeakTrack = false,
     this.peakTopologyPosition,
+    this.currentSegmentLengthMeters = 274.0,
   });
 
   /// 原始服务端车辆状态。
@@ -128,6 +129,9 @@ class TrackedShuttle {
 
   /// 位于高峰线时的连续站序位置 `[0.0, 10.0]`（0 = 行政楼南，5 = 风云剧场，10 = 滨江食堂）。
   final double? peakTopologyPosition;
+
+  /// 当前所在轨道区间的真实地理长度（米），用于前端按物理速度进行限幅航位推算。
+  final double currentSegmentLengthMeters;
 
   /// 车号（例如 `NXD12`）。
   String get id => vehicle.id;
