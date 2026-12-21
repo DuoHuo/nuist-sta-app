@@ -3,6 +3,7 @@ import 'timetable_persistence_feedback.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_api.dart';
@@ -79,6 +80,9 @@ Future<void> showScheduleEventDetailSheet(
     eventId: event.id,
     controller: controller,
   );
+  if (AppNavigationScope.readOf(context)?.desktop == true) {
+    return showTimetableDetailDialog(context, detail);
+  }
   return showAppModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -194,8 +198,15 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Center(child: SheetDragHandle()),
-                    const SizedBox(height: 14),
+                    if (ModalRoute.of(context) is DialogRoute)
+                      const Align(
+                        alignment: Alignment.centerRight,
+                        child: CloseButton(),
+                      )
+                    else ...[
+                      const Center(child: SheetDragHandle()),
+                      const SizedBox(height: 14),
+                    ],
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [

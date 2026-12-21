@@ -60,14 +60,20 @@ class SettingsPage extends StatelessWidget {
     final showAppIcon = showAppIconEntry ?? isAndroid;
     // 预测性返回只在 Android 生效，其他平台不显示开关。
     final showPredictiveBack = isAndroid;
+    final side = AppNavigationScope.desktopOf(context)
+        ? ((MediaQuery.sizeOf(context).width - 670) / 2).clamp(
+            16.0,
+            double.infinity,
+          )
+        : 16.0;
     return Scaffold(
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-          16,
+          side,
           0,
-          16,
+          side,
           16 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [

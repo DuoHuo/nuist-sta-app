@@ -41,6 +41,7 @@ import 'package:nuist_sta_app/mini_apps/pu/pu_card.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_hours_page.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_page.dart';
 import 'package:nuist_sta_app/router.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_api.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_controller.dart';
@@ -141,6 +142,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(requests, 12);
     expect(find.text('已更新'), findsOneWidget);
+  });
+
+  testWidgets('PU 桌面活动在窗口缩窄后仍可查看完整时间和地点', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 850);
+    addTearDown(tester.view.reset);
+    DebugEnvironment.configureForTesting(
+      const DebugSettings(sources: {DebugModule.pu: DebugMode.server}),
+      client: DebugServerClient.forTesting(HttpClientAdapter()..close()),
+    );
+    addTearDown(DebugEnvironment.resetForTesting);
+    final controller = PuController.instance;
+    final previousGroups = controller.groups;
+    final navigation = AppNavigationController();
+    addTearDown(() {
+      controller.session.value = null;
+      controller.groups = previousGroups;
+      navigation.dispose();
+    });
+    controller.session.value = const PuSession('test-token', '223825283317760');
+    const title = '面向全校同学的校园志愿服务培训与社团交流分享活动';
+    controller.groups = {
+      PuActivityStatus.pending: [
+        PuActivity.fromJson({
+          'name': title,
+          'categoryName': '志愿服务',
+          'credit': 2,
+          'address': '测试讲堂',
+          'startTime': '2026-03-01 13:30:00',
+          'endTime': '2026-03-01 14:30:00',
+        }),
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appDarkTheme(),
+        home: AppNavigationScope(
+          navigation: navigation,
+          branch: 0,
+          visible: true,
+          wide: true,
+          desktop: true,
+          child: const PuPage(),
+        ),
+      ),
+    );
+    await tester.runAsync(() => controller.ensureStarted());
+    await tester.pumpAndSettle();
+    expect(find.text('2026-03-01 13:30–14:30'), findsOneWidget);
+    tester.view.physicalSize = const Size(1060, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('2026-03-01 13:30:00 ～ 2026-03-01 14:30:00'),
+      findsOneWidget,
+    );
+    expect(find.text('活动地点'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('学习页 PU 大卡片窄屏显示学时并可整卡进入明细', (tester) async {

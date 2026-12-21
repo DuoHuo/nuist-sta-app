@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:nuist_sta_app/app.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
+import 'package:nuist_sta_app/core/layout/app_pane_layout.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
@@ -351,6 +352,52 @@ void main() {
     expect(find.text('PU 登录'), findsNothing);
     expect(find.text('NUIST++'), findsOneWidget);
   });
+
+  testWidgets('Windows 桌面切换主题、打开设置并在窗口缩放后返回概览', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1920, 720);
+    addTearDown(tester.view.reset);
+    addTearDown(() => AppThemeMode.instance.resetForTest());
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+    expect(find.text('校园概览'), findsOneWidget);
+    expect(find.text('校园服务'), findsOneWidget);
+    await tester.tap(find.text('空教室'));
+    await tester.pumpAndSettle();
+    final classroom = find.text('空教室');
+    expect(
+      MediaQuery.sizeOf(tester.element(classroom)).width,
+      AppPaneLayout.desktopMaxWidth,
+    );
+    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('切换深色'));
+    await tester.pumpAndSettle();
+    expect(AppThemeMode.instance.value, ThemeMode.dark);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    final themeMode = find.byKey(const Key('settings_theme_mode'));
+    expect(
+      MediaQuery.sizeOf(tester.element(themeMode)).width,
+      AppPaneLayout.desktopMaxWidth,
+    );
+    tester.view.physicalSize = const Size(800, 640);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings_theme_mode')), findsOneWidget);
+    tester.view.physicalSize = const Size(1120, 720);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('返回概览'));
+    await tester.pumpAndSettle();
+    expect(find.text('校园概览'), findsOneWidget);
+    expect(find.byTooltip('切换浅色'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('我的页进入设置并切换深色模式', (WidgetTester tester) async {
     addTearDown(() => AppThemeMode.instance.value = ThemeMode.system);

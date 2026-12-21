@@ -10,6 +10,7 @@ import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/network/campus_web_vpn.dart';
+import '../../core/windows_webview.dart';
 import 'bulletin_api.dart';
 import 'bulletin_attachment_preview_dialog.dart';
 import 'bulletin_detail_repository.dart';
@@ -187,6 +188,10 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
       return;
     }
     if (!mounted) return;
+    WindowsWebViewPlatform.configure(
+      controller.platform,
+      proxy: _vpn!.proxyPort,
+    );
     await controller.loadRequest(Uri.parse(widget.bulletin.url));
   }
 

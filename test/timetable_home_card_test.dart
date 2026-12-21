@@ -12,6 +12,7 @@ import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_entry_add_pages.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_entry_edit_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_home_card.dart';
+import 'package:nuist_sta_app/mini_apps/timetable/timetable_manifest.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_exams_card.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_exams_page.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_page.dart';
@@ -115,6 +116,60 @@ void main() {
     _c.debugReset();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
+
+  testWidgets('Windows 概览按日查看课程、关闭详情、翻周和返回', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1080, 720);
+    addTearDown(tester.view.reset);
+    _load(manual: [_course('a', '示例课程'), _course('b', '次日课程', day: 2)]);
+    final navigation = AppNavigationController();
+    final notices = AnnouncementController.test(
+      fetch: ({etag, lastModified}) async =>
+          const AnnouncementFetchResult(notModified: false, items: []),
+    );
+    final router = buildRouter(
+      navigation: navigation,
+      registry: AppRegistry([timetableManifest]),
+      announcementController: notices,
+      ignorePlatformInitialRoute: true,
+    );
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      router.dispose();
+      navigation.dispose();
+      notices.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp.router(theme: appLightTheme(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('示例课程'), findsOneWidget);
+    await tester.tap(find.text('周二'));
+    await tester.pumpAndSettle();
+    expect(find.text('示例课程'), findsNothing);
+    await tester.tap(find.text('次日课程'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('course_detail_title')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('course_detail_title')), findsNothing);
+    await tester.tap(find.text('查看课表'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TimetablePage), findsOneWidget);
+    expect(navigation.isVisible(1), isFalse);
+    await tester.tap(find.byTooltip('下一周'));
+    await tester.pumpAndSettle();
+    expect(_c.viewingWeek, _week + 1);
+    await tester.tap(find.byTooltip('上一周'));
+    await tester.pumpAndSettle();
+    expect(_c.viewingWeek, _week);
+    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('次日课程'), findsOneWidget);
+    expect(navigation.isVisible(1), isTrue);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   test('CD01–CD06 与 HN01 倒计时及剩余时长文案边界', () {
     expect(formatClassCountdown(59), '59 分钟后上课');

@@ -194,7 +194,8 @@ class _CampusBuildingModelPageState extends State<CampusBuildingModelPage> {
     final supported =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
+            defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.windows);
     return Scaffold(
       backgroundColor: colors.surface,
       appBar: AppBar(

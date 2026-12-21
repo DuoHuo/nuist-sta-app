@@ -173,7 +173,7 @@ class AppNavigationController extends ChangeNotifier {
   }
 
   /// 更新布局，返回窄屏需要显示的分支；只变矩形，不替换导航器。
-  int updateLayout({required bool wide}) {
+  int updateLayout({required bool wide, bool desktop = false}) {
     var index = _activeIndex;
     if (_gestureNavigator != null) {
       final target = branchNavigatorKeys.indexWhere(
@@ -204,6 +204,16 @@ class AppNavigationController extends ChangeNotifier {
     }
     if (wide) _returnHomeAfterDetail = false;
     _wide = wide;
+    // 桌面详情独占内容区，两个分支都已有详情时先展示最近操作的一栏。
+    // 不重建导航器，也不丢弃另一栏内的编辑状态。
+    if (desktop && index != 2) {
+      final detail = [index, 1 - index].where(hasVisibleDetails).firstOrNull;
+      if (detail != null) {
+        _setVisible([detail]);
+        if (detail != index) _activateAfterFrame(detail);
+        return detail;
+      }
+    }
     _setVisible(wide && index != 2 ? [0, 1] : [index]);
     return index;
   }
@@ -385,6 +395,7 @@ class AppNavigationScope extends InheritedWidget {
     required this.branch,
     required this.visible,
     required this.wide,
+    this.desktop = false,
     required super.child,
   });
 
@@ -392,6 +403,11 @@ class AppNavigationScope extends InheritedWidget {
   final int branch;
   final bool visible;
   final bool wide;
+  final bool desktop;
+
+  /// 使用整个窗口的布局判断，避免把双栏中的窄面板误判为手机。
+  static bool desktopOf(BuildContext context) =>
+      maybeOf(context)?.desktop ?? false;
 
   /// 订阅面板可见性。
   static AppNavigationScope? maybeOf(BuildContext context) =>
@@ -406,7 +422,8 @@ class AppNavigationScope extends InheritedWidget {
       navigation != oldWidget.navigation ||
       branch != oldWidget.branch ||
       visible != oldWidget.visible ||
-      wide != oldWidget.wide;
+      wide != oldWidget.wide ||
+      desktop != oldWidget.desktop;
 }
 
 /// 保留查询参数、extra 和泛型返回结果的面板导航入口。

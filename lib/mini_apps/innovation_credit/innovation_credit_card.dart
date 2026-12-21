@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/layout/desktop_study_row.dart';
 import 'innovation_credit_controller.dart';
 import 'innovation_credit_models.dart';
 
@@ -53,6 +54,21 @@ class _InnovationCreditCardState extends State<InnovationCreditCard> {
       builder: (context, _) {
         final c = _controller;
         final credit = c.credit;
+        if (AppNavigationScope.desktopOf(context)) {
+          return DesktopStudyRow(
+            title: '双创学分',
+            location: '/apps/innovation-credit',
+            value: credit == null
+                ? null
+                : credit.total.isEmpty
+                ? '查看详情'
+                : '${credit.total} 学分',
+            bound: c.portalBound,
+            loading: c.loading,
+            error: c.error,
+            retry: c.refresh,
+          );
+        }
         final error = c.error;
 
         final Widget body;

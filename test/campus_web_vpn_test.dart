@@ -88,6 +88,8 @@ void main() {
 
     final bind = vpn.register(useCampusVpn: false);
     await bind.prepare();
+    expect(app.proxyPort.value, port, reason: '已打开的校园网页不能随上层直连页切换到公网');
+    expect(bind.proxyPort.value, isNull);
     expect(vpn.appliedPort, isNull, reason: '直连页首个请求前必须清除代理');
 
     await bind.release();

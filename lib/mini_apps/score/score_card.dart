@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/layout/desktop_study_row.dart';
 import '../../core/layout/adaptive_card_grid.dart';
 import 'score_controller.dart';
 import 'score_models.dart';
@@ -51,6 +52,17 @@ class _ScoreCardState extends State<ScoreCard> {
         final report = c.report;
         final latest = report?.latestTerm;
         final summary = report?.summaryFor(latest);
+        if (AppNavigationScope.desktopOf(context)) {
+          return DesktopStudyRow(
+            title: '成绩查询',
+            location: '/apps/scores',
+            value: summary == null ? null : '${summary.total} 门',
+            bound: c.portalBound,
+            loading: c.loading,
+            error: c.error,
+            retry: c.refresh,
+          );
+        }
         final Widget body;
         if (!c.portalBound) {
           body = _Placeholder(

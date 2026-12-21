@@ -679,6 +679,8 @@ class _TimetablePageState extends State<TimetablePage> {
                               hostState.viewingScheduleName ??
                               active.settings.scheduleName;
                           return _TopBar(
+                            onSelectWeek: _selectWeek,
+                            totalWeeks: _totalWeeks,
                             week: active.viewingWeek,
                             isCurrent: active.isViewingCurrentWeek,
                             endedCurrentWeek: _termEnded
@@ -909,6 +911,8 @@ class _WeekPagePhysics extends PageScrollPhysics {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
+    required this.onSelectWeek,
+    required this.totalWeeks,
     required this.week,
     required this.isCurrent,
     this.endedCurrentWeek,
@@ -928,6 +932,8 @@ class _TopBar extends StatelessWidget {
   });
 
   final int week;
+  final ValueChanged<int> onSelectWeek;
+  final int totalWeeks;
   final bool isCurrent;
 
   /// 本周已超出学期总周数时为本周周次（显示「课程已结束」，不显示「非本周」）。
@@ -964,6 +970,8 @@ class _TopBar extends StatelessWidget {
         padding: const EdgeInsets.only(left: 8, right: 4),
         child: Row(
           children: [
+            if (AppNavigationScope.desktopOf(context))
+              BackButton(color: titleColor),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1098,6 +1106,27 @@ class _TopBar extends StatelessWidget {
                 ],
               ),
             ),
+            if (AppNavigationScope.desktopOf(context)) ...[
+              IconButton(
+                tooltip: '上一周',
+                onPressed: week > 1 ? () => onSelectWeek(week - 1) : null,
+                icon: Icon(
+                  Icons.chevron_left,
+                  color: week > 1 ? titleColor : hintColor,
+                ),
+              ),
+              IconButton(
+                tooltip: '下一周',
+                onPressed: week < totalWeeks
+                    ? () => onSelectWeek(week + 1)
+                    : null,
+                icon: Icon(
+                  Icons.chevron_right,
+                  color: week < totalWeeks ? titleColor : hintColor,
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
             Builder(
               builder: (buttonContext) => _IconBtn(
                 icon: Icons.add,

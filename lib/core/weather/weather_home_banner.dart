@@ -20,6 +20,7 @@ class WeatherHomeBanner extends StatefulWidget {
     this.controller,
     this.enabledListenable,
     this.bottomSpacing = 8,
+    this.compact = false,
   });
 
   /// 为空时使用 [WeatherController.instance]。
@@ -30,6 +31,9 @@ class WeatherHomeBanner extends StatefulWidget {
 
   /// 展示时底部预留间距；隐藏时不占位。
   final double bottomSpacing;
+
+  /// 桌面概览标题行只展示实况摘要。
+  final bool compact;
 
   @override
   State<WeatherHomeBanner> createState() => _WeatherHomeBannerState();
@@ -63,6 +67,26 @@ class _WeatherHomeBannerState extends State<WeatherHomeBanner> {
         final today = _controller.todayDay;
         final palette = AppPalette.of(context);
         final skyconLabel = weatherSkyconLabel(realtime.skycon);
+        if (widget.compact) {
+          return TextButton.icon(
+            onPressed: () => showWeatherSheet(context, controller: _controller),
+            icon: WeatherIcon(
+              skycon: realtime.skycon,
+              color: palette.accent,
+              size: 22,
+            ),
+            label: Text(
+              [
+                if (data.campus.isNotEmpty) data.campus,
+                skyconLabel,
+                '${realtime.temp.round()}°C',
+              ].join('  '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: palette.labelText),
+            ),
+          );
+        }
         final rangeText = (today?.tempMin != null && today?.tempMax != null)
             ? '${today!.tempMin!.round()}°~${today.tempMax!.round()}°'
             : null;

@@ -10,6 +10,7 @@ class AppPaneLayout {
     required this.windowRegion,
     this.home,
     this.study,
+    this.desktop = false,
     this.separatedByHinge = false,
   });
 
@@ -17,6 +18,8 @@ class AppPaneLayout {
   static const minPaneWidth = 320.0;
   static const gutter = 16.0;
   static const wideMinWidth = minPaneWidth * 2 + gutter;
+  static const desktopMinWidth = 1000.0;
+  static const desktopMaxWidth = 1440.0;
 
   final Rect region;
 
@@ -25,6 +28,7 @@ class AppPaneLayout {
   final Rect? home;
   final Rect? study;
   final bool separatedByHinge;
+  final bool desktop;
 
   bool get wide => home != null && study != null;
 
@@ -64,6 +68,7 @@ class AppPaneLayout {
     required Size size,
     required EdgeInsets viewPadding,
     required List<DisplayFeature> displayFeatures,
+    bool enableDesktop = false,
   }) {
     final padding = viewPadding;
     final windowRegion = Rect.fromLTRB(
@@ -146,15 +151,31 @@ class AppPaneLayout {
     if (region.width < wideMinWidth) {
       return AppPaneLayout(region: region, windowRegion: windowRegion);
     }
-    final width = (region.width - gutter) / 2;
+    final desktop =
+        enableDesktop &&
+        region.width >= desktopMinWidth &&
+        region.height >= 360 &&
+        region == windowRegion;
+    if (desktop) {
+      final inset = math.max(0.0, (region.width - desktopMaxWidth) / 2);
+      region = Rect.fromLTRB(
+        region.left + inset,
+        region.top,
+        region.right - inset,
+        region.bottom,
+      );
+    }
+    final available = region.width - gutter;
+    final width = available * (desktop ? 0.6 : 0.5);
     return AppPaneLayout(
+      desktop: desktop,
       region: region,
       windowRegion: windowRegion,
       home: Rect.fromLTWH(region.left, region.top, width, region.height),
       study: Rect.fromLTWH(
         region.left + width + gutter,
         region.top,
-        width,
+        available - width,
         region.height,
       ),
     );

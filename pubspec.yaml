@@ -57,6 +57,8 @@ dependencies:
   flutter_zxing: ^4.0.0
   camera: ^0.12.2
   flutter_miuix: ^1.4.0
+  flutter_inappwebview: 6.1.5
+  webview_flutter_platform_interface: 2.15.1
 
 dev_dependencies:
   flutter_test:
@@ -86,6 +88,7 @@ flutter:
     - assets/map_layers/
     # 内置底图样式：服务器样式的打包副本，取不到服务器样式时兜底（外观一致）。
     - assets/map/campus_style.json
+    - assets/map/windows/
     # 隐私政策页直接渲染仓库根目录的这份文件，不另存副本。
     - PRIVACY.md
     - assets/js/portal_passkey.js

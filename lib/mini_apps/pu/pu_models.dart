@@ -85,6 +85,24 @@ class PuActivity {
   final String? startTime;
   final String? endTime;
 
+  /// 活动卡片省略重复的日期和秒数，详情仍展示原始时间。
+  String get compactTimeRange {
+    final start = startTime?.trim() ?? '';
+    final end = endTime?.trim() ?? '';
+    final a = _timestamp.firstMatch(start);
+    final b = _timestamp.firstMatch(end);
+    String label(String raw, RegExpMatch? match) =>
+        match == null ? (raw.isEmpty ? '待定' : raw) : '${match[1]} ${match[2]}';
+    if (a != null && b != null && a[1] == b[1]) {
+      return '${a[1]} ${a[2]}–${b[2]}';
+    }
+    return '${label(start, a)} ～ ${label(end, b)}';
+  }
+
+  static final _timestamp = RegExp(
+    r'^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?$',
+  );
+
   /// 保存已完结活动的展示字段，重启后可跳过详情查询。
   Map<String, dynamic> toJson() => {
     'id': id,

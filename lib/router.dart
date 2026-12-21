@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/platform_capabilities.dart';
 import 'core/app_manifest.dart';
 import 'core/app_registry.dart';
 import 'core/debug/debug_environment.dart';
@@ -86,6 +87,7 @@ GoRouter buildRouter({
         notifyRootObserver: false,
         navigatorContainerBuilder: (context, navigationShell, children) =>
             RootPage(
+              registry: apps,
               navigationShell: navigationShell,
               navigation: panes,
               updates: updateController,
@@ -259,7 +261,12 @@ List<GoRoute> _detailRoutes({
           routes: [
             GoRoute(
               path: 'scan',
-              pageBuilder: (_, state) => page(state, const PortalScanPage()),
+              pageBuilder: (_, state) => page(
+                state,
+                PlatformCapabilities.cameraScan
+                    ? const PortalScanPage()
+                    : const MobileOnlyPage('扫描二维码'),
+              ),
             ),
           ],
         ),
