@@ -34,6 +34,7 @@ class PuHoursMetrics extends StatelessWidget {
             fontWeight: FontWeight.w600,
             color: palette.titleText,
             height: 1.1,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
         const SizedBox(height: 3),

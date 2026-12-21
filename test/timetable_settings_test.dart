@@ -1148,22 +1148,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(c.settings.homeMaxItems, 8);
 
-      // 2. 考试数量：选择「自定义…」，输入 12 保存成功
-      await tester.tap(find.byKey(const Key('tt_settings_home_max_exams')));
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const Key('tt_settings_home_max_exams_custom')),
-      );
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('tt_home_count_input_home_max_exams')),
-        '12',
-      );
-      await tester.tap(
-        find.byKey(const Key('tt_home_count_confirm_home_max_exams')),
-      );
-      await tester.pumpAndSettle();
-      expect(c.settings.homeMaxExams, 12);
+      // 2. 考试数量设置项已移至考试安排设置页，课表设置页不再展示。
+      expect(find.byKey(const Key('tt_settings_home_max_exams')), findsNothing);
     });
   });
 }

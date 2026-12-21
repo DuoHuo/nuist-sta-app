@@ -217,10 +217,18 @@ void main() {
     expect(await _c.deleteScheduleEvent(raw.id), isTrue);
     await _c.replacePuEvents([entry('专题讲座', '丙楼')]);
     expect(_c.scheduleEventById(raw.id), isNull);
+    // 空同步或短暂漏返不清除用户已有的 pu-* 隐藏覆盖。
     await _c.replacePuEvents(const []);
+    expect(_c.hiddenPuEventCount, 1);
     await _c.replacePuEvents([entry('新报名', '甲楼')]);
+    expect(_c.scheduleEventById(raw.id), isNull);
+    // 恢复已隐藏活动后重新展示，且使用最新远端数据。
+    expect(await _c.restoreHiddenPuEvents(), 1);
+    expect(_c.hiddenPuEventCount, 0);
+    expect(_c.scheduleEventById(raw.id)!.title, '新报名');
     expect(_c.scheduleEventById(raw.id)!.note, '来自第二课堂 PU');
-    await _c.replacePuEvents(const []);
+    // 退出账号清空 PU 活动和覆盖。
+    await _c.clearPuEvents(clearOverrides: true);
     expect(_c.scheduleEventById(raw.id), isNull);
     expect(
       (await ScheduleStore.readEvents()).where(
@@ -229,7 +237,7 @@ void main() {
       isEmpty,
     );
   });
-  test('跨日 PU 整场隐藏，替换和重读保留远程覆盖及其他来源', () async {
+  test('跨日 PU 整场隐藏，延长切片保持隐藏，关闭同步保留覆盖，退出清除覆盖', () async {
     final entry = (
       id: 9,
       title: '跨日活动',
@@ -250,18 +258,33 @@ void main() {
     await _c.updateScheduleEvent(jwxt.copyWith(title: '本地考试'));
     await _c.addScheduleEvent(_event('manual-9'));
     await _c.deleteScheduleEvent(pu.first.id);
+    expect(_c.hiddenPuEventCount, 1);
     expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
     await _c.replacePuEvents([entry]);
     expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
+    // 跨日活动延长到第 3 天，新增切片 pu-9-2 仍保持隐藏。
+    final extended = (
+      id: 9,
+      title: '跨日活动',
+      address: '测试楼',
+      start: DateTime(2030, 5, 1, 22),
+      end: DateTime(2030, 5, 4, 0),
+    );
+    await _c.replacePuEvents([extended]);
+    expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
     final stored = await ScheduleStore.readEvents();
-    expect(stored.where((e) => e.isFromPu).length, 2);
+    expect(stored.where((e) => e.isFromPu).length, 3);
     expect(
       (await ScheduleStore.readExamOverrides()).keys,
-      containsAll(['pu-9-0', 'pu-9-1', jwxt.jwxtKey!]),
+      containsAll(['pu-9', 'pu-9-0', 'pu-9-1', jwxt.jwxtKey!]),
     );
     await _c.refreshLocal();
     expect(_c.scheduleEvents.where((e) => e.isFromPu), isEmpty);
-    await _c.replacePuEvents(const []);
+    // 关闭同步开关：清空 PU 日程但保留 pu-* 覆盖。
+    await _c.clearPuEvents(clearOverrides: false);
+    expect(_c.hiddenPuEventCount, 1);
+    // 退出账号：清空 pu-* 覆盖，不影响 jwxt 和 manual。
+    await _c.clearPuEvents(clearOverrides: true);
     expect((await ScheduleStore.readExamOverrides()).keys, [jwxt.jwxtKey!]);
     expect(_c.scheduleEventById('jwxt-9')!.title, '本地考试');
     expect(_c.scheduleEventById('manual-9'), isNotNull);
@@ -879,7 +902,8 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byKey(const Key('exams_card_title')), findsNothing);
+      expect(find.byKey(const Key('exams_card_title')), findsOneWidget);
+      expect(find.byKey(const Key('exams_card_empty')), findsOneWidget);
 
       await tester.runAsync(() async {
         await _c.addScheduleEvent(examCardItem('e0', examsToday));

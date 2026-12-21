@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import '../../core/auth/portal_session.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/network/campus_web_vpn.dart';
+import '../../core/windows_webview.dart';
 import '../../core/network/web_diagnostics.dart';
 import '../../core/ui/system_bars.dart';
 
@@ -46,6 +48,44 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
   bool _preparing = false;
   bool _canGoBack = false;
   int _historyRevision = 0;
+  String? _desktopCss;
+  bool _loaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final style = widget.manifest.desktopListCss;
+    if (style == null) return;
+    final css = AppNavigationScope.desktopOf(context)
+        ? style(AppPalette.of(context))
+        : null;
+    if (css == _desktopCss) return;
+    _desktopCss = css;
+    if (_loaded) unawaited(_applyDesktopStyle());
+  }
+
+  Future<void> _applyDesktopStyle() async {
+    final entry = Uri.parse(widget.manifest.url!);
+    // 在实际执行时复核页面，避免快速跳转后把列表样式应用到登录或详情。
+    try {
+      await _controller.runJavaScript('''
+        (() => {
+          if (location.origin !== ${jsonEncode(entry.origin)} ||
+              location.pathname !== ${jsonEncode(entry.path)}) return;
+          const css = ${jsonEncode(_desktopCss)};
+          const id = 'nuist-desktop-list';
+          const previous = document.getElementById(id);
+          if (!css) { previous?.remove(); return; }
+          const style = previous || document.createElement('style');
+          style.id = id;
+          style.textContent = css;
+          if (!previous) document.head.appendChild(style);
+        })()
+      ''');
+    } catch (error, stack) {
+      _log.warning('desktop_style.failed', error: error, stackTrace: stack);
+    }
+  }
 
   @override
   void initState() {
@@ -67,11 +107,16 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
             if (mounted) setState(() => _progress = p);
           },
           onPageStarted: (url) {
+            _loaded = false;
             _diagnostics.pageStarted(url);
             _syncBackHistory();
           },
           onUrlChange: (_) => _syncBackHistory(),
           onPageFinished: (url) async {
+            if (mounted && widget.manifest.desktopListCss != null) {
+              _loaded = true;
+              if (_desktopCss != null) unawaited(_applyDesktopStyle());
+            }
             await _diagnostics.pageFinished(url);
             await _syncBackHistory();
           },
@@ -158,6 +203,10 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
     if (!mounted) return;
     if (showPreparing) setState(() => _preparing = false);
     try {
+      WindowsWebViewPlatform.configure(
+        _controller.platform,
+        proxy: manifest.useCampusVpn ? _vpn.proxyPort : null,
+      );
       await _controller.loadRequest(Uri.parse(url));
     } catch (error, stackTrace) {
       _log.warning(
@@ -198,10 +247,35 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _onBack();
       },
-      child: widget.manifest.showAppBar
+      child: widget.manifest.showAppBar || WindowsWebViewPlatform.enabled
           ? Scaffold(
               appBar: AppBar(
                 title: Text(widget.manifest.label),
+                actions: [
+                  if (WindowsWebViewPlatform.enabled &&
+                      !_preparing &&
+                      _error == null) ...[
+                    IconButton(
+                      tooltip: '后退',
+                      onPressed: _canGoBack ? _controller.goBack : null,
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    IconButton(
+                      tooltip: '前进',
+                      onPressed: () async {
+                        if (await _controller.canGoForward()) {
+                          await _controller.goForward();
+                        }
+                      },
+                      icon: const Icon(Icons.arrow_forward),
+                    ),
+                    IconButton(
+                      tooltip: '刷新',
+                      onPressed: _controller.reload,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                  ],
+                ],
                 bottom: PreferredSize(
                   preferredSize: const Size.fromHeight(2),
                   child: _progressBar(context),

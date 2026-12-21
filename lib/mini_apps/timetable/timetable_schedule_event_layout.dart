@@ -298,9 +298,12 @@ Color scheduleCellFg(
   ).fg;
 }
 
-/// 白底上（首页卡片色条、详情色条、首页胶囊）用的强调色：考试色 / 该色号文字色。
-Color scheduleAccentOnWhite(TimetableController c, ScheduleEvent e) =>
-    e.isExam ? Color(c.settings.examColor) : scheduleCellFg(c, e);
+/// 卡片底面（首页卡片色条、详情色条、首页胶囊）用的强调色：考试色 / 该色号文字色。
+Color scheduleAccentOnWhite(
+  TimetableController c,
+  ScheduleEvent e, {
+  bool dark = false,
+}) => e.isExam ? Color(c.settings.examColor) : scheduleCellFg(c, e, dark: dark);
 
 /// 与课程格「单周 / 非本周」相同样式的 Micro 胶囊（描边与文字同色、无填充）。
 class SchedulePill extends StatelessWidget {

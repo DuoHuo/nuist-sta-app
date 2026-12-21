@@ -346,7 +346,11 @@ void main() {
       expect(directRoute.animation!.value, lessThan(1.0));
       await tester.pumpAndSettle();
       expect(directRoute.animation!.value, 1.0);
-      await tester.drag(find.byType(PageView), const Offset(-600, 0));
+      await tester.drag(
+        find.byType(PageView),
+        const Offset(-600, 0),
+        touchSlopX: 28.0,
+      );
       await tester.pumpAndSettle();
       expect(ctl.viewingWeek, 3);
       await openRoute('/apps/timetable?focus=tomorrow');

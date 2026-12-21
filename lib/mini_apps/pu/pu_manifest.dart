@@ -9,7 +9,7 @@ import 'pu_page.dart';
 final puManifest = AppManifest(
   id: 'pu',
   label: '第二课堂 PU',
-  color: Colors.deepOrange,
+  color: const Color(0xFFC2642A),
   icon: Icons.school_outlined,
   entry: (_) => const PuPage(),
   entryNotice: EntryNotice(

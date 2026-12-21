@@ -53,6 +53,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final desktop = AppNavigationScope.desktopOf(context);
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
@@ -76,6 +77,9 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
             isError: !c.loading && error != null,
           );
         } else {
+          if (desktop && info.semester != null) {
+            return _DesktopSemester(semester: info.semester!);
+          }
           body = _SemesterSection(semester: info.semester, divided: identity);
         }
 
@@ -83,6 +87,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
           decoration: BoxDecoration(
             color: palette.surface,
+            border: desktop ? Border.all(color: palette.divider) : null,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
@@ -187,6 +192,92 @@ class _Identity extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DesktopSemester extends StatelessWidget {
+  const _DesktopSemester({required this.semester});
+  final SemesterInfo semester;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = AppPalette.of(context);
+    final now = DateTime.now();
+    final s = semester;
+    final ended = s.isEnded(now);
+    final phase = s.isBeforeStart(now)
+        ? '未开学'
+        : ended
+        ? '假期中'
+        : '第 ${s.weekOf(now)} 周';
+    final caption = TextStyle(fontSize: 12, color: p.labelText);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            p.surface,
+            Color.alphaBlend(p.accent.withValues(alpha: 0.10), p.surface),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: p.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${s.year} – ${s.year + 1} 学年 · 第 ${s.term} 学期',
+                      style: caption,
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      phase,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        color: p.accent,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(
+                Icons.account_balance_outlined,
+                size: 58,
+                color: p.accent.withValues(alpha: 0.32),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          LinearProgressIndicator(
+            value: ended ? 1 : s.progressAt(now),
+            minHeight: 6,
+            borderRadius: BorderRadius.circular(4),
+            color: p.accent,
+            backgroundColor: p.divider,
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 10,
+            children: [
+              Text('学期进度', style: caption),
+              Text(
+                '${formatMonthDay(s.start)} – ${formatMonthDay(s.end)}',
+                style: caption,
+              ),
+              if (s.maxWeeks > 0) Text('共 ${s.maxWeeks} 周', style: caption),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

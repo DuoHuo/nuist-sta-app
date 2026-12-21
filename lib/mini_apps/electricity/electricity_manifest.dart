@@ -13,6 +13,13 @@ const electricityManifest = AppManifest(
   icon: Icons.bolt,
   entry: _entry,
   homeCard: _homeCard,
+  homeCardContribution: HomeCardContribution(
+    builder: _homeCardSized,
+    supportedSizes: {HomeCardSize.compact, HomeCardSize.full},
+    defaultSize: HomeCardSize.compact,
+    defaultOrder: 10,
+    onRefresh: _homeRefresh,
+  ),
   onHomeRefresh: _homeRefresh,
   onPortalBindingChanged: _portalBindingChanged,
 );
@@ -20,6 +27,9 @@ const electricityManifest = AppManifest(
 Widget _entry(BuildContext context) => const ElectricityPage();
 
 Widget _homeCard(BuildContext context) => const ElectricityHomeCard();
+
+Widget _homeCardSized(BuildContext context, HomeCardSize size) =>
+    ElectricityHomeCard(size: size);
 
 Future<void> _homeRefresh() => ElectricityController.instance.refresh();
 

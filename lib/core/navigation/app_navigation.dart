@@ -40,6 +40,7 @@ class AppNavigationController extends ChangeNotifier {
   Completer<void>? _gestureEnd;
   int? _pendingIndex;
   bool _notificationScheduled = false;
+  bool _lastCanHandleBack = false;
   bool _disposed = false;
 
   /// 当前路由所属的分支。
@@ -149,6 +150,15 @@ class AppNavigationController extends ChangeNotifier {
   bool get canHandleBack =>
       _rootObserver.hasRouteAboveRoot || _backBranch != null;
 
+  /// 当可见分支内 `PopScope.canPop` 动态变化（如进入/退出首页原地编辑）时，
+  /// 触发根壳同步系统返回登记；仅在状态真实变化时通知，避免多余重建。
+  void syncBackRegistration() {
+    final current = canHandleBack;
+    if (current == _lastCanHandleBack) return;
+    _lastCanHandleBack = current;
+    _notifyLater();
+  }
+
   /// 分支是否实际可见，用于首页公告等编排。
   bool isVisible(int index) => _visible.contains(index);
 
@@ -173,7 +183,7 @@ class AppNavigationController extends ChangeNotifier {
   }
 
   /// 更新布局，返回窄屏需要显示的分支；只变矩形，不替换导航器。
-  int updateLayout({required bool wide}) {
+  int updateLayout({required bool wide, bool desktop = false}) {
     var index = _activeIndex;
     if (_gestureNavigator != null) {
       final target = branchNavigatorKeys.indexWhere(
@@ -204,6 +214,16 @@ class AppNavigationController extends ChangeNotifier {
     }
     if (wide) _returnHomeAfterDetail = false;
     _wide = wide;
+    // 桌面详情独占内容区，两个分支都已有详情时先展示最近操作的一栏。
+    // 不重建导航器，也不丢弃另一栏内的编辑状态。
+    if (desktop && index != 2) {
+      final detail = [index, 1 - index].where(hasVisibleDetails).firstOrNull;
+      if (detail != null) {
+        _setVisible([detail]);
+        if (detail != index) _activateAfterFrame(detail);
+        return detail;
+      }
+    }
     _setVisible(wide && index != 2 ? [0, 1] : [index]);
     return index;
   }
@@ -276,7 +296,10 @@ class AppNavigationController extends ChangeNotifier {
     _notificationScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _notificationScheduled = false;
-      if (!_disposed) notifyListeners();
+      if (!_disposed) {
+        _lastCanHandleBack = canHandleBack;
+        notifyListeners();
+      }
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -385,6 +408,7 @@ class AppNavigationScope extends InheritedWidget {
     required this.branch,
     required this.visible,
     required this.wide,
+    this.desktop = false,
     required super.child,
   });
 
@@ -392,6 +416,11 @@ class AppNavigationScope extends InheritedWidget {
   final int branch;
   final bool visible;
   final bool wide;
+  final bool desktop;
+
+  /// 使用整个窗口的布局判断，避免把双栏中的窄面板误判为手机。
+  static bool desktopOf(BuildContext context) =>
+      maybeOf(context)?.desktop ?? false;
 
   /// 订阅面板可见性。
   static AppNavigationScope? maybeOf(BuildContext context) =>
@@ -406,7 +435,8 @@ class AppNavigationScope extends InheritedWidget {
       navigation != oldWidget.navigation ||
       branch != oldWidget.branch ||
       visible != oldWidget.visible ||
-      wide != oldWidget.wide;
+      wide != oldWidget.wide ||
+      desktop != oldWidget.desktop;
 }
 
 /// 保留查询参数、extra 和泛型返回结果的面板导航入口。

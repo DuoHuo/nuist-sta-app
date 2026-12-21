@@ -33,6 +33,12 @@ class PuHours {
   final num? total;
   final num? activity;
   final num? practice;
+
+  Map<String, dynamic> toJson() => {
+    'totalCredit': total,
+    'activityCredit': activity,
+    'applyCredit': practice,
+  };
 }
 
 /// “我的活动”按报名审核结果和活动进度展示的分类。
@@ -84,6 +90,24 @@ class PuActivity {
   final String? address;
   final String? startTime;
   final String? endTime;
+
+  /// 活动卡片省略重复的日期和秒数，详情仍展示原始时间。
+  String get compactTimeRange {
+    final start = startTime?.trim() ?? '';
+    final end = endTime?.trim() ?? '';
+    final a = _timestamp.firstMatch(start);
+    final b = _timestamp.firstMatch(end);
+    String label(String raw, RegExpMatch? match) =>
+        match == null ? (raw.isEmpty ? '待定' : raw) : '${match[1]} ${match[2]}';
+    if (a != null && b != null && a[1] == b[1]) {
+      return '${a[1]} ${a[2]}–${b[2]}';
+    }
+    return '${label(start, a)} ～ ${label(end, b)}';
+  }
+
+  static final _timestamp = RegExp(
+    r'^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?$',
+  );
 
   /// 保存已完结活动的展示字段，重启后可跳过详情查询。
   Map<String, dynamic> toJson() => {
@@ -144,6 +168,15 @@ class PuPractice {
   final String? auditTime;
   final List<int> ids;
   final List<PuPractice> children;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'credit': hours,
+    if (auditTime != null) 'auditTime': auditTime,
+    'ids': ids,
+    if (children.isNotEmpty)
+      'children': [for (final child in children) child.toJson()],
+  };
 }
 
 /// PU 接口中的校园当地时间，按 UTC+8 解释不带时区的活动日期。

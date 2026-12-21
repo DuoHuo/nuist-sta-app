@@ -92,7 +92,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
   bool get _askConsent =>
       widget.consent != null ||
       (!kIsWeb &&
-          Platform.isAndroid &&
+          (Platform.isAndroid || Platform.isWindows) &&
           !Platform.environment.containsKey('FLUTTER_TEST'));
 
   bool get _listenForUpdates =>
@@ -148,6 +148,11 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     ]);
     fetchPuCalendarEntries = fetchPuUpcomingEntries;
     applyPuCalendarEntries = TimetableController.instance.replacePuEvents;
+    clearPuCalendarEntries = TimetableController.instance.clearPuEvents;
+    hiddenPuCalendarCount = () =>
+        TimetableController.instance.hiddenPuEventCount;
+    restoreHiddenPuCalendarEntries =
+        TimetableController.instance.restoreHiddenPuEvents;
     if (_systemTimetableRoute case final route?) {
       final uri = _parseTimetableUri(route)!;
       final focusTomorrow = uri.queryParameters['focus'] == 'tomorrow';

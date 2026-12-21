@@ -238,14 +238,6 @@ class TimetableSettingsPage extends StatelessWidget {
                           onSave: (v) =>
                               update((x) => x.copyWith(homeMaxItems: v)),
                         ),
-                        _HomeCountSettingRow(
-                          key: const Key('tt_settings_home_max_exams'),
-                          fieldId: 'home_max_exams',
-                          title: TtSettingsText.homeMaxExams,
-                          value: s.homeMaxExams,
-                          onSave: (v) =>
-                              update((x) => x.copyWith(homeMaxExams: v)),
-                        ),
                         TimetableSettingsSwitchRow(
                           key: const Key('tt_settings_show_tomorrow'),
                           title: '显示明天的课',

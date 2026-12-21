@@ -41,6 +41,7 @@ import 'package:nuist_sta_app/mini_apps/pu/pu_card.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_hours_page.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_page.dart';
 import 'package:nuist_sta_app/router.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_api.dart';
 import 'package:nuist_sta_app/shell/announcement/announcement_controller.dart';
@@ -141,6 +142,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(requests, 12);
     expect(find.text('已更新'), findsOneWidget);
+  });
+
+  testWidgets('PU 桌面活动在窗口缩窄后仍可查看完整时间和地点', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 850);
+    addTearDown(tester.view.reset);
+    DebugEnvironment.configureForTesting(
+      const DebugSettings(sources: {DebugModule.pu: DebugMode.server}),
+      client: DebugServerClient.forTesting(HttpClientAdapter()..close()),
+    );
+    addTearDown(DebugEnvironment.resetForTesting);
+    final controller = PuController.instance;
+    final previousGroups = controller.groups;
+    final navigation = AppNavigationController();
+    addTearDown(() {
+      controller.session.value = null;
+      controller.groups = previousGroups;
+      navigation.dispose();
+    });
+    controller.session.value = const PuSession('test-token', '223825283317760');
+    const title = '面向全校同学的校园志愿服务培训与社团交流分享活动';
+    controller.groups = {
+      PuActivityStatus.pending: [
+        PuActivity.fromJson({
+          'name': title,
+          'categoryName': '志愿服务',
+          'credit': 2,
+          'address': '测试讲堂',
+          'startTime': '2026-03-01 13:30:00',
+          'endTime': '2026-03-01 14:30:00',
+        }),
+      ],
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appDarkTheme(),
+        home: AppNavigationScope(
+          navigation: navigation,
+          branch: 0,
+          visible: true,
+          wide: true,
+          desktop: true,
+          child: const PuPage(),
+        ),
+      ),
+    );
+    await tester.runAsync(() => controller.ensureStarted());
+    await tester.pumpAndSettle();
+    expect(find.text('2026-03-01 13:30–14:30'), findsOneWidget);
+    tester.view.physicalSize = const Size(1060, 800);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(title));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('2026-03-01 13:30:00 ～ 2026-03-01 14:30:00'),
+      findsOneWidget,
+    );
+    expect(find.text('活动地点'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('学习页 PU 大卡片窄屏显示学时并可整卡进入明细', (tester) async {
@@ -403,6 +463,179 @@ void main() {
     expect(find.text('示例实践记录'), findsOneWidget);
     expect(recordRequests, 2);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('PU 活动与实践明细按标题自然高度布局，在常规屏、窄屏与大字号下无溢出', (tester) async {
+    const singleActivity = '单行活动';
+    const singleActivityTime = '2026-10-01 09:00:00';
+    const doubleActivity = '第二课堂创新创业与社会实践综合素养提升专题系列培训课程活动';
+    const doubleActivityTime = '2026-10-02 14:30:00';
+    const anchorActivity = '锚点活动';
+    const anchorActivityTime = '2026-10-03 16:00:00';
+    const timelessActivity = '无时活动';
+
+    const singlePractice = '单行实践';
+    const singlePracticeTime = '2026-12-01 10:30:00';
+    const doublePractice = '全国大学生暑期三下乡社会实践优秀团队成果汇报总结展示评比活动';
+    const doublePracticeTime = '2026-12-02 15:45:00';
+    const anchorPractice = '锚点实践';
+    const anchorPracticeTime = '2026-12-03 18:00:00';
+    const timelessPractice = '无时实践';
+
+    PuApi buildApi() => PuApi(
+      (uri) async => {
+        'code': 0,
+        'data': uri.path.endsWith('/index')
+            ? {'totalCredit': 14, 'activityCredit': 8, 'applyCredit': 6}
+            : {
+                'list': [
+                  {
+                    'name': '实践分类',
+                    'credit': 6,
+                    'children': [
+                      {
+                        'name': '实践子分类',
+                        'credit': 6,
+                        'ids': [7],
+                      },
+                    ],
+                  },
+                ],
+              },
+      },
+      (uri, body) async {
+        if (uri.path.endsWith('/applyList')) {
+          return {
+            'code': 0,
+            'data': {
+              'list': [
+                {
+                  'name': singlePractice,
+                  'credit': 1.5,
+                  'auditTime': singlePracticeTime,
+                },
+                {
+                  'name': doublePractice,
+                  'credit': 2,
+                  'auditTime': doublePracticeTime,
+                },
+                {
+                  'name': anchorPractice,
+                  'credit': 1.5,
+                  'auditTime': anchorPracticeTime,
+                },
+                {'name': timelessPractice, 'credit': 1},
+              ],
+              'pageInfo': {'total': 1},
+            },
+          };
+        }
+        return {
+          'code': 0,
+          'data': {
+            'list': [
+              {
+                'id': 1,
+                'name': singleActivity,
+                'credit': 2,
+                'startTime': singleActivityTime,
+                'finishStatus': '已完结发分',
+              },
+              {
+                'id': 2,
+                'name': doubleActivity,
+                'credit': 2,
+                'startTime': doubleActivityTime,
+                'finishStatus': '已完结发分',
+              },
+              {
+                'id': 3,
+                'name': anchorActivity,
+                'credit': 2,
+                'startTime': anchorActivityTime,
+                'finishStatus': '已完结发分',
+              },
+              {
+                'id': 4,
+                'name': timelessActivity,
+                'credit': 2,
+                'finishStatus': '已完结发分',
+              },
+            ],
+            'pageInfo': {'total': 1},
+          },
+        };
+      },
+    );
+
+    Future<void> verifyViewport({
+      required Size size,
+      TextScaler textScaler = TextScaler.noScaling,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+            child: child!,
+          ),
+          home: PuHoursPage(
+            session: const PuSession('test-token', '223825283317760'),
+            api: buildApi(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(singleActivity), findsOneWidget);
+      expect(find.text(singleActivityTime), findsOneWidget);
+      expect(find.text(doubleActivity), findsOneWidget);
+      expect(find.text(doubleActivityTime), findsOneWidget);
+      expect(find.text(timelessActivity), findsOneWidget);
+
+      final singleActivityRowHeight =
+          tester.getRect(find.text(doubleActivity)).top -
+          tester.getRect(find.text(singleActivity)).top;
+      final doubleActivityRowHeight =
+          tester.getRect(find.text(anchorActivity)).top -
+          tester.getRect(find.text(doubleActivity)).top;
+      expect(singleActivityRowHeight, lessThan(doubleActivityRowHeight));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('活动学时').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实践学时').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实践分类'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实践子分类'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(singlePractice), findsOneWidget);
+      expect(find.text('审核时间　$singlePracticeTime'), findsOneWidget);
+      expect(find.text(doublePractice), findsOneWidget);
+      expect(find.text('审核时间　$doublePracticeTime'), findsOneWidget);
+      expect(find.text(timelessPractice), findsOneWidget);
+
+      final singlePracticeRowHeight =
+          tester.getRect(find.text(doublePractice)).top -
+          tester.getRect(find.text(singlePractice)).top;
+      final doublePracticeRowHeight =
+          tester.getRect(find.text(anchorPractice)).top -
+          tester.getRect(find.text(doublePractice)).top;
+      expect(singlePracticeRowHeight, lessThan(doublePracticeRowHeight));
+      expect(tester.takeException(), isNull);
+    }
+
+    addTearDown(tester.view.reset);
+    await verifyViewport(size: const Size(390, 960));
+    await verifyViewport(
+      size: const Size(320, 960),
+      textScaler: const TextScaler.linear(1.3),
+    );
   });
 
   group('学习页懒加载与状态恢复', () {

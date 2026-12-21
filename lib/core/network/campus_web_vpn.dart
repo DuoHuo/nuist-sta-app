@@ -357,9 +357,14 @@ class CampusWebVpn {
       if (top._directPending) return;
       // 隧道失效期间保留旧端口：请求直接失败，不能悄悄改走直连。
       final session = _tunnel.readySession;
-      if (session == null || _appliedPort == session.proxyPort) return;
+      if (session == null) return;
+      if (_appliedPort == session.proxyPort) {
+        top._port.value = session.proxyPort;
+        return;
+      }
       await _bridge.setOverride(session.proxyPort);
       _appliedPort = session.proxyPort;
+      top._port.value = session.proxyPort;
       _appliedEngineId = session.engineId;
       _log.info(
         'override.applied',
@@ -374,6 +379,9 @@ class CampusWebVpn {
       _appliedPort = null;
       _appliedEngineId = null;
       _log.info('override.cleared');
+    }
+    if (top != null && top._usingDirect && !top._directPending) {
+      top._port.value = null;
     }
   }
 
@@ -690,6 +698,9 @@ class CampusWebVpnLease {
   /// 本页面是否要求经校园 VPN 访问网络。
   final bool useCampusVpn;
   final void Function(PortalException error)? _onLost;
+  // 仅更新栈顶页；被覆盖的校园页不能因打开直连页面而切换到公网。
+  final _port = ValueNotifier<int?>(null);
+  ValueListenable<int?> get proxyPort => _port;
   bool _prepared = false;
   bool _released = false;
   bool _usingDirect = false;

@@ -8,6 +8,7 @@ import 'pu_controller.dart';
 import 'pu_login_page.dart';
 import 'pu_hours_page.dart';
 import 'pu_hours_metrics.dart';
+import 'pu_theme.dart';
 
 /// 学习页的 PU 学时卡片。
 class PuStudyCard extends StatefulWidget {
@@ -63,10 +64,10 @@ class _PuStudyCardState extends State<PuStudyCard> {
                 children: [
                   Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.school_outlined,
                         size: 18,
-                        color: Colors.deepOrange,
+                        color: puAccent(palette),
                       ),
                       const SizedBox(width: 4),
                       Expanded(

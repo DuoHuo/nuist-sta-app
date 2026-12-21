@@ -20,6 +20,8 @@ class WeatherHomeBanner extends StatefulWidget {
     this.controller,
     this.enabledListenable,
     this.bottomSpacing = 8,
+    this.showPlaceholderWhenEmpty = false,
+    this.compact = false,
   });
 
   /// 为空时使用 [WeatherController.instance]。
@@ -30,6 +32,12 @@ class WeatherHomeBanner extends StatefulWidget {
 
   /// 展示时底部预留间距；隐藏时不占位。
   final double bottomSpacing;
+
+  /// 无实时数据时是否展示占位态（供首页编辑态拖拽/删除使用）。
+  final bool showPlaceholderWhenEmpty;
+
+  /// 桌面概览标题行只展示实况摘要。
+  final bool compact;
 
   @override
   State<WeatherHomeBanner> createState() => _WeatherHomeBannerState();
@@ -55,14 +63,86 @@ class _WeatherHomeBannerState extends State<WeatherHomeBanner> {
     return ListenableBuilder(
       listenable: Listenable.merge([_controller, _enabledListenable]),
       builder: (context, _) {
-        if (!_enabledListenable.value || !_controller.isRealtimeFresh) {
+        if (!_enabledListenable.value) {
           return const SizedBox.shrink();
+        }
+        if (!_controller.isRealtimeFresh) {
+          if (!widget.showPlaceholderWhenEmpty) {
+            return const SizedBox.shrink();
+          }
+          final palette = AppPalette.of(context);
+          return Padding(
+            padding: EdgeInsets.only(bottom: widget.bottomSpacing),
+            child: Material(
+              key: const Key('weather_home_banner'),
+              color: palette.surface,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 14,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.wb_sunny_outlined,
+                      size: 24,
+                      color: palette.accent,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '校园天气',
+                            style: TextStyle(
+                              color: palette.titleText,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '暂无实时天气数据',
+                            style: TextStyle(color: palette.hint, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
         }
         final data = _controller.data!;
         final realtime = data.realtime!;
         final today = _controller.todayDay;
         final palette = AppPalette.of(context);
         final skyconLabel = weatherSkyconLabel(realtime.skycon);
+        if (widget.compact) {
+          return TextButton.icon(
+            onPressed: () => showWeatherSheet(context, controller: _controller),
+            icon: WeatherIcon(
+              skycon: realtime.skycon,
+              color: palette.accent,
+              size: 22,
+            ),
+            label: Text(
+              [
+                if (data.campus.isNotEmpty) data.campus,
+                skyconLabel,
+                '${realtime.temp.round()}°C',
+              ].join('  '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: palette.labelText),
+            ),
+          );
+        }
         final rangeText = (today?.tempMin != null && today?.tempMax != null)
             ? '${today!.tempMin!.round()}°~${today.tempMax!.round()}°'
             : null;

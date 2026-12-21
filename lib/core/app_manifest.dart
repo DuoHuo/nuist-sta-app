@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'colors.dart';
+
 /// 一个「小程序」在注册表里的描述。
 ///
 /// 壳按注册信息展示宫格与卡片；有入口的模块统一走 `/apps/[id]`。
@@ -22,12 +24,14 @@ class AppManifest {
     this.iconWidget,
     this.entry,
     this.url,
+    this.desktopListCss,
     this.requiresPortal = false,
     this.useCampusVpn = false,
     this.showAppBar = true,
     this.backNavigatesWebHistory = true,
     this.entryNotice,
     this.homeCard,
+    this.homeCardContribution,
     this.onHomeRefresh,
     this.showInHomeGrid = true,
     this.studyCard,
@@ -65,12 +69,14 @@ class AppManifest {
        iconWidget = null,
        entry = null,
        url = null,
+       desktopListCss = null,
        requiresPortal = false,
        useCampusVpn = false,
        showAppBar = true,
        backNavigatesWebHistory = true,
        entryNotice = null,
        homeCard = null,
+       homeCardContribution = null,
        onHomeRefresh = null,
        showInHomeGrid = false;
 
@@ -102,6 +108,9 @@ class AppManifest {
 
   /// H5 小程序的地址。
   final String? url;
+
+  /// 仅用于 H5 入口同源同路径页面的桌面样式，其他页面保持原样。
+  final String Function(AppPalette)? desktopListCss;
 
   /// H5 小程序是否需要统一门户登录态。
   ///
@@ -144,6 +153,9 @@ class AppManifest {
   /// 壳只负责把它摆出来，卡片内部的数据与跳转由小程序自己处理，壳不感知。
   final WidgetBuilder? homeCard;
 
+  /// 可选：支持尺寸切换、排序与显隐配置的首页卡片声明。
+  final HomeCardContribution? homeCardContribution;
+
   /// 可选：首页下拉刷新时调用，用来刷新 [homeCard] 的数据。
   ///
   /// 壳并发执行各模块回调，等待全部完成后统一展示结果。模块只上报结果。
@@ -161,6 +173,20 @@ class AppManifest {
   /// 普通会话续期不会触发。未提供时，注册表会刷新已有的首页卡片与学习卡片，
   /// 由各模块重新检查绑定状态；需要清理缓存等特殊处理时提供此回调。
   final Future<void> Function(bool bound)? onPortalBindingChanged;
+
+  /// 是否提供首页信息卡片（兼容旧版 [homeCard] 与新版 [homeCardContribution]）。
+  bool get hasHomeCard => homeCardContribution != null || homeCard != null;
+
+  /// 统一的首页卡片声明；仅声明旧版 [homeCard] 时包装为默认整行卡片。
+  HomeCardContribution? get effectiveHomeCard {
+    if (homeCardContribution case final contribution?) return contribution;
+    final legacy = homeCard;
+    if (legacy == null) return null;
+    return HomeCardContribution(
+      builder: (context, _) => legacy(context),
+      onRefresh: onHomeRefresh,
+    );
+  }
 
   /// 是否提供可通过 `/apps/$id` 访问的全屏入口。
   bool get hasEntry => entry != null || url != null;
@@ -208,4 +234,47 @@ class StudyCardContribution {
   /// 壳并发调用所有回调并等待完成，汇总结果后统一展示一次提示。
   /// 静态卡片可以不提供刷新操作。
   final Future<void> Function()? onRefresh;
+}
+
+/// 首页信息卡片的尺寸档位。
+enum HomeCardSize {
+  /// 50% 半宽正方形卡片：两张可并排为一行；单独一行时仍保持 1:1 半宽并留出另一侧空位。
+  compact,
+
+  /// 100% 整行卡片：独占一整行宽度。
+  full,
+}
+
+/// 小程序贡献的首页卡片，统一声明尺寸能力、默认顺序、显隐与刷新行为。
+class HomeCardContribution {
+  const HomeCardContribution({
+    required this.builder,
+    this.supportedSizes = const {HomeCardSize.full},
+    this.defaultSize = HomeCardSize.full,
+    this.defaultOrder = 100,
+    this.defaultVisible = true,
+    this.onRefresh,
+  });
+
+  /// 构建指定尺寸的首页卡片。
+  final Widget Function(BuildContext context, HomeCardSize size) builder;
+
+  /// 该卡片支持的尺寸集合。
+  final Set<HomeCardSize> supportedSizes;
+
+  /// 默认尺寸。
+  final HomeCardSize defaultSize;
+
+  /// 默认排序权重，越小越靠前；相同时保持注册顺序。
+  final int defaultOrder;
+
+  /// 默认是否在首页显示。
+  final bool defaultVisible;
+
+  /// 可选的首页下拉刷新回调。
+  final Future<void> Function()? onRefresh;
+
+  /// 将请求尺寸收敛到 [supportedSizes] 允许的范围内。
+  HomeCardSize resolveSize(HomeCardSize requested) =>
+      supportedSizes.contains(requested) ? requested : defaultSize;
 }

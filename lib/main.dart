@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'core/windows_webview.dart';
 import 'core/auth/portal_http.dart';
 import 'core/config/campus_config.dart';
 import 'core/debug/debug_environment.dart';
@@ -51,6 +52,7 @@ Future<void> preloadBeforeFirstFrame({
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  WindowsWebViewPlatform.register();
   portalEventLogger = (event, fields) =>
       AppLog.logger('core.auth.portal').debug(event, fields: fields);
   AppLog.installErrorHandlers();

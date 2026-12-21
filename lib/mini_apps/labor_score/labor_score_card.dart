@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/layout/desktop_study_row.dart';
 import '../../core/layout/adaptive_card_grid.dart';
 import 'labor_score_controller.dart';
 import 'labor_score_models.dart';
@@ -53,6 +54,22 @@ class _LaborScoreCardState extends State<LaborScoreCard> {
       builder: (context, _) {
         final c = _controller;
         final score = c.score;
+        if (AppNavigationScope.desktopOf(context)) {
+          final total = score?.official?.total ?? '';
+          return DesktopStudyRow(
+            title: '劳动积分',
+            location: '/apps/labor-score',
+            value: score == null
+                ? null
+                : total.isEmpty
+                ? '尚未核算'
+                : '$total 分',
+            bound: c.portalBound,
+            loading: c.loading,
+            error: c.error,
+            retry: c.refresh,
+          );
+        }
         final error = c.error;
 
         final Widget body;

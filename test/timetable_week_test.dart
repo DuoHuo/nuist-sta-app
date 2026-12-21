@@ -1123,4 +1123,79 @@ void main() {
       expect(c.viewingWeek, 10);
     });
   });
+
+  group('WeekPagePhysics 滑动物理参数', () {
+    const viewport = 400.0;
+
+    PageMetrics metricsAt(double page) => PageMetrics(
+      minScrollExtent: 0,
+      maxScrollExtent: viewport * 19,
+      pixels: page * viewport,
+      viewportDimension: viewport,
+      axisDirection: AxisDirection.right,
+      viewportFraction: 1.0,
+      devicePixelRatio: 1.0,
+    );
+
+    double? settledPage(WeekPagePhysics physics, double page, double velocity) {
+      final sim = physics.createBallisticSimulation(metricsAt(page), velocity);
+      if (sim == null) return null;
+      return sim.x(5.0) / viewport;
+    }
+
+    test('minFlingVelocity 为 300.0 且弹簧为临界阻尼 (mass=0.5, stiffness=200.0)', () {
+      const physics = WeekPagePhysics(dragStartPage: _fixedNullStart);
+      expect(physics.minFlingVelocity, 300.0);
+      expect(physics.spring.mass, 0.5);
+      expect(physics.spring.stiffness, 200.0);
+      // 临界阻尼：c = 2 * sqrt(m * k) = 2 * sqrt(0.5 * 200) = 20.0
+      expect(physics.spring.damping, closeTo(20.0, 1e-6));
+    });
+
+    test('低于 300 lp/s 且位移小于 0.25 时回弹不翻页', () {
+      final physics = WeekPagePhysics(dragStartPage: () => 5.0);
+      final target = settledPage(physics, 5.15, 250.0);
+      expect(target, isNotNull);
+      expect(target!, closeTo(5.0, 0.01));
+
+      final backTarget = settledPage(physics, 4.85, -299.0);
+      expect(backTarget, isNotNull);
+      expect(backTarget!, closeTo(5.0, 0.01));
+    });
+
+    test('超过 300 lp/s 时即使位移很小也按方向翻 1 页', () {
+      final physics = WeekPagePhysics(dragStartPage: () => 5.0);
+      final forward = settledPage(physics, 5.05, 350.0);
+      expect(forward, isNotNull);
+      expect(forward!, closeTo(6.0, 0.01));
+
+      final backward = settledPage(physics, 4.95, -350.0);
+      expect(backward, isNotNull);
+      expect(backward!, closeTo(4.0, 0.01));
+    });
+
+    test('低速慢拖位移超过 0.25 时翻 1 页', () {
+      final physics = WeekPagePhysics(dragStartPage: () => 5.0);
+      final forward = settledPage(physics, 5.26, 20.0);
+      expect(forward, isNotNull);
+      expect(forward!, closeTo(6.0, 0.01));
+
+      final backward = settledPage(physics, 4.74, -20.0);
+      expect(backward, isNotNull);
+      expect(backward!, closeTo(4.0, 0.01));
+    });
+
+    test('单次拖拽高速甩动最多翻 1 周', () {
+      final physics = WeekPagePhysics(dragStartPage: () => 5.0);
+      final forward = settledPage(physics, 6.3, 1200.0);
+      expect(forward, isNotNull);
+      expect(forward!, closeTo(6.0, 0.01));
+
+      final backward = settledPage(physics, 3.7, -1200.0);
+      expect(backward, isNotNull);
+      expect(backward!, closeTo(4.0, 0.01));
+    });
+  });
 }
+
+double? _fixedNullStart() => null;

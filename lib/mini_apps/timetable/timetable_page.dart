@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -545,7 +546,12 @@ class _TimetablePageState extends State<TimetablePage> {
 
   void _onPageChanged(int index) {
     if (_viewingWeekCleared) return;
-    _controller.setViewingWeek(index + 1);
+    final prevWeek = _controller.viewingWeek;
+    final nextWeek = index + 1;
+    _controller.setViewingWeek(nextWeek);
+    if (_dragStartPage != null && prevWeek != nextWeek) {
+      unawaited(HapticFeedback.selectionClick());
+    }
   }
 
   bool _trackWeekDrag(ScrollNotification notification) {
@@ -679,6 +685,8 @@ class _TimetablePageState extends State<TimetablePage> {
                               hostState.viewingScheduleName ??
                               active.settings.scheduleName;
                           return _TopBar(
+                            onSelectWeek: _selectWeek,
+                            totalWeeks: _totalWeeks,
                             week: active.viewingWeek,
                             isCurrent: active.isViewingCurrentWeek,
                             endedCurrentWeek: _termEnded
@@ -788,6 +796,7 @@ class _TimetablePageState extends State<TimetablePage> {
 
   Widget _buildWeekPager() {
     final now = DateTime.now();
+    final outerMediaQuery = MediaQuery.of(context);
     final inputs = (
       _controller.weekGridContentKey,
       _controller.weekStartDate(1),
@@ -796,6 +805,7 @@ class _TimetablePageState extends State<TimetablePage> {
       _focusedEvent,
       _eventFocusRevealed,
       widget.weather,
+      outerMediaQuery,
     );
     // PageView 经过半页时会通知浏览周，只更新页头和周条。保留同一个组件，
     // 避免滚动过程中再次构建两侧周网格及其所有文字；真实内容变化仍立即更新。
@@ -803,42 +813,51 @@ class _TimetablePageState extends State<TimetablePage> {
     _weekPagerInputs = inputs;
     return _weekPager = NotificationListener<ScrollNotification>(
       onNotification: _trackWeekDrag,
-      child: PageView.builder(
-        controller: _pageController,
-        // 自定义物理模型负责吸附，避免 PageView 再叠加默认半页阈值。
-        pageSnapping: false,
-        physics: _WeekPagePhysics(dragStartPage: () => _dragStartPage),
-        itemCount: _totalWeeks,
-        onPageChanged: _onPageChanged,
-        itemBuilder: (context, index) {
-          final week = index + 1;
-          if (TimetablePerf.armed) {
-            WidgetsBinding.instance.addPostFrameCallback(
-              (_) => TimetablePerf.markGridFirstFrame(
-                courses: _controller.courses.length,
+      child: MediaQuery(
+        data: outerMediaQuery.copyWith(
+          gestureSettings: const DeviceGestureSettings(touchSlop: 26.0),
+        ),
+        child: PageView.builder(
+          controller: _pageController,
+          // 自定义物理模型负责吸附，避免 PageView 再叠加默认半页阈值。
+          pageSnapping: false,
+          physics: WeekPagePhysics(dragStartPage: () => _dragStartPage),
+          itemCount: _totalWeeks,
+          onPageChanged: _onPageChanged,
+          itemBuilder: (context, index) {
+            final week = index + 1;
+            if (TimetablePerf.armed) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => TimetablePerf.markGridFirstFrame(
+                  courses: _controller.courses.length,
+                ),
+              );
+            }
+            return MediaQuery(
+              data: outerMediaQuery,
+              child: WeekGrid(
+                week: week,
+                controller: _controller,
+                weatherController: _weather,
+                revealFocusedEvent: !_eventFocusRevealed,
+                onFocusedEventRevealed: () {
+                  _eventFocusRevealed = true;
+                },
+                focusedEvent:
+                    _focusedEvent != null &&
+                        _controller.actualDisplayWeek(_focusedEvent!.date) ==
+                            week
+                    ? _focusedEvent
+                    : null,
+                onCourseTap: (cell) => showCourseDetailSheet(
+                  context,
+                  cell: cell,
+                  controller: _controller,
+                ),
               ),
             );
-          }
-          return WeekGrid(
-            week: week,
-            controller: _controller,
-            weatherController: _weather,
-            revealFocusedEvent: !_eventFocusRevealed,
-            onFocusedEventRevealed: () {
-              _eventFocusRevealed = true;
-            },
-            focusedEvent:
-                _focusedEvent != null &&
-                    _controller.actualDisplayWeek(_focusedEvent!.date) == week
-                ? _focusedEvent
-                : null,
-            onCourseTap: (cell) => showCourseDetailSheet(
-              context,
-              cell: cell,
-              controller: _controller,
-            ),
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -849,14 +868,28 @@ class _TimetablePageState extends State<TimetablePage> {
   }
 }
 
-/// 低速拖过四分之一页即可翻周，跟手位移不变；速度足够时沿用快速甩动规则。
-class _WeekPagePhysics extends PageScrollPhysics {
-  const _WeekPagePhysics({required this.dragStartPage, super.parent});
+/// 低速拖过四分之一页即可翻周，跟手位移不变；甩动速度超过 [minFlingVelocity] 时按方向翻页，单次最多 1 周。
+@visibleForTesting
+class WeekPagePhysics extends PageScrollPhysics {
+  const WeekPagePhysics({required this.dragStartPage, super.parent});
 
   final double? Function() dragStartPage;
 
+  static final SpringDescription _weekSpring =
+      SpringDescription.withDampingRatio(
+        mass: 0.5,
+        stiffness: 200.0,
+        ratio: 1.0,
+      );
+
   @override
-  _WeekPagePhysics applyTo(ScrollPhysics? ancestor) => _WeekPagePhysics(
+  double get minFlingVelocity => 300.0;
+
+  @override
+  SpringDescription get spring => _weekSpring;
+
+  @override
+  WeekPagePhysics applyTo(ScrollPhysics? ancestor) => WeekPagePhysics(
     dragStartPage: dragStartPage,
     parent: buildParent(ancestor),
   );
@@ -875,11 +908,16 @@ class _WeekPagePhysics extends PageScrollPhysics {
       return super.createBallisticSimulation(position, velocity);
     }
     final page = position is PageMetrics
-        ? position.page!
-        : position.pixels / position.viewportDimension;
+        ? position.page
+        : (position.viewportDimension > 0
+              ? position.pixels / position.viewportDimension
+              : null);
+    if (page == null) {
+      return super.createBallisticSimulation(position, velocity);
+    }
     final tolerance = toleranceFor(position);
     final double targetPage;
-    if (velocity.abs() > tolerance.velocity) {
+    if (velocity.abs() > minFlingVelocity) {
       // 与 PageScrollPhysics 一样按松手速度选方向，单次拖动最多进入相邻一周。
       targetPage = (page + velocity.sign * 0.5).roundToDouble().clamp(
         start - 1,
@@ -909,6 +947,8 @@ class _WeekPagePhysics extends PageScrollPhysics {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
+    required this.onSelectWeek,
+    required this.totalWeeks,
     required this.week,
     required this.isCurrent,
     this.endedCurrentWeek,
@@ -928,6 +968,8 @@ class _TopBar extends StatelessWidget {
   });
 
   final int week;
+  final ValueChanged<int> onSelectWeek;
+  final int totalWeeks;
   final bool isCurrent;
 
   /// 本周已超出学期总周数时为本周周次（显示「课程已结束」，不显示「非本周」）。
@@ -964,6 +1006,8 @@ class _TopBar extends StatelessWidget {
         padding: const EdgeInsets.only(left: 8, right: 4),
         child: Row(
           children: [
+            if (AppNavigationScope.desktopOf(context))
+              BackButton(color: titleColor),
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1098,6 +1142,27 @@ class _TopBar extends StatelessWidget {
                 ],
               ),
             ),
+            if (AppNavigationScope.desktopOf(context)) ...[
+              IconButton(
+                tooltip: '上一周',
+                onPressed: week > 1 ? () => onSelectWeek(week - 1) : null,
+                icon: Icon(
+                  Icons.chevron_left,
+                  color: week > 1 ? titleColor : hintColor,
+                ),
+              ),
+              IconButton(
+                tooltip: '下一周',
+                onPressed: week < totalWeeks
+                    ? () => onSelectWeek(week + 1)
+                    : null,
+                icon: Icon(
+                  Icons.chevron_right,
+                  color: week < totalWeeks ? titleColor : hintColor,
+                ),
+              ),
+              const SizedBox(width: 16),
+            ],
             Builder(
               builder: (buttonContext) => _IconBtn(
                 icon: Icons.add,

@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/app_registry.dart';
 import '../core/colors.dart';
 import '../core/layout/app_pane_layout.dart';
 import '../core/navigation/app_navigation.dart';
 import 'announcement/announcement_controller.dart';
 import 'announcement/announcement_overlay.dart';
+import 'desktop_toolbar.dart';
 import 'update/update_controller.dart';
 
 /// 按窗口宽度展示一个或两个分支，各导航器始终留在同一个 Stack 槽位。
@@ -17,6 +20,7 @@ class RootPage extends StatefulWidget {
   const RootPage({
     super.key,
     required this.navigationShell,
+    required this.registry,
     required this.navigation,
     required this.children,
     this.updates,
@@ -24,6 +28,7 @@ class RootPage extends StatefulWidget {
   });
 
   final StatefulNavigationShell navigationShell;
+  final AppRegistry registry;
   final AppNavigationController navigation;
   final List<Widget> children;
 
@@ -113,20 +118,32 @@ class _RootPageState extends State<RootPage> {
             final size = constraints.biggest;
             final textScaler = MediaQuery.textScalerOf(context);
             final layout = AppPaneLayout.resolveGeometry(
+              enableDesktop:
+                  !kIsWeb && defaultTargetPlatform == TargetPlatform.windows,
               size: size,
               viewPadding: MediaQuery.viewPaddingOf(context),
               displayFeatures: MediaQuery.displayFeaturesOf(context),
             );
             final navigation = widget.navigation;
-            final current = navigation.updateLayout(wide: layout.wide);
-            final combined = layout.wide && current != 2;
+            final desktop = layout.desktop;
+            final current = navigation.updateLayout(
+              wide: layout.wide,
+              desktop: desktop,
+            );
+            final combined =
+                layout.wide &&
+                navigation.isVisible(0) &&
+                navigation.isVisible(1);
+            final toolbarHeight = desktop
+                ? DesktopToolbar.heightOf(context, overview: combined)
+                : 0.0;
             final selectedBranch = layout.wide
                 ? (current == 2 ? 2 : 0)
                 : current;
-            final region = current == 2
-                ? layout.windowRegion
-                : combined
+            final region = desktop || combined
                 ? layout.region
+                : current == 2
+                ? layout.windowRegion
                 : layout.singleRegion;
             final barHeight = math
                 .max(56.0, 30 + textScaler.scale(10))
@@ -139,10 +156,18 @@ class _RootPageState extends State<RootPage> {
                 current: region,
             };
             // 面板背景延伸到系统栏下方，内容避让交给面板内的系统内边距。
-            final singleRect = layout.toWindowEdges(region, size);
+            Rect paneRect(Rect rect) => desktop
+                ? Rect.fromLTRB(
+                    rect.left,
+                    rect.top + toolbarHeight,
+                    rect.right,
+                    rect.bottom,
+                  )
+                : layout.toWindowEdges(rect, size);
+            final singleRect = paneRect(region);
             final rects = <int, Rect>{
               for (final entry in safeRects.entries)
-                entry.key: layout.toWindowEdges(entry.value, size),
+                entry.key: paneRect(entry.value),
             };
             _lastRects.addAll(rects);
             // 底栏背景同样延伸到导航栏和两侧系统栏下方，按钮留在安全区内。
@@ -205,27 +230,48 @@ class _RootPageState extends State<RootPage> {
               backgroundColor: palette.pageBg,
               body: Stack(
                 children: [
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height: barSlotHeight,
-                    child: barBackground,
-                  ),
+                  if (!desktop)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: barSlotHeight,
+                      child: barBackground,
+                    ),
                   for (var index = 0; index < widget.children.length; index++)
                     _pane(
                       index,
-                      rects[index] ?? _lastRects[index] ?? singleRect,
+                      rects[index] ??
+                          (desktop
+                              ? singleRect
+                              : _lastRects[index] ?? singleRect),
                       size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
+                      desktop: desktop,
                       barSpec: barSpecFor(
                         index,
                         rects[index] ?? _lastRects[index] ?? singleRect,
                         visible: rects.containsKey(index),
                       ),
                     ),
-                  if (combined &&
+                  if (desktop)
+                    Positioned(
+                      left: layout.windowRegion.left,
+                      top: layout.windowRegion.top,
+                      right: size.width - layout.windowRegion.right,
+                      height: toolbarHeight,
+                      child: DesktopToolbar(
+                        registry: widget.registry,
+                        navigation: navigation,
+                        current: current,
+                        overview: combined,
+                        updates: widget.updates ?? UpdateController.instance,
+                        announcements: widget.announcements,
+                      ),
+                    ),
+                  if (!desktop &&
+                      combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
                               ?.canPop() ??
                           false))
@@ -246,9 +292,10 @@ class _RootPageState extends State<RootPage> {
               ),
               // 全局提示只避让仍有底栏可见的面板，详情退场期间沿用详情布局。
               bottomNavigationBar:
-                  safeRects.keys.any(
-                    (index) => !navigation.hasVisibleDetails(index),
-                  )
+                  !desktop &&
+                      safeRects.keys.any(
+                        (index) => !navigation.hasVisibleDetails(index),
+                      )
                   ? SizedBox(height: barSlotHeight)
                   : null,
             );
@@ -267,6 +314,7 @@ class _RootPageState extends State<RootPage> {
     Size windowSize, {
     required bool visible,
     required bool wide,
+    required bool desktop,
     required _BranchBarSpec barSpec,
   }) => Positioned.fromRect(
     key: ValueKey('app-pane-$index'),
@@ -276,6 +324,7 @@ class _RootPageState extends State<RootPage> {
       branch: index,
       visible: visible,
       wide: wide,
+      desktop: desktop,
       child: Offstage(
         offstage: !visible,
         child: TickerMode(
@@ -294,8 +343,13 @@ class _RootPageState extends State<RootPage> {
                 windowSize: windowSize,
                 child: ClipRect(
                   child: NotificationListener<NavigationNotification>(
-                    // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记。
-                    onNotification: (_) => !visible,
+                    // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记；
+                    // 可见分支内 PopScope 变化时同步外层返回接管状态。
+                    onNotification: (_) {
+                      if (!visible) return true;
+                      widget.navigation.syncBackRegistration();
+                      return false;
+                    },
                     child: _BranchRootFrame(
                       spec: barSpec,
                       navigation: widget.navigation,
@@ -353,7 +407,9 @@ class AppBranchRootPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     resizeToAvoidBottomInset: false,
     body: child,
-    bottomNavigationBar: const _BranchBottomBar(),
+    bottomNavigationBar: AppNavigationScope.desktopOf(context)
+        ? null
+        : const _BranchBottomBar(),
   );
 }
 

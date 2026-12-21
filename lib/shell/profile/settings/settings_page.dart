@@ -21,7 +21,6 @@ import '../../../core/predictive_back_setting.dart';
 import '../../../core/privacy/privacy_consent.dart';
 import '../../../core/privacy/privacy_consent_dialog.dart';
 import '../../../core/theme_mode.dart';
-import '../../../core/weather/weather_setting.dart';
 import 'app_icon_controller.dart';
 
 /// App 级设置页：外观模式、预测性返回、应用图标，以及本地诊断日志的导出、详细模式与清理。
@@ -60,14 +59,20 @@ class SettingsPage extends StatelessWidget {
     final showAppIcon = showAppIconEntry ?? isAndroid;
     // 预测性返回只在 Android 生效，其他平台不显示开关。
     final showPredictiveBack = isAndroid;
+    final side = AppNavigationScope.desktopOf(context)
+        ? ((MediaQuery.sizeOf(context).width - 670) / 2).clamp(
+            16.0,
+            double.infinity,
+          )
+        : 16.0;
     return Scaffold(
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-          16,
+          side,
           0,
-          16,
+          side,
           16 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
@@ -89,22 +94,6 @@ class SettingsPage extends StatelessWidget {
                       onSelectedIndexChange: (index) =>
                           AppThemeMode.instance.set(modes[index].key),
                     ),
-              ),
-            ],
-          ),
-          const _SectionTitle('天气'),
-          _SettingsCard(
-            children: [
-              ValueListenableBuilder<bool>(
-                valueListenable: AppHomeWeatherBanner.instance,
-                builder: (context, enabled, _) => MiuixSwitchPreference(
-                  key: const Key('settings_home_weather_banner'),
-                  title: '首页天气卡片',
-                  summary: '在首页顶部展示校园实时天气',
-                  insideMargin: _settingsRowMargin,
-                  value: enabled,
-                  onChanged: AppHomeWeatherBanner.instance.set,
-                ),
               ),
             ],
           ),

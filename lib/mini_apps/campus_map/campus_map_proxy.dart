@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pointycastle/digests/sha256.dart';
 
@@ -450,6 +451,13 @@ class CampusMapProxy {
     }
   }
 
+  static const desktopAssets = {
+    '/desktop/map.html': 'text/html; charset=utf-8',
+    '/desktop/maplibre-gl.js': 'text/javascript; charset=utf-8',
+    '/desktop/maplibre-gl.css': 'text/css; charset=utf-8',
+    '/desktop/campus.js': 'text/javascript; charset=utf-8',
+  };
+
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
     try {
@@ -467,6 +475,27 @@ class CampusMapProxy {
       }
       final rawUri = request.requestedUri;
       final path = rawUri.path;
+      // 桌面地图以本机代理为同源站点，固定资源表不接受任意文件路径。
+      if (Platform.isWindows &&
+          rawUri.origin == _origin?.origin &&
+          desktopAssets.containsKey(path)) {
+        final data = await rootBundle.load(
+          'assets/map/windows/${path.split('/').last}',
+        );
+        response.headers.set('Content-Type', desktopAssets[path]!);
+        response.headers.set('X-Content-Type-Options', 'nosniff');
+        response.headers.set(
+          'Content-Security-Policy',
+          "default-src 'none'; script-src 'self'; worker-src blob:; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+        );
+        if (method == 'GET') {
+          response.add(
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          );
+        }
+        await response.close();
+        return;
+      }
       if (!isAllowedPath(path)) {
         response.statusCode = HttpStatus.forbidden;
         await response.close();

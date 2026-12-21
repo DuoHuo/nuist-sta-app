@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
 
+import '../../../core/platform_capabilities.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/app_snack_bar.dart';
 import '../../../core/auth/passkey_bundle.dart';
@@ -222,13 +223,14 @@ class _PortalImportPageState extends State<PortalImportPage> {
               PortalCard(
                 child: Column(
                   children: [
-                    PortalActionRow(
-                      icon: Icons.qr_code_scanner,
-                      label: '扫描二维码',
-                      hint: '对准另一台设备屏幕上的二维码',
-                      onTap: _busy ? null : _fromScan,
-                      showDivider: true,
-                    ),
+                    if (PlatformCapabilities.cameraScan)
+                      PortalActionRow(
+                        icon: Icons.qr_code_scanner,
+                        label: '扫描二维码',
+                        hint: '对准另一台设备屏幕上的二维码',
+                        onTap: _busy ? null : _fromScan,
+                        showDivider: true,
+                      ),
                     PortalActionRow(
                       icon: Icons.content_paste_outlined,
                       label: '粘贴文本',

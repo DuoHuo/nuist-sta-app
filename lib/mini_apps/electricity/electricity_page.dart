@@ -1,56 +1,194 @@
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/pull_to_refresh.dart';
+import '../../core/refresh/refresh_feedback.dart';
+import 'electricity_analytics.dart';
 import 'electricity_controller.dart';
 import 'electricity_format.dart';
 import 'electricity_history_chart.dart';
 import 'electricity_models.dart';
+import 'electricity_stats_section.dart';
 import 'room_picker_panel.dart';
 
-/// 电费详情页：状态头 → 更换宿舍（原地展开三级下拉）→ 历史电量折线图。
+/// 电费详情页：状态头 → 更换宿舍（原地展开三级下拉）→ 历史图表 → 周期 KPI → 历史明细表。
 class ElectricityPage extends StatefulWidget {
-  const ElectricityPage({super.key});
+  const ElectricityPage({super.key, this.controller});
+
+  /// 宿主或测试可注入独立状态，默认与首页电费卡片共用全局实例。
+  final ElectricityController? controller;
 
   @override
   State<ElectricityPage> createState() => _ElectricityPageState();
 }
 
 class _ElectricityPageState extends State<ElectricityPage> {
-  final _controller = ElectricityController.instance;
+  late ElectricityController _controller;
 
   bool _pickerOpen = false;
-  int _rangeDays = 7;
+  ElecHistoryRange _range = ElecHistoryRange.days7;
+  ElecChartMode _chartMode = ElecChartMode.balance;
+  int _periodOffset = 0;
+  DateTime? _selectedDate;
 
-  /// 历史记录按需读文件；最近一条记录变了（刷新或换宿舍）就重读。
-  Future<List<ElecReading>>? _history;
+  /// 受控历史记录状态：由控制器监听驱动按需读取，切宿舍时立即清空旧数据避免短暂串房间。
+  List<ElecReading> _readings = const <ElecReading>[];
+  bool _historyLoaded = false;
   ElecReading? _historyFor;
+  String? _historyRoomKey;
+  int _historyRequestId = 0;
 
   @override
   void initState() {
     super.initState();
+    _controller = widget.controller ?? ElectricityController.instance;
+    _controller.addListener(_onControllerChanged);
+    _attachController();
+  }
+
+  @override
+  void didUpdateWidget(covariant ElectricityPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.controller ?? ElectricityController.instance;
+    if (!identical(next, _controller)) {
+      _controller.removeListener(_onControllerChanged);
+      _controller = next;
+      _controller.addListener(_onControllerChanged);
+      _periodOffset = 0;
+      _selectedDate = null;
+      _readings = const <ElecReading>[];
+      _historyLoaded = false;
+      _historyFor = null;
+      _historyRoomKey = null;
+      _historyRequestId++;
+      _attachController();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  void _attachController() {
+    final target = _controller;
     // 未绑定宿舍时直接把选择面板打开，省一次点击。
-    _controller.ensureStarted().then((_) {
-      if (mounted && _controller.room == null) {
+    target.ensureStarted().then((_) {
+      if (!mounted || !identical(target, _controller)) return;
+      if (target.room == null && !_pickerOpen) {
         setState(() => _pickerOpen = true);
       }
+      _syncHistory();
+    });
+    _syncHistory();
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    _syncHistory();
+  }
+
+  void _syncHistory({bool force = false}) {
+    final room = _controller.room;
+    final roomKey = room?.key;
+    final latest = _controller.latest;
+
+    if (room == null) {
+      if (_readings.isNotEmpty || _historyLoaded || _historyRoomKey != null) {
+        _historyRequestId++;
+        setState(() {
+          _readings = const <ElecReading>[];
+          _historyLoaded = false;
+          _historyFor = null;
+          _historyRoomKey = null;
+        });
+      }
+      return;
+    }
+
+    final roomChanged = _historyRoomKey != roomKey;
+    final latestChanged = !identical(_historyFor, latest);
+    if (!force && !roomChanged && !latestChanged && _historyLoaded) {
+      return;
+    }
+
+    final requestId = ++_historyRequestId;
+    _historyRoomKey = roomKey;
+    _historyFor = latest;
+    if (roomChanged) {
+      // 换宿舍立即清空旧宿舍历史，防止异步读盘期间图表与明细短暂展示旧宿舍数据。
+      _readings = const <ElecReading>[];
+      _historyLoaded = false;
+    }
+
+    final target = _controller;
+    target.history().then((rows) {
+      if (!mounted ||
+          !identical(target, _controller) ||
+          requestId != _historyRequestId) {
+        return;
+      }
+      setState(() {
+        _readings = rows;
+        _historyLoaded = true;
+      });
     });
   }
 
-  Future<List<ElecReading>> _loadHistory() {
-    // 以最近一条记录为版本号：它变了说明有新数据落盘。
-    if (_history == null || !identical(_historyFor, _controller.latest)) {
-      _historyFor = _controller.latest;
-      _history = _controller.history();
-    }
-    return _history!;
+  Future<void> _handleRefresh() async {
+    await refreshWithFeedback(context, _controller.refresh);
+    if (!mounted) return;
+    _syncHistory();
   }
 
   Future<void> _saveRoom(ElecRoom room) async {
     await refreshWithFeedback(context, () => _controller.bindRoom(room));
     if (!mounted) return;
-    setState(() => _pickerOpen = false);
+    setState(() {
+      _pickerOpen = false;
+      _periodOffset = 0;
+      _selectedDate = null;
+    });
+    _syncHistory();
+  }
+
+  void _onRangeChanged(ElecHistoryRange next) {
+    if (next == _range && _periodOffset == 0) return;
+    setState(() {
+      _range = next;
+      _periodOffset = 0;
+      _selectedDate = null;
+    });
+  }
+
+  void _onModeChanged(ElecChartMode next) {
+    if (next == _chartMode) return;
+    setState(() => _chartMode = next);
+  }
+
+  void _onPrevPeriod() {
+    setState(() {
+      _periodOffset += 1;
+      _selectedDate = null;
+    });
+  }
+
+  void _onNextPeriod() {
+    if (_periodOffset <= 0) return;
+    setState(() {
+      _periodOffset -= 1;
+      _selectedDate = null;
+    });
+  }
+
+  void _onSelectDate(DateTime? date) {
+    final normalized = date == null
+        ? null
+        : DateTime(date.year, date.month, date.day);
+    if (_selectedDate == normalized) return;
+    setState(() => _selectedDate = normalized);
   }
 
   @override
@@ -63,90 +201,119 @@ class _ElectricityPageState extends State<ElectricityPage> {
         listenable: _controller,
         builder: (context, _) {
           final c = _controller;
-          return ListView(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              12,
-              16,
-              24 + MediaQuery.paddingOf(context).bottom,
-            ),
-            children: [
-              _StatusHeader(controller: c),
-              const SizedBox(height: 12),
-              _Card(
-                child: Column(
-                  children: [
-                    _ActionRow(
-                      icon: Icons.home_outlined,
-                      label: c.room == null ? '绑定宿舍' : '更换宿舍',
-                      hint: '从区域、楼栋、房间列表中选择',
-                      expanded: _pickerOpen,
-                      onTap: () => setState(() => _pickerOpen = !_pickerOpen),
-                    ),
-                    _Expandable(
-                      expanded: _pickerOpen,
-                      child: Column(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(left: 16),
-                            child: Divider(
-                              height: 1,
-                              color: palette.rowDivider,
-                            ),
-                          ),
-                          RoomPickerPanel(
-                            // 换 key 让每次展开都重新拉列表、重新预选。
-                            key: ValueKey(_pickerOpen),
-                            initial: c.room,
-                            onSave: _saveRoom,
-                            onCancel: () => setState(() => _pickerOpen = false),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+          return PullToRefresh(
+            enabled: c.portalBound && c.room != null,
+            onRefresh: _handleRefresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                16,
+                12,
+                16,
+                24 + MediaQuery.paddingOf(context).bottom,
               ),
-              if (c.room != null) ...[
+              children: [
+                _StatusHeader(controller: c, onRefresh: _handleRefresh),
                 const SizedBox(height: 12),
                 _Card(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  child: Column(
+                    children: [
+                      _ActionRow(
+                        icon: Icons.home_outlined,
+                        label: c.room == null ? '绑定宿舍' : '更换宿舍',
+                        hint: '从区域、楼栋、房间列表中选择',
+                        expanded: _pickerOpen,
+                        onTap: () => setState(() => _pickerOpen = !_pickerOpen),
+                      ),
+                      _Expandable(
+                        expanded: _pickerOpen,
+                        child: Column(
                           children: [
-                            Text(
-                              '历史电量',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: palette.titleText,
+                            Padding(
+                              padding: const EdgeInsets.only(left: 16),
+                              child: Divider(
+                                height: 1,
+                                color: palette.rowDivider,
                               ),
                             ),
-                            const Spacer(),
-                            _RangeSelector(
-                              value: _rangeDays,
-                              onChanged: (d) => setState(() => _rangeDays = d),
+                            RoomPickerPanel(
+                              // 换 key 让每次展开都重新拉列表、重新预选。
+                              key: ValueKey(_pickerOpen),
+                              initial: c.room,
+                              onSave: _saveRoom,
+                              onCancel: () =>
+                                  setState(() => _pickerOpen = false),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        FutureBuilder<List<ElecReading>>(
-                          future: _loadHistory(),
-                          builder: (context, snapshot) =>
-                              ElectricityHistoryChart(
-                                readings: snapshot.data ?? const [],
-                                days: _rangeDays,
-                              ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
+                if (c.room != null) ...[
+                  const SizedBox(height: 12),
+                  if (!_historyLoaded)
+                    const _Card(
+                      child: SizedBox(
+                        height: 168,
+                        child: Center(
+                          child: SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    Builder(
+                      builder: (context) {
+                        final analysis = analyzeElectricityHistory(
+                          _readings,
+                          range: _range,
+                          periodOffset: _periodOffset,
+                        );
+                        final effectiveSelected = analysis
+                            .rowForDate(_selectedDate)
+                            ?.date;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _Card(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  12,
+                                  16,
+                                  14,
+                                ),
+                                child: ElectricityHistoryChart(
+                                  analysis: analysis,
+                                  mode: _chartMode,
+                                  onModeChanged: _onModeChanged,
+                                  onRangeChanged: _onRangeChanged,
+                                  onPrevPeriod: _onPrevPeriod,
+                                  onNextPeriod: _onNextPeriod,
+                                  selectedDate: effectiveSelected,
+                                  onSelectDate: _onSelectDate,
+                                ),
+                              ),
+                            ),
+                            if (analysis.summary.totalHistoryCount > 0) ...[
+                              const SizedBox(height: 12),
+                              ElectricityStatsSection(
+                                analysis: analysis,
+                                selectedDate: effectiveSelected,
+                                onSelectDate: _onSelectDate,
+                              ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                ],
               ],
-            ],
+            ),
           );
         },
       ),
@@ -157,9 +324,10 @@ class _ElectricityPageState extends State<ElectricityPage> {
 // ==================== 子组件 ====================
 
 class _StatusHeader extends StatelessWidget {
-  const _StatusHeader({required this.controller});
+  const _StatusHeader({required this.controller, required this.onRefresh});
 
   final ElectricityController controller;
+  final Future<void> Function() onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +359,7 @@ class _StatusHeader extends StatelessWidget {
     final valueColor = c.isOverdue
         ? elec.danger
         : c.isLow
-        ? elec.warning
+        ? elec.warningText
         : palette.titleText;
     return _Card(
       child: Padding(
@@ -213,28 +381,33 @@ class _StatusHeader extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Text(
-                        latest == null ? '--' : formatKwh(latest.kwh),
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w700,
-                          color: valueColor,
-                          height: 1.1,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          latest == null ? '--' : formatKwh(latest.kwh),
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            color: valueColor,
+                            height: 1.1,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '度',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: palette.labelText,
+                        const SizedBox(width: 4),
+                        Text(
+                          '度',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: palette.labelText,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -264,7 +437,7 @@ class _StatusHeader extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       '电量不足，请及时充值',
-                      style: TextStyle(fontSize: 11, color: elec.warning),
+                      style: TextStyle(fontSize: 11, color: elec.warningText),
                     ),
                   ],
                 ],
@@ -284,8 +457,9 @@ class _StatusHeader extends StatelessWidget {
                     )
                   : IconButton(
                       icon: const Icon(Icons.refresh),
+                      tooltip: '刷新电费',
                       color: palette.accent,
-                      onPressed: () => refreshWithFeedback(context, c.refresh),
+                      onPressed: onRefresh,
                     ),
             ),
           ],
@@ -385,34 +559,40 @@ class _ActionRow extends StatelessWidget {
     final palette = AppPalette.of(context);
     return InkWell(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: SizedBox(
-          height: 56,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             children: [
               Icon(icon, size: 20, color: palette.labelText),
               const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: palette.titleText,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: palette.titleText,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    hint,
-                    style: TextStyle(fontSize: 11, color: palette.hint),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      hint,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: palette.hint),
+                    ),
+                  ],
+                ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               AnimatedRotation(
                 turns: expanded ? 0.25 : 0,
                 duration: const Duration(milliseconds: 250),
@@ -485,55 +665,6 @@ class _ExpandableState extends State<_Expandable>
   }
 }
 
-class _RangeSelector extends StatelessWidget {
-  const _RangeSelector({required this.value, required this.onChanged});
-
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Container(
-      padding: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: palette.pageBg,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final d in const [7, 30]) _segment(d, palette),
-        ],
-      ),
-    );
-  }
-
-  Widget _segment(int days, AppPalette palette) {
-    final selected = days == value;
-    return GestureDetector(
-      onTap: () => onChanged(days),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          // 选中的那一格是浮在 pageBg 槽里的小“卡片”，用 surface。
-          color: selected ? palette.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          '近 $days 天',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-            color: selected ? palette.titleText : palette.hint,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Card extends StatelessWidget {
   const _Card({required this.child});
 
@@ -541,11 +672,9 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppPalette.of(context).surface,
-        borderRadius: BorderRadius.circular(12),
-      ),
+    return Material(
+      color: AppPalette.of(context).surface,
+      borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: child,
     );

@@ -10,12 +10,15 @@ import 'dart:async';
 // ignore: depend_on_referenced_packages
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:nuist_sta_app/core/app_directories.dart';
+import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/config/campus_config.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_api.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_attachment_preview.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_controller.dart';
+import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_detail_page.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_detail_parser.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_detail_repository.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_detail_store.dart';
@@ -1513,6 +1516,258 @@ void main() {
       expect(find.text(oldBulletin.title), findsNothing);
       expect(find.textContaining('失败'), findsNothing);
       expect(find.textContaining('DioException'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('全宽整卡点击均进入公告列表页且单行不展示行尾箭头', (tester) async {
+      const oldBulletin = Bulletin(
+        id: 'old',
+        title: '已缓存的选课通知',
+        url: 'https://bulletin.campus.invalid/info/1/old.htm',
+        officialCategory: '教学考试',
+        publisher: '测试单位',
+        publishedAt: '2026-10-18',
+        topicScores: {'courses': 4},
+      );
+      const newBulletin = Bulletin(
+        id: 'new',
+        title: '新的选课通知',
+        url: 'https://bulletin.campus.invalid/info/1/new.htm',
+        officialCategory: '教学考试',
+        publisher: '测试单位',
+        publishedAt: '2026-10-19',
+        topicScores: {'courses': 4},
+      );
+      const page = BulletinListPage(
+        items: [newBulletin, oldBulletin],
+        pageNumber: 1,
+      );
+
+      GoRouter createRouter(BulletinController controller) {
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => Scaffold(
+                body: ListView(
+                  children: [BulletinHomeCard(controller: controller)],
+                ),
+              ),
+            ),
+            GoRoute(
+              path: '/apps/bulletin',
+              builder: (_, state) {
+                expect(state.extra, isNull);
+                expect(state.uri.queryParameters, isEmpty);
+                return const Scaffold(body: Text('信息公告页占位'));
+              },
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        return router;
+      }
+
+      // 1) 有匹配公告：仅标题栏 1 个箭头，点公告标题与标题栏均进 /apps/bulletin。
+      final subController = BulletinController(
+        api: _HomeCardFakeApi(page),
+        store: _MemoryStore(),
+      );
+      addTearDown(subController.dispose);
+      await subController.ensureStarted();
+      await subController.configureSubscription(
+        enabled: true,
+        topics: {BulletinTopic.courses},
+      );
+      final subRouter = createRouter(subController);
+      await tester.pumpWidget(
+        MaterialApp.router(theme: appLightTheme(), routerConfig: subRouter),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(newBulletin.title), findsOneWidget);
+      expect(find.text(oldBulletin.title), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+
+      await tester.tap(find.text(newBulletin.title));
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
+      expect(find.byType(BulletinDetailPage), findsNothing);
+
+      subRouter.pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('信息公告'));
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
+      expect(find.byType(BulletinDetailPage), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 2) 未订阅态：点击提示语区域也能跳转 /apps/bulletin。
+      final unsubController = BulletinController(
+        api: _HomeCardFakeApi(page),
+        store: _MemoryStore(),
+      );
+      addTearDown(unsubController.dispose);
+      final unsubRouter = createRouter(unsubController);
+      await tester.pumpWidget(
+        MaterialApp.router(theme: appLightTheme(), routerConfig: unsubRouter),
+      );
+      await tester.pumpAndSettle();
+
+      final unsubHint = find.text('开启主题订阅，在这里查看最近匹配的公告');
+      expect(unsubHint, findsOneWidget);
+      await tester.tap(unsubHint);
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 3) 已订阅无匹配空态：点击提示语区域也能跳转 /apps/bulletin。
+      final emptyController = BulletinController(
+        api: _HomeCardFakeApi(page),
+        store: _MemoryStore(),
+      );
+      addTearDown(emptyController.dispose);
+      await emptyController.ensureStarted();
+      await emptyController.configureSubscription(
+        enabled: true,
+        topics: {BulletinTopic.dormitory},
+      );
+      final emptyRouter = createRouter(emptyController);
+      await tester.pumpWidget(
+        MaterialApp.router(theme: appDarkTheme(), routerConfig: emptyRouter),
+      );
+      await tester.pumpAndSettle();
+
+      final emptyHint = find.text('暂时没有匹配的公告');
+      expect(emptyHint, findsOneWidget);
+      await tester.tap(emptyHint);
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('半宽卡片精简底部灰字、点击进入公告列表页且窄屏大字号不溢出', (tester) async {
+      tester.view.physicalSize = const Size(960, 2400);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+
+      const latest = Bulletin(
+        id: 'latest',
+        title: '关于开展本学期全校本科生选课与退补选工作安排的重要通知',
+        url: 'https://bulletin.campus.invalid/info/1/latest.htm',
+        officialCategory: '教学考试',
+        publisher: '教务处',
+        publishedAt: '2026-10-19',
+        topicScores: {'courses': 4},
+      );
+      const page = BulletinListPage(items: [latest], pageNumber: 1);
+
+      Widget buildCompactApp(GoRouter router) => MaterialApp.router(
+        theme: appLightTheme(),
+        routerConfig: router,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.3)),
+          child: child!,
+        ),
+      );
+
+      GoRouter createCompactRouter(BulletinController controller) {
+        final router = GoRouter(
+          routes: [
+            GoRoute(
+              path: '/',
+              builder: (_, _) => Scaffold(
+                body: Center(
+                  child: SizedBox.square(
+                    // 320px 逻辑屏宽扣除两侧 16px 边距与 12px 列间距后的真实 1:1 半宽卡片边长。
+                    dimension: 138,
+                    child: BulletinHomeCard(
+                      controller: controller,
+                      size: HomeCardSize.compact,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            GoRoute(
+              path: '/apps/bulletin',
+              builder: (_, state) {
+                expect(state.extra, isNull);
+                expect(state.uri.queryParameters, isEmpty);
+                return const Scaffold(body: Text('信息公告页占位'));
+              },
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+        return router;
+      }
+
+      // 1) 有匹配公告：展示标题，不展示日期与主题灰字，点击跳转 /apps/bulletin。
+      final subController = BulletinController(
+        api: _HomeCardFakeApi(page),
+        store: _MemoryStore(),
+      );
+      addTearDown(subController.dispose);
+      await subController.ensureStarted();
+      await subController.configureSubscription(
+        enabled: true,
+        topics: {BulletinTopic.courses},
+      );
+      final subRouter = createCompactRouter(subController);
+      await tester.pumpWidget(buildCompactApp(subRouter));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(latest.title), findsOneWidget);
+      expect(find.textContaining(latest.publishedAt), findsNothing);
+      expect(find.textContaining(BulletinTopic.courses.label), findsNothing);
+      await tester.tap(find.text(latest.title));
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
+      expect(find.byType(BulletinDetailPage), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 2) 已订阅无匹配：不展示「查看全部公告」，点击跳转 /apps/bulletin。
+      final emptyController = BulletinController(
+        api: _HomeCardFakeApi(page),
+        store: _MemoryStore(),
+      );
+      addTearDown(emptyController.dispose);
+      await emptyController.ensureStarted();
+      await emptyController.configureSubscription(
+        enabled: true,
+        topics: {BulletinTopic.dormitory},
+      );
+      final emptyRouter = createCompactRouter(emptyController);
+      await tester.pumpWidget(buildCompactApp(emptyRouter));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('暂时没有匹配的公告'), findsOneWidget);
+      expect(find.text('查看全部公告'), findsNothing);
+      await tester.tap(find.text('暂时没有匹配的公告'));
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // 3) 未订阅：不展示「去设置订阅」，点击跳转 /apps/bulletin。
+      final unsubController = BulletinController(
+        api: _HomeCardFakeApi(page),
+        store: _MemoryStore(),
+      );
+      addTearDown(unsubController.dispose);
+      final unsubRouter = createCompactRouter(unsubController);
+      await tester.pumpWidget(buildCompactApp(unsubRouter));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('开启主题订阅，查看最新公告'), findsOneWidget);
+      expect(find.text('去设置订阅'), findsNothing);
+      await tester.tap(find.text('开启主题订阅，查看最新公告'));
+      await tester.pumpAndSettle();
+      expect(find.text('信息公告页占位'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });

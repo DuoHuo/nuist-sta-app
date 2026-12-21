@@ -1051,6 +1051,7 @@ class _CampusMapPageState extends State<CampusMapPage>
                               listenable: _shuttle,
                               builder: (context, _) => CampusMapCanvas(
                                 styleUrl: _style,
+                                proxyOrigin: _proxyOrigin,
                                 useNativeMap: widget.useNativeMap,
                                 places: _campus.places,
                                 shuttleVehicles: _shuttle.vehicles,
