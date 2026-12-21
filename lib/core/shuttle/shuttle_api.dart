@@ -2,11 +2,11 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
-import '../../core/config/campus_config.dart';
-import '../../core/logging/app_log.dart';
-import '../../core/logging/diagnostic_error.dart';
-import '../../core/logging/http_diagnostics.dart';
-import '../../core/network/direct_dio.dart';
+import '../config/campus_config.dart';
+import '../logging/app_log.dart';
+import '../logging/diagnostic_error.dart';
+import '../logging/http_diagnostics.dart';
+import '../network/direct_dio.dart';
 import 'shuttle_models.dart';
 
 /// 公交协议错误保留格式异常语义，并携带可追踪的阶段和底层原因。
@@ -60,7 +60,7 @@ class ShuttleApi implements ShuttleSource {
       _ownsDio = dio == null {
     installHttpDiagnostics(_dio);
   }
-  static final _log = AppLog.logger('campus_map.shuttle.api');
+  static final _log = AppLog.logger('shuttle.api');
   final Dio _dio;
   final bool _ownsDio;
   final _cancel = CancelToken();

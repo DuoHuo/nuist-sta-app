@@ -1,0 +1,18 @@
+import 'package:flutter/material.dart';
+
+import '../../core/app_manifest.dart';
+import 'shuttle_page.dart';
+
+/// 「小公交」小程序的注册信息。
+///
+/// 首页宫格展示港铁荃湾线红底巴士图标，点击进入全屏 MTR 风格环线拓扑页；
+/// 底层车辆位置与站点坐标复用 `lib/core/shuttle/` 共享层。
+const shuttleManifest = AppManifest(
+  id: 'shuttle',
+  label: '小公交',
+  color: Color(0xFFE2231A),
+  icon: Icons.directions_bus_rounded,
+  entry: _shuttleEntry,
+);
+
+Widget _shuttleEntry(BuildContext context) => const ShuttlePage();

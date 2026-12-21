@@ -1,8 +1,12 @@
-import 'campus_map_data.dart';
+import '../geo/geo_point.dart';
 import 'shuttle_models.dart';
 
-/// 人工确认的十三组双向站点，直接使用最终 WGS84 坐标。
-const shuttleStations = <ShuttleStation>[
+/// 校园小公交 14 座普通环线双向站点（按环路顺时针顺序排列，最终 WGS84 坐标）。
+///
+/// 依据 2026 年 3 月校园小公交路线与站点调整方案：
+/// 原「人才公寓」更名为「人才公寓南门」，并在「人才公寓南门」与「明德楼」之间
+/// （家属宿舍与教职工食堂中间北路）新增「人才公寓新南门」站。
+const shuttleRegularLoopStations = <ShuttleStation>[
   ShuttleStation(
     id: 'nuist-bus-stop-01',
     name: '行政楼南',
@@ -53,9 +57,16 @@ const shuttleStations = <ShuttleStation>[
   ),
   ShuttleStation(
     id: 'nuist-bus-stop-09',
-    name: '人才公寓',
+    name: '人才公寓南门',
     first: GeoPoint(longitude: 118.70706, latitude: 32.20576),
     second: GeoPoint(longitude: 118.70724, latitude: 32.20588),
+  ),
+  // 位于家属宿舍（118.70888..118.71027）与教职工食堂（118.71099..118.71143）之间的北路。
+  ShuttleStation(
+    id: 'nuist-bus-stop-14',
+    name: '人才公寓新南门',
+    first: GeoPoint(longitude: 118.71055, latitude: 32.2062),
+    second: GeoPoint(longitude: 118.71068, latitude: 32.20628),
   ),
   ShuttleStation(
     id: 'nuist-bus-stop-10',
@@ -81,4 +92,18 @@ const shuttleStations = <ShuttleStation>[
     first: GeoPoint(longitude: 118.71913, latitude: 32.20718),
     second: GeoPoint(longitude: 118.71893, latitude: 32.20726),
   ),
+];
+
+/// 高峰线新增的「风云剧场」双向站点（位于风云剧场东侧联络道，WGS84 坐标）。
+const shuttleFengyunTheaterStation = ShuttleStation(
+  id: 'nuist-bus-stop-15',
+  name: '风云剧场',
+  first: GeoPoint(longitude: 118.71246, latitude: 32.20504),
+  second: GeoPoint(longitude: 118.71254, latitude: 32.20509),
+);
+
+/// 校园全部十五组双向站点（前 14 座为普通环线顺时针站点，末座为高峰线风云剧场站）。
+const shuttleStations = <ShuttleStation>[
+  ...shuttleRegularLoopStations,
+  shuttleFengyunTheaterStation,
 ];

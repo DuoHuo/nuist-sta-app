@@ -264,12 +264,13 @@ void main() {
     expect(find.text('今日课表'), findsOneWidget);
     expect(find.text('课表'), findsOneWidget);
     expect(find.text('校园地图'), findsOneWidget);
+    expect(find.text('小公交'), findsOneWidget);
     expect(find.text('空教室'), findsOneWidget);
     expect(find.text('首页'), findsOneWidget);
     expect(find.text('我的'), findsOneWidget);
     expect(find.text('学习通作业'), findsOneWidget);
     expect(find.text('第二课堂 PU'), findsOneWidget);
-    expect(find.byType(AppGridItem), findsNWidgets(11));
+    expect(find.byType(AppGridItem), findsNWidgets(12));
 
     await tester.tap(find.text('学习'));
     await tester.pumpAndSettle();

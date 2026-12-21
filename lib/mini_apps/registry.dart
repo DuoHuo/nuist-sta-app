@@ -11,6 +11,7 @@ import 'library/library_manifest.dart';
 import 'physical_test/physical_test_manifest.dart';
 import 'pu/pu_manifest.dart';
 import 'score/score_manifest.dart';
+import 'shuttle/shuttle_manifest.dart';
 import 'student_info/student_info_manifest.dart';
 import 'sunshine_run/sunshine_run_manifest.dart';
 import 'timetable/timetable_exams_manifest.dart';
@@ -25,6 +26,7 @@ final appRegistry = AppRegistry([
   electricityManifest,
   freeClassroomManifest,
   campusMapManifest,
+  shuttleManifest,
   timetableManifest,
   // 考试安排：课表考试在主页的直观入口（issue #30），数据复用课表。
   examScheduleManifest,

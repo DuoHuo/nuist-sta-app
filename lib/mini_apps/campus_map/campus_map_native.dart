@@ -8,13 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../core/logging/app_log.dart';
+import '../../core/shuttle/shuttle_models.dart';
+import '../../core/shuttle/shuttle_stations.dart';
 import 'campus_map_canvas.dart';
 import 'campus_map_data.dart';
 import 'campus_map_heading.dart';
 import 'campus_map_panels.dart';
 import 'shuttle_map_layer.dart';
-import 'shuttle_models.dart';
-import 'shuttle_stations.dart';
 
 /// 赤道周长（米），Web Mercator 的标准常量。
 const double _equatorCircumferenceM = 40075016.686;
