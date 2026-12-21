@@ -239,6 +239,8 @@ void main() {
     expect(dragging.right <= grid.right + 0.5, isTrue);
     expect(dragging.bottom <= grid.bottom + 0.5, isTrue);
     await g.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('drag_scope_sheet')), findsOneWidget);
     await tester.tap(find.text('取消'));
@@ -303,5 +305,55 @@ void main() {
     await pumpDetail(c.cellsForDay(_week, 3).single);
     expect(find.textContaining('已调课'), findsNothing);
     expect(find.text('恢复原位置'), findsNothing);
+  });
+
+  testWidgets('长按拖动课程靠近视口底边时自动向下滚动，可落位至屏外晚间节次', (tester) async {
+    load(manual: [_manual('m1', '甲课程', day: 1, start: 1, end: 2)]);
+    // 较矮视口，初始仅显示前 4~5 节，第 9~11 节位于屏外。
+    tester.view.physicalSize = const Size(800, 420);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: c,
+            builder: (context, _) => WeekGrid(week: _week, controller: c),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final scrollView = tester.widget<SingleChildScrollView>(
+      find.byType(SingleChildScrollView),
+    );
+    expect(scrollView.controller!.offset, 0);
+
+    final startCenter = tester.getCenter(cellOf('甲课程').first);
+    final viewportBottom = tester
+        .getRect(find.byType(SingleChildScrollView))
+        .bottom;
+    final g = await tester.startGesture(startCenter);
+    await tester.pump(const Duration(milliseconds: 850));
+    // 拖入底部边缘热区（距底边 12dp），停留约 1 秒触发边缘自动滚动。
+    await g.moveTo(Offset(startCenter.dx, viewportBottom - 12));
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 32));
+    }
+    expect(scrollView.controller!.offset, greaterThan(150));
+
+    await g.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('drag_scope_sheet')), findsOneWidget);
+    await tester.tap(find.text('所有周'));
+    await tester.pump();
+    await settleIo(tester);
+
+    final movedSlot = c.manualCourseById('m1')!.slots.single;
+    expect(movedSlot.startNode, greaterThanOrEqualTo(6));
   });
 }

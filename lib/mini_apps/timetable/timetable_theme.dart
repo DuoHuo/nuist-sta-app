@@ -205,11 +205,30 @@ abstract final class TimetableTheme {
   static CourseColorPair darkCoursePair(CourseColorPair light) =>
       darkCoursePairFromLight(light.bg);
 
-  /// 任意浅色底色 → 当前明暗下的（底色, 文字色）。
+  static const int _coursePairCacheCapacity = 128;
+  static final _coursePairCache = <(Color, bool), CourseColorPair>{};
+
+  /// 任意浅色底色 → 当前明暗下的（底色, 文字色），带 128 条有界 LRU 缓存。
   static CourseColorPair pairFromLightColor(
     Color lightBg, {
     bool dark = false,
-  }) => dark ? darkCoursePairFromLight(lightBg) : lightCoursePair(lightBg);
+  }) {
+    final normalized = lightBg.withValues(alpha: 1);
+    final key = (normalized, dark);
+    final cached = _coursePairCache.remove(key);
+    if (cached != null) {
+      _coursePairCache[key] = cached;
+      return cached;
+    }
+    final pair = dark
+        ? darkCoursePairFromLight(normalized)
+        : lightCoursePair(normalized);
+    if (_coursePairCache.length >= _coursePairCacheCapacity) {
+      _coursePairCache.remove(_coursePairCache.keys.first);
+    }
+    _coursePairCache[key] = pair;
+    return pair;
+  }
 
   /// 指定色卡定义 + 色号 → 当前明暗下的（底色, 文字色）。
   ///
@@ -973,7 +992,11 @@ abstract final class TimetableTheme {
     );
   }
 
-  /// 按显式文字环境测量胶囊，供格子渲染与整周首选高度测算共用。
+  static const int _badgeSizeCacheCapacity = 128;
+  static bool _badgeSizeCacheStarted = false;
+  static final _badgeSizeCache = <Object, Size>{};
+
+  /// 按显式文字环境测量胶囊，供格子渲染与整周首选高度测算共用（带 128 条有界 LRU 缓存）。
   static Size measureCellBadgeSize(
     String text, {
     required TextStyle baseStyle,
@@ -984,19 +1007,40 @@ abstract final class TimetableTheme {
     double paddingH = 5,
     double minimumHeight = 0,
   }) {
+    if (!_badgeSizeCacheStarted) {
+      _badgeSizeCacheStarted = true;
+      PaintingBinding.instance.systemFonts.addListener(_badgeSizeCache.clear);
+    }
+    final clean = measurementStyle(baseStyle.copyWith(fontSize: fontSize));
+    final key = (
+      text,
+      clean,
+      textScaler,
+      textDirection,
+      maxWidth,
+      paddingH,
+      minimumHeight,
+    );
+    final cached = _badgeSizeCache.remove(key);
+    if (cached != null) {
+      _badgeSizeCache[key] = cached;
+      return cached;
+    }
     final textWidth = maxWidth - paddingH * 2 - 2;
     final painter = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: baseStyle.copyWith(fontSize: fontSize),
-      ),
+      text: TextSpan(text: text, style: clean),
       textDirection: textDirection,
       textScaler: textScaler,
     )..layout(maxWidth: textWidth > 0 ? textWidth : 1);
     final width = painter.width + paddingH * 2 + 2;
     final height = painter.height + 2;
     painter.dispose();
-    return Size(width, height < minimumHeight ? minimumHeight : height);
+    final result = Size(width, height < minimumHeight ? minimumHeight : height);
+    if (_badgeSizeCache.length >= _badgeSizeCacheCapacity) {
+      _badgeSizeCache.remove(_badgeSizeCache.keys.first);
+    }
+    _badgeSizeCache[key] = result;
+    return result;
   }
 
   static TextStyle captionStyle({Color? color}) => TextStyle(

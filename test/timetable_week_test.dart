@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_api.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_controller.dart';
@@ -1143,33 +1145,33 @@ void main() {
       return sim.x(5.0) / viewport;
     }
 
-    test('minFlingVelocity 为 300.0 且弹簧为临界阻尼 (mass=0.5, stiffness=200.0)', () {
+    test('minFlingVelocity 为 180.0 且弹簧为临界阻尼 (mass=0.5, stiffness=360.0)', () {
       const physics = WeekPagePhysics(dragStartPage: _fixedNullStart);
-      expect(physics.minFlingVelocity, 300.0);
+      expect(physics.minFlingVelocity, 180.0);
       expect(physics.spring.mass, 0.5);
-      expect(physics.spring.stiffness, 200.0);
-      // 临界阻尼：c = 2 * sqrt(m * k) = 2 * sqrt(0.5 * 200) = 20.0
-      expect(physics.spring.damping, closeTo(20.0, 1e-6));
+      expect(physics.spring.stiffness, 360.0);
+      // 临界阻尼：c = 2 * sqrt(m * k) = 2 * sqrt(0.5 * 360) = 2 * sqrt(180)
+      expect(physics.spring.damping, closeTo(26.8328157, 1e-5));
     });
 
-    test('低于 300 lp/s 且位移小于 0.25 时回弹不翻页', () {
+    test('低于 180 lp/s 且位移小于 0.25 时回弹不翻页', () {
       final physics = WeekPagePhysics(dragStartPage: () => 5.0);
-      final target = settledPage(physics, 5.15, 250.0);
+      final target = settledPage(physics, 5.15, 150.0);
       expect(target, isNotNull);
       expect(target!, closeTo(5.0, 0.01));
 
-      final backTarget = settledPage(physics, 4.85, -299.0);
+      final backTarget = settledPage(physics, 4.85, -179.0);
       expect(backTarget, isNotNull);
       expect(backTarget!, closeTo(5.0, 0.01));
     });
 
-    test('超过 300 lp/s 时即使位移很小也按方向翻 1 页', () {
+    test('超过 180 lp/s 时即使位移很小也按方向翻 1 页', () {
       final physics = WeekPagePhysics(dragStartPage: () => 5.0);
-      final forward = settledPage(physics, 5.05, 350.0);
+      final forward = settledPage(physics, 5.05, 220.0);
       expect(forward, isNotNull);
       expect(forward!, closeTo(6.0, 0.01));
 
-      final backward = settledPage(physics, 4.95, -350.0);
+      final backward = settledPage(physics, 4.95, -220.0);
       expect(backward, isNotNull);
       expect(backward!, closeTo(4.0, 0.01));
     });
@@ -1194,6 +1196,309 @@ void main() {
       final backward = settledPage(physics, 3.7, -1200.0);
       expect(backward, isNotNull);
       expect(backward!, closeTo(4.0, 0.01));
+    });
+
+    test('整页边界正负向甩动完全对称，反向轻甩可取消翻页', () {
+      final resolved = <double>[];
+      final physics = WeekPagePhysics(
+        dragStartPage: () => 5.0,
+        onTargetResolved: resolved.add,
+      );
+      expect(settledPage(physics, 5.0, 400.0), closeTo(6.0, 0.01));
+      expect(settledPage(physics, 5.0, -400.0), closeTo(4.0, 0.01));
+      expect(resolved, [6.0, 4.0]);
+
+      // 向右拖出 0.35 页后反悔往左轻甩：取消回原页。
+      expect(settledPage(physics, 5.35, -450.0), closeTo(5.0, 0.01));
+      expect(settledPage(physics, 4.65, 450.0), closeTo(5.0, 0.01));
+    });
+
+    test('打断进行中的同向吸附动画连滑时不吞页，反向打断可取消', () {
+      // 上次从第 5 页滑向第 6 页，动画在 5.45 被打断后用户继续同向甩动 -> 直接推进到第 7 页。
+      final physics = WeekPagePhysics(
+        dragStartPage: () => 5.0,
+        interruptedTargetPage: () => 6.0,
+      );
+      expect(settledPage(physics, 5.45, 450.0), closeTo(7.0, 0.01));
+      // 慢拖越过原目标页 0.25 页也顺势进入第 7 页。
+      expect(settledPage(physics, 6.26, 20.0), closeTo(7.0, 0.01));
+      // 反向甩动则取消回到第 5 页。
+      expect(settledPage(physics, 5.45, -450.0), closeTo(5.0, 0.01));
+
+      // 水平吸附中途被竖向手势按停后失势恢复（start == null）：继续落位到原目标第 6 页不回退。
+      final resumePhysics = WeekPagePhysics(
+        dragStartPage: _fixedNullStart,
+        interruptedTargetPage: () => 6.0,
+      );
+      expect(settledPage(resumePhysics, 5.35, 0.0), closeTo(6.0, 0.01));
+    });
+  });
+
+  group('课表滑动交互与渲染优化', () {
+    late Directory tmp;
+    final origClock = TimetableController.clock;
+    final origBinding = TimetableController.bindingCheck;
+    final origFetch = TimetableController.fetchSnapshot;
+    final termStart = DateTime(2026, 8, 31);
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('tt_scroll_opt_');
+      TimetableStore.debugDirectory = tmp;
+      c.debugReset();
+      TimetableController.bindingCheck = () async => false;
+      TimetableController.fetchSnapshot = (term, {baseSettings}) async =>
+          throw const SocketException('offline (test)');
+      TimetableController.clock = () => DateTime(2026, 10, 12, 9);
+    });
+
+    tearDown(() {
+      TimetableController.clock = origClock;
+      TimetableController.bindingCheck = origBinding;
+      TimetableController.fetchSnapshot = origFetch;
+      TimetableStore.debugDirectory = null;
+      c.debugReset();
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+
+    testWidgets('预建相邻周、跨周垂直滚动位置同步、半页往返不重复震动且键盘高度变化不重建网格', (tester) async {
+      tester.view.physicalSize = const Size(1080, 1400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.reset);
+
+      c.debugSetSnapshot(_snap(termStart, withCourse: true));
+
+      final haptics = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            haptics.add('${call.arguments}');
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+
+      final bottomInset = ValueNotifier<double>(0);
+      addTearDown(bottomInset.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: ValueListenableBuilder<double>(
+            valueListenable: bottomInset,
+            builder: (context, inset, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(viewInsets: EdgeInsets.only(bottom: inset)),
+              child: child!,
+            ),
+            child: const TimetablePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. PageView 启用相邻周预建，当前为第 7 周且周边页已挂载在缓存区中。
+      final pageView = tester.widget<PageView>(find.byType(PageView));
+      expect(pageView.allowImplicitScrolling, isTrue);
+      final mountedWeeks = tester
+          .widgetList<WeekGrid>(find.byType(WeekGrid, skipOffstage: false))
+          .map((g) => g.week)
+          .toSet();
+      expect(mountedWeeks, containsAll([6, 7, 8]));
+
+      // 2. 键盘 viewInsets 变化时不触发 PageView 与 WeekGrid 重建。
+      final pagerBefore = tester.widget<PageView>(find.byType(PageView));
+      final week7ElementBefore = tester.element(
+        find.byWidgetPredicate((w) => w is WeekGrid && w.week == 7),
+      );
+      WeekGrid.debugResetPeriodHeightCache();
+      bottomInset.value = 300;
+      await tester.pump();
+      bottomInset.value = 0;
+      await tester.pump();
+      expect(
+        identical(tester.widget<PageView>(find.byType(PageView)), pagerBefore),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.element(
+            find.byWidgetPredicate((w) => w is WeekGrid && w.week == 7),
+          ),
+          week7ElementBefore,
+        ),
+        isTrue,
+      );
+      expect(WeekGrid.debugPeriodHeightMeasureCount, 0);
+
+      // 3. 第 7 周垂直滚动到底部后翻到第 8 周，第 8 周同步保持垂直偏移。
+      final week7ScrollFinder = find.descendant(
+        of: find.byWidgetPredicate((w) => w is WeekGrid && w.week == 7),
+        matching: find.byType(SingleChildScrollView),
+      );
+      await tester.drag(week7ScrollFinder, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      final week7Offset = tester
+          .widget<SingleChildScrollView>(week7ScrollFinder)
+          .controller!
+          .offset;
+      expect(week7Offset, greaterThan(100));
+
+      // 4. 拖过半页（中途触发切到第 8 周）再拉回起始页附近松手：回弹至第 7 周且全程 0 震动。
+      haptics.clear();
+      final pageCenter = tester.getCenter(find.byType(PageView));
+      final pageWidth = tester.getSize(find.byType(PageView)).width;
+      final dragBack = await tester.startGesture(pageCenter);
+      // 先突破 touchSlop 建立拖拽起点，再拖过半页。
+      await dragBack.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await dragBack.moveBy(Offset(-pageWidth * 0.6, 0));
+      await tester.pump();
+      expect(c.viewingWeek, 8);
+      await dragBack.moveBy(Offset(pageWidth * 0.48, 0));
+      await tester.pump(const Duration(milliseconds: 120));
+      await dragBack.up();
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 7);
+      expect(haptics, isEmpty);
+
+      // 5. 正常左滑切到第 8 周：无震动反馈，且第 8 周垂直偏移与第 7 周保持一致。
+      await tester.drag(
+        find.byType(PageView),
+        Offset(-pageWidth * 0.6, 0),
+        touchSlopX: 20.0,
+      );
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 8);
+      expect(haptics, isEmpty);
+      final week8ScrollFinder = find.descendant(
+        of: find.byWidgetPredicate((w) => w is WeekGrid && w.week == 8),
+        matching: find.byType(SingleChildScrollView),
+      );
+      final week8Offset = tester
+          .widget<SingleChildScrollView>(week8ScrollFinder)
+          .controller!
+          .offset;
+      expect(week8Offset, closeTo(week7Offset, 1.0));
+    });
+
+    testWidgets('桌面端支持顶栏连点、键盘方向键与鼠标横拖切周', (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      c.debugSetSnapshot(_snap(termStart, withCourse: true));
+      final nav = AppNavigationController();
+      addTearDown(nav.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: AppNavigationScope(
+            navigation: nav,
+            branch: 0,
+            visible: true,
+            wide: true,
+            desktopChrome: true,
+            child: const TimetablePage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 7);
+
+      // 1. 快速连点「下一周」两次（动画尚未过半页），累加直达第 9 周。
+      await tester.tap(find.byTooltip('下一周'));
+      await tester.pump(const Duration(milliseconds: 40));
+      await tester.tap(find.byTooltip('下一周'));
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 9);
+
+      // 2. 键盘方向键切周。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 8);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 9);
+
+      // 3. 鼠标拖拽 PageView 翻周。
+      final mouse = await tester.startGesture(
+        tester.getCenter(find.byType(PageView)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveBy(const Offset(-450, 0));
+      await tester.pump();
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 10);
+    });
+
+    testWidgets('水平吸附动画进行中可直接竖向滚动且自动落位目标周，轻点课程格不误开详情', (tester) async {
+      tester.view.physicalSize = const Size(1080, 1400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.reset);
+
+      c.debugSetSnapshot(_snap(termStart, withCourse: true));
+
+      await tester.pumpWidget(
+        MaterialApp(theme: appLightTheme(), home: const TimetablePage()),
+      );
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 7);
+
+      final pageRect = tester.getRect(find.byType(PageView));
+      // 1. 轻甩向左进入第 8 周吸附动画，仅推进 48ms（仍在动画中途），立即竖向拖动。
+      await tester.fling(
+        find.byType(PageView),
+        Offset(-pageRect.width * 0.25, 0),
+        900,
+      );
+      await tester.pump(const Duration(milliseconds: 48));
+
+      final vDrag = await tester.startGesture(pageRect.center);
+      await vDrag.moveBy(const Offset(0, -24));
+      await tester.pump();
+      await vDrag.moveBy(const Offset(0, -240));
+      await tester.pump();
+      await vDrag.up();
+      await tester.pumpAndSettle();
+
+      // 水平翻周自动完成到第 8 周，且第 8 周同步响应了竖向滚动。
+      expect(c.viewingWeek, 8);
+      final week8Scroll = tester
+          .widget<SingleChildScrollView>(
+            find.descendant(
+              of: find.byWidgetPredicate((w) => w is WeekGrid && w.week == 8),
+              matching: find.byType(SingleChildScrollView),
+            ),
+          )
+          .controller!;
+      expect(week8Scroll.offset, greaterThan(100));
+
+      // 2. 再次甩动翻向第 9 周，动画中途轻点课程格：不误弹课程详情，且第 9 周顺利落位。
+      await tester.fling(
+        find.byType(PageView),
+        Offset(-pageRect.width * 0.25, 0),
+        900,
+      );
+      await tester.pump(const Duration(milliseconds: 48));
+      final courseFinder = find.descendant(
+        of: find.byWidgetPredicate((w) => w is WeekGrid && w.week == 9),
+        matching: find.byType(CourseCell),
+      );
+      if (courseFinder.evaluate().isNotEmpty) {
+        await tester.tap(courseFinder.first, warnIfMissed: false);
+      }
+      await tester.pumpAndSettle();
+      expect(c.viewingWeek, 9);
+      expect(find.byType(CourseDetailSheet), findsNothing);
     });
   });
 }

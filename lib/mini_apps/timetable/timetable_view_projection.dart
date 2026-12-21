@@ -23,9 +23,10 @@ class ProjectedCourseCandidate {
   final CourseDateEdit? dateEdit;
 }
 
-/// 课表周视图列、日格投影（含整天调课、单日/多周修改、21 列 LRU 缓存）与
+/// 课表周视图列、日格投影（含整天调课、单日/多周修改、56 列 LRU 缓存）与
 /// 今日/明日课程、实验/体育连堂压缩时刻计算。
 class TimetableViewProjection {
+  static const int _dayCellCacheCapacity = 56;
   Object? _dayCellSources;
   final _dayCells = <(int, int), List<GridCell>>{};
 
@@ -252,7 +253,7 @@ class TimetableViewProjection {
     today: today,
   );
 
-  /// 指定周、指定星期几的课程格（跨节已是完整 slot），带 21 列 LRU 缓存。
+  /// 指定周、指定星期几的课程格（跨节已是完整 slot），带 56 列（8 周）LRU 缓存。
   List<GridCell> cellsForDay(
     int week,
     int day, {
@@ -295,7 +296,9 @@ class TimetableViewProjection {
         today: today,
       ),
     );
-    if (_dayCells.length >= 21) _dayCells.remove(_dayCells.keys.first);
+    if (_dayCells.length >= _dayCellCacheCapacity) {
+      _dayCells.remove(_dayCells.keys.first);
+    }
     _dayCells[key] = cells;
     return cells;
   }

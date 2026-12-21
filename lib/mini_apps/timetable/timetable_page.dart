@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/navigation/app_navigation.dart';
@@ -71,6 +73,15 @@ class _TimetablePageState extends State<TimetablePage> {
   Object? _weekPagerInputs;
   Widget? _weekPager;
   double? _dragStartPage;
+  double? _ballisticTargetPage;
+  double? _interruptedTargetPage;
+  DateTime? _interruptedAt;
+  bool _horizontalBusy = false;
+  bool _tapSuppressedForPointer = false;
+  int _programmaticScrollCount = 0;
+  int? _pendingTargetWeek;
+  int? _initialPerfWeek;
+  final ValueNotifier<double> _verticalScrollOffset = ValueNotifier<double>(0);
   bool _viewingWeekCleared = false;
   late final TimetableChangeAlertCoordinator _changeAlertCoordinator;
   int _entryOverlayDepth = 1;
@@ -115,6 +126,7 @@ class _TimetablePageState extends State<TimetablePage> {
     );
     _host.addListener(_onHostChanged);
     _host.addListener(_maybeShowSessionExpired);
+    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
     _syncOutcomeSub = _host.syncOutcomes.listen(_onSyncOutcome);
     _syncViewingListener();
     _watchSessionExpiry(_host);
@@ -264,8 +276,11 @@ class _TimetablePageState extends State<TimetablePage> {
       final tomorrow = DateTime(now.year, now.month, now.day + 1);
       _controller.setViewingWeek(_controller.actualDisplayWeek(tomorrow) ?? 1);
     }
-    _pageController = PageController(
-      initialPage: _pageFor(_controller.viewingWeek),
+    final initialWeek = _controller.viewingWeek;
+    _initialPerfWeek = initialWeek;
+    _pageController = _WeekPageController(
+      initialPage: _pageFor(initialWeek),
+      onHorizontalBusyChanged: (busy) => _horizontalBusy = busy,
     );
     setState(() => _ready = true);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -520,6 +535,7 @@ class _TimetablePageState extends State<TimetablePage> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _changeAlertCoordinator.dispose();
     _attachedViewing?.viewingWeekListenable.removeListener(
       _syncPageToViewingWeek,
@@ -530,6 +546,7 @@ class _TimetablePageState extends State<TimetablePage> {
     _syncOutcomeSub?.cancel();
     _syncSuccessTimer?.cancel();
     _showSyncSuccess.dispose();
+    _verticalScrollOffset.dispose();
     _host.removeListener(_maybeShowSessionExpired);
     _host.removeListener(_onHostChanged);
     _pageController?.dispose();
@@ -544,14 +561,42 @@ class _TimetablePageState extends State<TimetablePage> {
     _controller.clearViewingWeek();
   }
 
+  bool _handleKeyEvent(KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowLeft &&
+        key != LogicalKeyboardKey.arrowRight) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed) {
+      return false;
+    }
+    if (!mounted ||
+        !_ready ||
+        _viewingWeekCleared ||
+        _localOverlayOpen ||
+        _weekStripOpen ||
+        !AppNavigation.isVisibleOf(context) ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return false;
+    }
+    final focusWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (focusWidget is EditableText) return false;
+    _stepWeek(key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+    return true;
+  }
+
   void _onPageChanged(int index) {
     if (_viewingWeekCleared) return;
-    final prevWeek = _controller.viewingWeek;
-    final nextWeek = index + 1;
-    _controller.setViewingWeek(nextWeek);
-    if (_dragStartPage != null && prevWeek != nextWeek) {
-      unawaited(HapticFeedback.selectionClick());
-    }
+    _controller.setViewingWeek(index + 1);
+  }
+
+  void _onWeekBallisticTargetResolved(double targetPage) {
+    _ballisticTargetPage = targetPage;
   }
 
   bool _trackWeekDrag(ScrollNotification notification) {
@@ -559,11 +604,41 @@ class _TimetablePageState extends State<TimetablePage> {
         notification.metrics.axis != Axis.horizontal) {
       return false;
     }
-    if (notification is ScrollStartNotification &&
-        notification.dragDetails != null) {
-      _dragStartPage = _pageController?.page?.roundToDouble();
+    if (notification is ScrollStartNotification) {
+      // 触摸拖拽（dragDetails != null）必定为用户主动接管；
+      // 桌面触控板双指横滑无 dragDetails，非程序化滚动时同样纳入物理状态追踪。
+      final isUserStart =
+          notification.dragDetails != null || _programmaticScrollCount == 0;
+      if (isUserStart) {
+        _pendingTargetWeek = null;
+        if (_ballisticTargetPage != null) {
+          _interruptedTargetPage = _ballisticTargetPage;
+          _interruptedAt = DateTime.now();
+        } else if (_interruptedAt != null &&
+            DateTime.now().difference(_interruptedAt!) >
+                const Duration(milliseconds: 500)) {
+          _interruptedTargetPage = null;
+          _interruptedAt = null;
+        }
+        _ballisticTargetPage = null;
+        _dragStartPage = _pageController?.page?.roundToDouble();
+      }
     } else if (notification is ScrollEndNotification) {
+      final currentPage = _pageController?.page;
+      final interruptedMidFlight =
+          _ballisticTargetPage != null &&
+          currentPage != null &&
+          (currentPage - _ballisticTargetPage!).abs() > 0.05;
+      if (interruptedMidFlight) {
+        // 吸附动画中途被手指按停（HoldScrollActivity）：短暂保留原目标页供紧接着的同向连滑使用。
+        _interruptedTargetPage = _ballisticTargetPage;
+        _interruptedAt = DateTime.now();
+      } else {
+        _interruptedTargetPage = null;
+        _interruptedAt = null;
+      }
       _dragStartPage = null;
+      _ballisticTargetPage = null;
     }
     return false;
   }
@@ -602,21 +677,40 @@ class _TimetablePageState extends State<TimetablePage> {
 
   int _weekSelectSeq = 0;
 
+  /// 按步进切周（顶栏 `<`/`>` 按钮与键盘方向键共用），支持连点在动画未过半页时累加目标周。
+  void _stepWeek(int delta) {
+    final base = _pendingTargetWeek ?? _controller.viewingWeek;
+    final next = (base + delta).clamp(1, _totalWeeks);
+    if (next == base) return;
+    unawaited(_selectWeek(next));
+  }
+
   /// 选中某周后按 item 3 的规则（[animateWeekPage]）翻过去。
   Future<void> _selectWeek(int week) async {
+    final targetWeek = week.clamp(1, _totalWeeks);
     final seq = ++_weekSelectSeq;
+    _pendingTargetWeek = targetWeek;
     // 正在吸附时改为程序化滚动不一定产生 ScrollEnd，不能沿用旧拖动的相邻周限制。
     _dragStartPage = null;
+    _ballisticTargetPage = null;
+    _interruptedTargetPage = null;
+    _interruptedAt = null;
     final pc = _pageController;
     if (pc != null && pc.hasClients) {
-      await animateWeekPage(
-        pc,
-        _pageFor(week),
-        reduceMotion: MediaQuery.disableAnimationsOf(context),
-      );
+      _programmaticScrollCount++;
+      try {
+        await animateWeekPage(
+          pc,
+          _pageFor(targetWeek),
+          reduceMotion: MediaQuery.disableAnimationsOf(context),
+        );
+      } finally {
+        _programmaticScrollCount--;
+      }
     }
     if (mounted && !_viewingWeekCleared && seq == _weekSelectSeq) {
-      _controller.setViewingWeek(week);
+      _pendingTargetWeek = null;
+      _controller.setViewingWeek(targetWeek);
     }
   }
 
@@ -685,7 +779,7 @@ class _TimetablePageState extends State<TimetablePage> {
                               hostState.viewingScheduleName ??
                               active.settings.scheduleName;
                           return _TopBar(
-                            onSelectWeek: _selectWeek,
+                            onStepWeek: _stepWeek,
                             totalWeeks: _totalWeeks,
                             week: active.viewingWeek,
                             isCurrent: active.isViewingCurrentWeek,
@@ -796,7 +890,6 @@ class _TimetablePageState extends State<TimetablePage> {
 
   Widget _buildWeekPager() {
     final now = DateTime.now();
-    final outerMediaQuery = MediaQuery.of(context);
     final inputs = (
       _controller.weekGridContentKey,
       _controller.weekStartDate(1),
@@ -805,54 +898,78 @@ class _TimetablePageState extends State<TimetablePage> {
       _focusedEvent,
       _eventFocusRevealed,
       widget.weather,
-      outerMediaQuery,
     );
     // PageView 经过半页时会通知浏览周，只更新页头和周条。保留同一个组件，
-    // 避免滚动过程中再次构建两侧周网格及其所有文字；真实内容变化仍立即更新。
+    // 避免滚动过程中再次构建两侧周网格及其所有文字；同时避免读取完整 MediaQuery.of(context)
+    // 导致弹层键盘动画逐帧重建 PageView。
     if (_weekPagerInputs == inputs) return _weekPager!;
     _weekPagerInputs = inputs;
     return _weekPager = NotificationListener<ScrollNotification>(
       onNotification: _trackWeekDrag,
-      child: MediaQuery(
-        data: outerMediaQuery.copyWith(
-          gestureSettings: const DeviceGestureSettings(touchSlop: 26.0),
-        ),
+      child: _WeekPagerTouchSlopScope(
+        minVerticalTouchSlop: 12.0,
+        horizontalTouchSlopDelta: 4.0,
         child: PageView.builder(
           controller: _pageController,
+          scrollBehavior: const _WeekPagerScrollBehavior(),
+          // 预建前后相邻 1 周，消除横滑起手第一帧同步构建整页导致的掉帧。
+          allowImplicitScrolling: true,
           // 自定义物理模型负责吸附，避免 PageView 再叠加默认半页阈值。
           pageSnapping: false,
-          physics: WeekPagePhysics(dragStartPage: () => _dragStartPage),
+          physics: WeekPagePhysics(
+            dragStartPage: () => _dragStartPage,
+            interruptedTargetPage: () => _interruptedTargetPage,
+            onTargetResolved: _onWeekBallisticTargetResolved,
+          ),
           itemCount: _totalWeeks,
           onPageChanged: _onPageChanged,
           itemBuilder: (context, index) {
             final week = index + 1;
-            if (TimetablePerf.armed) {
+            if (TimetablePerf.armed &&
+                (_initialPerfWeek == null || week == _initialPerfWeek)) {
               WidgetsBinding.instance.addPostFrameCallback(
                 (_) => TimetablePerf.markGridFirstFrame(
                   courses: _controller.courses.length,
                 ),
               );
             }
-            return MediaQuery(
-              data: outerMediaQuery,
-              child: WeekGrid(
-                week: week,
-                controller: _controller,
-                weatherController: _weather,
-                revealFocusedEvent: !_eventFocusRevealed,
-                onFocusedEventRevealed: () {
-                  _eventFocusRevealed = true;
-                },
-                focusedEvent:
-                    _focusedEvent != null &&
-                        _controller.actualDisplayWeek(_focusedEvent!.date) ==
-                            week
-                    ? _focusedEvent
-                    : null,
-                onCourseTap: (cell) => showCourseDetailSheet(
-                  context,
-                  cell: cell,
+            return Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) {
+                _tapSuppressedForPointer = _horizontalBusy;
+              },
+              child: _RestoreGestureSettingsScope(
+                child: WeekGrid(
+                  week: week,
                   controller: _controller,
+                  weatherController: _weather,
+                  sharedScrollOffset: _verticalScrollOffset,
+                  revealFocusedEvent: !_eventFocusRevealed,
+                  onFocusedEventRevealed: () {
+                    _eventFocusRevealed = true;
+                  },
+                  focusedEvent:
+                      _focusedEvent != null &&
+                          _controller.actualDisplayWeek(_focusedEvent!.date) ==
+                              week
+                      ? _focusedEvent
+                      : null,
+                  onCourseTap: (cell) {
+                    if (_tapSuppressedForPointer || _horizontalBusy) return;
+                    showCourseDetailSheet(
+                      context,
+                      cell: cell,
+                      controller: _controller,
+                    );
+                  },
+                  onEventTap: (event) {
+                    if (_tapSuppressedForPointer || _horizontalBusy) return;
+                    showScheduleEventDetailSheet(
+                      context,
+                      event: event,
+                      controller: _controller,
+                    );
+                  },
                 ),
               ),
             );
@@ -868,29 +985,204 @@ class _TimetablePageState extends State<TimetablePage> {
   }
 }
 
-/// 低速拖过四分之一页即可翻周，跟手位移不变；甩动速度超过 [minFlingVelocity] 时按方向翻页，单次最多 1 周。
+class _WeekPageController extends PageController {
+  _WeekPageController({super.initialPage, this.onHorizontalBusyChanged});
+
+  final ValueChanged<bool>? onHorizontalBusyChanged;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) {
+    return super.createScrollPosition(
+      physics,
+      _NonBlockingScrollContext(
+        context,
+        onHorizontalBusyChanged: onHorizontalBusyChanged,
+      ),
+      oldPosition,
+    );
+  }
+}
+
+/// 包装 [ScrollContext]：在水平吸附/翻页动画期间不屏蔽子树指针，
+/// 使周网格的竖向滚动可立即进入手势竞技场参与方向竞争；防误点由主页点击门控负责。
+class _NonBlockingScrollContext implements ScrollContext {
+  _NonBlockingScrollContext(this._delegate, {this.onHorizontalBusyChanged});
+
+  final ScrollContext _delegate;
+  final ValueChanged<bool>? onHorizontalBusyChanged;
+
+  @override
+  BuildContext? get notificationContext => _delegate.notificationContext;
+
+  @override
+  BuildContext get storageContext => _delegate.storageContext;
+
+  @override
+  TickerProvider get vsync => _delegate.vsync;
+
+  @override
+  AxisDirection get axisDirection => _delegate.axisDirection;
+
+  @override
+  double get devicePixelRatio => _delegate.devicePixelRatio;
+
+  @override
+  void setIgnorePointer(bool value) {
+    onHorizontalBusyChanged?.call(value);
+    _delegate.setIgnorePointer(false);
+  }
+
+  @override
+  void setCanDrag(bool value) => _delegate.setCanDrag(value);
+
+  @override
+  void setSemanticsActions(Set<SemanticsAction> actions) =>
+      _delegate.setSemanticsActions(actions);
+
+  @override
+  void saveOffset(double offset) => _delegate.saveOffset(offset);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NonBlockingScrollContext &&
+          identical(_delegate, other._delegate);
+
+  @override
+  int get hashCode => identityHashCode(_delegate);
+}
+
+class _WeekPagerScrollBehavior extends MaterialScrollBehavior {
+  const _WeekPagerScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.mouse,
+  };
+}
+
+class _OuterGestureSettingsScope extends InheritedWidget {
+  const _OuterGestureSettingsScope({
+    required this.gestureSettings,
+    required super.child,
+  });
+
+  final DeviceGestureSettings gestureSettings;
+
+  static DeviceGestureSettings? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_OuterGestureSettingsScope>()
+      ?.gestureSettings;
+
+  @override
+  bool updateShouldNotify(_OuterGestureSettingsScope oldWidget) =>
+      gestureSettings != oldWidget.gestureSettings;
+}
+
+/// 平衡横向翻周与纵向滚表的起手阈值（Android 默认 8dp 下配平为 纵 12dp / 横 16dp，
+/// 对应约 37° 自然方向分界角，既避免横滑死区过大被纵滑抢走，又防止纵滑微抖误切周）；
+/// 通过把 `PageView` 作为预构建 `child` 传入，避免键盘 `viewInsets` 逐帧变动重建整个课表。
+class _WeekPagerTouchSlopScope extends StatelessWidget {
+  const _WeekPagerTouchSlopScope({
+    required this.minVerticalTouchSlop,
+    required this.horizontalTouchSlopDelta,
+    required this.child,
+  });
+
+  final double minVerticalTouchSlop;
+  final double horizontalTouchSlopDelta;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    final outerSlop = mq.gestureSettings.touchSlop;
+    final verticalSlop = math.max(
+      outerSlop ?? minVerticalTouchSlop,
+      minVerticalTouchSlop,
+    );
+    final horizontalSlop = verticalSlop + horizontalTouchSlopDelta;
+    return _OuterGestureSettingsScope(
+      gestureSettings: DeviceGestureSettings(touchSlop: verticalSlop),
+      child: MediaQuery(
+        data: mq.copyWith(
+          gestureSettings: DeviceGestureSettings(touchSlop: horizontalSlop),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _RestoreGestureSettingsScope extends StatelessWidget {
+  const _RestoreGestureSettingsScope({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final outer = _OuterGestureSettingsScope.maybeOf(context);
+    if (outer == null) return child;
+    final mq = MediaQuery.of(context);
+    return MediaQuery(
+      data: mq.copyWith(gestureSettings: outer),
+      child: child,
+    );
+  }
+}
+
+/// 低速拖过四分之一页即可翻周，跟手位移不变；甩动速度超过 [minFlingVelocity] 时按方向翻页，
+/// 单次拖动最多进入相邻 1 周（连续快滑打断同向吸附动画时可顺势推进至下一周）。
 @visibleForTesting
 class WeekPagePhysics extends PageScrollPhysics {
-  const WeekPagePhysics({required this.dragStartPage, super.parent});
+  const WeekPagePhysics({
+    required this.dragStartPage,
+    this.interruptedTargetPage,
+    this.onTargetResolved,
+    super.parent,
+  });
 
   final double? Function() dragStartPage;
+
+  /// 打断未完成的同向吸附动画时，记录原吸附目标页，防止连滑第二下被锁死在原目标页。
+  final double? Function()? interruptedTargetPage;
+
+  /// 松手吸附目标页（已钳位到合法范围）确定后的回调。
+  final ValueChanged<double>? onTargetResolved;
 
   static final SpringDescription _weekSpring =
       SpringDescription.withDampingRatio(
         mass: 0.5,
-        stiffness: 200.0,
+        stiffness: 360.0,
         ratio: 1.0,
       );
 
+  static const Tolerance _weekTolerance = Tolerance(
+    velocity: 30.0,
+    distance: 1.5,
+  );
+
   @override
-  double get minFlingVelocity => 300.0;
+  double get minFlingVelocity => 180.0;
 
   @override
   SpringDescription get spring => _weekSpring;
 
   @override
+  Tolerance toleranceFor(ScrollMetrics metrics) => _weekTolerance;
+
+  @override
   WeekPagePhysics applyTo(ScrollPhysics? ancestor) => WeekPagePhysics(
     dragStartPage: dragStartPage,
+    interruptedTargetPage: interruptedTargetPage,
+    onTargetResolved: onTargetResolved,
     parent: buildParent(ancestor),
   );
 
@@ -903,10 +1195,6 @@ class WeekPagePhysics extends PageScrollPhysics {
         (velocity >= 0 && position.pixels >= position.maxScrollExtent)) {
       return super.createBallisticSimulation(position, velocity);
     }
-    final start = dragStartPage();
-    if (start == null) {
-      return super.createBallisticSimulation(position, velocity);
-    }
     final page = position is PageMetrics
         ? position.page
         : (position.viewportDimension > 0
@@ -915,25 +1203,61 @@ class WeekPagePhysics extends PageScrollPhysics {
     if (page == null) {
       return super.createBallisticSimulation(position, velocity);
     }
+    final start = dragStartPage();
+    final interrupted = interruptedTargetPage?.call();
     final tolerance = toleranceFor(position);
+    final pageExtent =
+        position.viewportDimension *
+        (position is PageMetrics ? position.viewportFraction : 1);
+    if (start == null) {
+      if (interrupted != null) {
+        // 水平吸附中途被竖向手势按停后失势恢复：顺势落位到原目标页，不倒退回原周。
+        final target = (position.pixels + (interrupted - page) * pageExtent)
+            .clamp(position.minScrollExtent, position.maxScrollExtent);
+        if (pageExtent > 0) {
+          onTargetResolved?.call((target / pageExtent).roundToDouble());
+        }
+        if (target == position.pixels) return null;
+        return ScrollSpringSimulation(
+          spring,
+          position.pixels,
+          target,
+          velocity,
+          tolerance: tolerance,
+        );
+      }
+      return super.createBallisticSimulation(position, velocity);
+    }
     final double targetPage;
     if (velocity.abs() > minFlingVelocity) {
-      // 与 PageScrollPhysics 一样按松手速度选方向，单次拖动最多进入相邻一周。
-      targetPage = (page + velocity.sign * 0.5).roundToDouble().clamp(
-        start - 1,
-        start + 1,
-      );
+      final dir = velocity.sign;
+      final delta = page - start;
+      // 若手指已明显向反方向拖出超过容差再反向轻甩，取消翻页回到 start；
+      // 否则对称按甩动方向翻 1 页（连滑打断同向吸附时在原目标页基础上再进 1 页）。
+      if (delta * dir < -0.05) {
+        targetPage = start;
+      } else {
+        final base = (interrupted != null && (interrupted - start) * dir > 0)
+            ? interrupted
+            : start;
+        targetPage = base + dir;
+      }
+    } else if (interrupted != null &&
+        (interrupted - start).abs() > 0 &&
+        (page - interrupted).abs() >= 0.25 &&
+        (page - interrupted).sign == (interrupted - start).sign) {
+      targetPage = interrupted + (page - interrupted).sign;
     } else {
       final distance = page - start;
       targetPage = start + (distance.abs() >= 0.25 ? distance.sign : 0);
     }
-    final pageExtent =
-        position.viewportDimension *
-        (position is PageMetrics ? position.viewportFraction : 1);
     final target = (position.pixels + (targetPage - page) * pageExtent).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
     );
+    if (pageExtent > 0) {
+      onTargetResolved?.call((target / pageExtent).roundToDouble());
+    }
     if (target == position.pixels) return null;
     return ScrollSpringSimulation(
       spring,
@@ -947,7 +1271,7 @@ class WeekPagePhysics extends PageScrollPhysics {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
-    required this.onSelectWeek,
+    required this.onStepWeek,
     required this.totalWeeks,
     required this.week,
     required this.isCurrent,
@@ -968,7 +1292,7 @@ class _TopBar extends StatelessWidget {
   });
 
   final int week;
-  final ValueChanged<int> onSelectWeek;
+  final ValueChanged<int> onStepWeek;
   final int totalWeeks;
   final bool isCurrent;
 
@@ -1146,7 +1470,7 @@ class _TopBar extends StatelessWidget {
                 MediaQuery.sizeOf(context).width >= 520) ...[
               IconButton(
                 tooltip: '上一周',
-                onPressed: week > 1 ? () => onSelectWeek(week - 1) : null,
+                onPressed: week > 1 ? () => onStepWeek(-1) : null,
                 icon: Icon(
                   Icons.chevron_left,
                   color: week > 1 ? titleColor : hintColor,
@@ -1154,9 +1478,7 @@ class _TopBar extends StatelessWidget {
               ),
               IconButton(
                 tooltip: '下一周',
-                onPressed: week < totalWeeks
-                    ? () => onSelectWeek(week + 1)
-                    : null,
+                onPressed: week < totalWeeks ? () => onStepWeek(1) : null,
                 icon: Icon(
                   Icons.chevron_right,
                   color: week < totalWeeks ? titleColor : hintColor,

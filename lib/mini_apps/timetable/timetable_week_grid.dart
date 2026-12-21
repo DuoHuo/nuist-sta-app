@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/app_snack_bar.dart';
@@ -104,6 +105,7 @@ class WeekGrid extends StatefulWidget {
     this.previewMode = false,
     this.settingsOverride,
     this.weatherController,
+    this.sharedScrollOffset,
   });
 
   final int week;
@@ -133,6 +135,9 @@ class WeekGrid extends StatefulWidget {
 
   /// 测试可注入天气控制器；为空时使用 [WeatherController.instance]。
   final WeatherController? weatherController;
+
+  /// 跨周垂直滚动偏移共享器；非预览态下由主页透传，翻周时保持同一节次位置。
+  final ValueNotifier<double>? sharedScrollOffset;
 
   /// 仅测试用：累计触发整周行高重新测量的次数。
   @visibleForTesting
@@ -181,6 +186,12 @@ class _DragState {
   /// 手指相对按下点的位移（格子 = 原位置 + 位移，抓取点不跳）。
   Offset offset = Offset.zero;
 
+  /// 拖动期间边缘自动滚动累计的垂直位移补偿。
+  double scrollCompensationY = 0;
+
+  /// 最近一次手指全局坐标（供边缘自动滚动热区判断）。
+  Offset? lastGlobalPosition;
+
   /// 松手后格子滑向的左上角（网格坐标）；null = 仍在跟手。
   Offset? settleTo;
 
@@ -188,9 +199,23 @@ class _DragState {
   bool resolving = false;
 }
 
-class _WeekGridState extends State<WeekGrid> {
+class _WeekGridState extends State<WeekGrid>
+    with SingleTickerProviderStateMixin {
   _DragState? _drag;
   final _dragUpdates = ValueNotifier<int>(0);
+  late final ScrollController _scrollController;
+  final _scrollViewportKey = GlobalKey();
+  bool _syncingSharedOffset = false;
+  bool _userVerticalScrolling = false;
+  Ticker? _autoScrollTicker;
+  Duration? _lastAutoScrollElapsed;
+
+  /// 拖动至视口上下边缘触发自动滚动的热区高度（dp）。
+  static const double _autoScrollEdgeExtent = 56.0;
+
+  /// 边缘自动滚动速度区间（lp/s）。
+  static const double _autoScrollMinSpeed = 160.0;
+  static const double _autoScrollMaxSpeed = 520.0;
 
   /// 松手后格子滑进落点 / 滑回原位的时长。
   static const Duration _settleDuration = Duration(milliseconds: 150);
@@ -229,6 +254,13 @@ class _WeekGridState extends State<WeekGrid> {
   @override
   void initState() {
     super.initState();
+    final initialOffset = widget.previewMode
+        ? 0.0
+        : math.max(0.0, widget.sharedScrollOffset?.value ?? 0.0);
+    _scrollController = ScrollController(initialScrollOffset: initialOffset);
+    if (!widget.previewMode) {
+      widget.sharedScrollOffset?.addListener(_onSharedScrollOffsetChanged);
+    }
     PaintingBinding.instance.systemFonts.addListener(_onFontsChanged);
     _revealUnplacedEvent();
   }
@@ -238,9 +270,74 @@ class _WeekGridState extends State<WeekGrid> {
     if (mounted) setState(() {});
   }
 
+  void _onSharedScrollOffsetChanged() {
+    if (widget.previewMode ||
+        _syncingSharedOffset ||
+        _userVerticalScrolling ||
+        _drag != null) {
+      return;
+    }
+    final shared = widget.sharedScrollOffset;
+    if (shared == null || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final target = shared.value.clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if ((pos.pixels - target).abs() > 0.5) {
+      _syncingSharedOffset = true;
+      try {
+        _scrollController.jumpTo(target);
+      } finally {
+        _syncingSharedOffset = false;
+      }
+    }
+  }
+
+  void _publishSharedScrollOffset(double pixels) {
+    if (widget.previewMode) return;
+    final shared = widget.sharedScrollOffset;
+    if (shared == null) return;
+    final next = math.max(0.0, pixels);
+    if ((shared.value - next).abs() > 0.5) {
+      _syncingSharedOffset = true;
+      try {
+        shared.value = next;
+      } finally {
+        _syncingSharedOffset = false;
+      }
+    }
+  }
+
+  bool _handleVerticalScroll(ScrollNotification notification) {
+    if (widget.previewMode ||
+        notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (notification is ScrollStartNotification) {
+      _userVerticalScrolling = true;
+    } else if (notification is ScrollEndNotification) {
+      _userVerticalScrolling = false;
+      if (!_syncingSharedOffset) {
+        _publishSharedScrollOffset(notification.metrics.pixels);
+      }
+    }
+    return false;
+  }
+
   @override
   void didUpdateWidget(covariant WeekGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.sharedScrollOffset != widget.sharedScrollOffset ||
+        oldWidget.previewMode != widget.previewMode) {
+      if (!oldWidget.previewMode) {
+        oldWidget.sharedScrollOffset?.removeListener(
+          _onSharedScrollOffsetChanged,
+        );
+      }
+      if (!widget.previewMode) {
+        widget.sharedScrollOffset?.addListener(_onSharedScrollOffsetChanged);
+        _onSharedScrollOffsetChanged();
+      }
+    }
     if (oldWidget.focusedEvent != widget.focusedEvent) {
       _revealUnplacedEvent();
     }
@@ -248,6 +345,12 @@ class _WeekGridState extends State<WeekGrid> {
 
   @override
   void dispose() {
+    _stopAutoScroll();
+    _autoScrollTicker?.dispose();
+    if (!widget.previewMode) {
+      widget.sharedScrollOffset?.removeListener(_onSharedScrollOffsetChanged);
+    }
+    _scrollController.dispose();
     PaintingBinding.instance.systemFonts.removeListener(_onFontsChanged);
     _dragUpdates.dispose();
     super.dispose();
@@ -526,107 +629,112 @@ class _WeekGridState extends State<WeekGrid> {
                 ),
               ),
               Expanded(
-                child: SingleChildScrollView(
-                  primary: false,
-                  // 网格画到导航栏下方，末尾留出导航栏高度让最后一节可完整滚出；
-                  // 取 viewPadding，键盘升起时不重排周视图。
-                  padding: EdgeInsets.only(
-                    bottom: widget.previewMode
-                        ? 0
-                        : MediaQuery.viewPaddingOf(context).bottom,
-                  ),
-                  child: Column(
-                    children: [
-                      SizedBox(
-                        height: gridH,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              width: periodW,
-                              height: gridH,
-                              child: Column(
-                                children: [
-                                  for (var n = 1; n <= nodes; n++)
-                                    SizedBox(
-                                      height: periodH,
-                                      child: _PeriodLabel(
-                                        node: n,
-                                        period: controller.periodAt(n),
-                                        showTimes: settings.showPeriodTimes,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Expanded(
-                              child: SizedBox(
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _handleVerticalScroll,
+                  child: SingleChildScrollView(
+                    key: _scrollViewportKey,
+                    controller: _scrollController,
+                    primary: false,
+                    // 网格画到导航栏下方，末尾留出导航栏高度让最后一节可完整滚出；
+                    // 取 viewPadding，键盘升起时不重排周视图。
+                    padding: EdgeInsets.only(
+                      bottom: widget.previewMode
+                          ? 0
+                          : MediaQuery.viewPaddingOf(context).bottom,
+                    ),
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: gridH,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: periodW,
                                 height: gridH,
-                                child: Stack(
+                                child: Column(
                                   children: [
-                                    // 网格与浮动格分开记录绘制指令，垂直滚动与跟手位移时复用底层课程光栅化图层。
-                                    Positioned.fill(
-                                      child: RepaintBoundary(
-                                        key: const Key(
-                                          'week_grid_static_layer',
-                                        ),
-                                        child: Stack(
-                                          children: [
-                                            if (bgSpec.showGridLines)
-                                              CustomPaint(
-                                                size: Size(
-                                                  dayW * days.length,
-                                                  gridH,
-                                                ),
-                                                painter: _GridPainter(
-                                                  days: days.length,
-                                                  nodes: nodes,
-                                                  periodH: periodH,
-                                                  dayW: dayW,
-                                                  color: bgSpec.useWakeupStyle
-                                                      ? bgSpec.titleText
-                                                            .withValues(
-                                                              alpha: 0.06,
-                                                            )
-                                                      : bgSpec.divider,
-                                                ),
-                                              ),
-                                            for (
-                                              var di = 0;
-                                              di < days.length;
-                                              di++
-                                            )
-                                              ..._cellsFor(
-                                                context,
-                                                blocks: dayBlocks[di],
-                                                dayIndex: di,
-                                                dayW: dayW,
-                                                periodH: periodH,
-                                                radius: radius,
-                                                nodes: nodes,
-                                                dpr: dpr,
-                                              ),
-                                          ],
+                                    for (var n = 1; n <= nodes; n++)
+                                      SizedBox(
+                                        height: periodH,
+                                        child: _PeriodLabel(
+                                          node: n,
+                                          period: controller.periodAt(n),
+                                          showTimes: settings.showPeriodTimes,
                                         ),
                                       ),
-                                    ),
-                                    ?_draggedCell(dayW, periodH, radius),
                                   ],
                                 ),
                               ),
-                            ),
-                          ],
+                              Expanded(
+                                child: SizedBox(
+                                  height: gridH,
+                                  child: Stack(
+                                    children: [
+                                      // 网格与浮动格分开记录绘制指令，垂直滚动与跟手位移时复用底层课程光栅化图层。
+                                      Positioned.fill(
+                                        child: RepaintBoundary(
+                                          key: const Key(
+                                            'week_grid_static_layer',
+                                          ),
+                                          child: Stack(
+                                            children: [
+                                              if (bgSpec.showGridLines)
+                                                CustomPaint(
+                                                  size: Size(
+                                                    dayW * days.length,
+                                                    gridH,
+                                                  ),
+                                                  painter: _GridPainter(
+                                                    days: days.length,
+                                                    nodes: nodes,
+                                                    periodH: periodH,
+                                                    dayW: dayW,
+                                                    color: bgSpec.useWakeupStyle
+                                                        ? bgSpec.titleText
+                                                              .withValues(
+                                                                alpha: 0.06,
+                                                              )
+                                                        : bgSpec.divider,
+                                                  ),
+                                                ),
+                                              for (
+                                                var di = 0;
+                                                di < days.length;
+                                                di++
+                                              )
+                                                ..._cellsFor(
+                                                  context,
+                                                  blocks: dayBlocks[di],
+                                                  dayIndex: di,
+                                                  dayW: dayW,
+                                                  periodH: periodH,
+                                                  radius: radius,
+                                                  nodes: nodes,
+                                                  dpr: dpr,
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      ?_draggedCell(dayW, periodH, radius),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      if (others.isNotEmpty)
-                        _OtherCoursesRow(
-                          courses: others,
-                          periodW: periodW,
-                          onTap: widget.previewMode
-                              ? (_) {}
-                              : (c) => _showOtherCourseSheet(context, c),
-                        ),
-                    ],
+                        if (others.isNotEmpty)
+                          _OtherCoursesRow(
+                            courses: others,
+                            periodW: periodW,
+                            onTap: widget.previewMode
+                                ? (_) {}
+                                : (c) => _showOtherCourseSheet(context, c),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1071,15 +1179,24 @@ class _WeekGridState extends State<WeekGrid> {
     (start - 1) * _periodH + TimetableTheme.cellMargin,
   );
 
-  /// 拖动落点对应的全局矩形，作为原地弹层的锚点。
+  /// 拖动落点对应的全局矩形，作为原地弹层的锚点（计入表头、节次列与垂直滚动偏移）。
   Rect? _dropAnchor(int column, int start) {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
-    final origin = box.localToGlobal(_slotTopLeft(column, start));
+    final scrollOffset = _scrollController.hasClients
+        ? _scrollController.offset
+        : 0.0;
+    final origin = box.localToGlobal(
+      _slotTopLeft(column, start) +
+          Offset(
+            TimetableTheme.periodColumnWidth,
+            TimetableTheme.weekHeaderHeight - scrollOffset,
+          ),
+    );
     return Rect.fromLTWH(origin.dx, origin.dy, _dayW, _periodH);
   }
 
-  /// 跟手位置：原位置 + 手指位移，夹紧在网格内（不出网格，不取消）。
+  /// 跟手位置：原位置 + 手指位移 + 自动滚动补偿，夹紧在网格内（不出网格，不取消）。
   Offset _followTopLeft(_DragState d) {
     const m = TimetableTheme.cellMargin;
     final origin = _slotTopLeft(d.originColumn, d.cell.slot.startNode);
@@ -1087,8 +1204,90 @@ class _WeekGridState extends State<WeekGrid> {
     final maxY = math.max(m, (_nodes - d.cell.slot.span) * _periodH + m);
     return Offset(
       (origin.dx + d.offset.dx).clamp(m, maxX),
-      (origin.dy + d.offset.dy).clamp(m, maxY),
+      (origin.dy + d.offset.dy + d.scrollCompensationY).clamp(m, maxY),
     );
+  }
+
+  double _autoScrollVelocityFor(Offset globalPosition) {
+    if (!_scrollController.hasClients) return 0;
+    final viewportObj = _scrollViewportKey.currentContext?.findRenderObject();
+    if (viewportObj is! RenderBox || !viewportObj.hasSize) return 0;
+    final viewportHeight = viewportObj.size.height;
+    if (viewportHeight <= 0) return 0;
+    final localY = viewportObj.globalToLocal(globalPosition).dy;
+    final edge = math.min(_autoScrollEdgeExtent, viewportHeight * 0.2);
+    if (edge <= 0) return 0;
+    final pos = _scrollController.position;
+    if (localY < edge && pos.pixels > pos.minScrollExtent) {
+      final t = ((edge - localY) / edge).clamp(0.0, 1.0);
+      return -(_autoScrollMinSpeed +
+          (_autoScrollMaxSpeed - _autoScrollMinSpeed) * t);
+    }
+    if (localY > viewportHeight - edge && pos.pixels < pos.maxScrollExtent) {
+      final t = ((localY - (viewportHeight - edge)) / edge).clamp(0.0, 1.0);
+      return _autoScrollMinSpeed +
+          (_autoScrollMaxSpeed - _autoScrollMinSpeed) * t;
+    }
+    return 0;
+  }
+
+  void _updateAutoScroll() {
+    final d = _drag;
+    if (d == null ||
+        !d.moving ||
+        d.resolving ||
+        d.lastGlobalPosition == null ||
+        _autoScrollVelocityFor(d.lastGlobalPosition!) == 0) {
+      _stopAutoScroll();
+      return;
+    }
+    _autoScrollTicker ??= createTicker(_onAutoScrollTick);
+    if (!_autoScrollTicker!.isActive) {
+      _lastAutoScrollElapsed = null;
+      _autoScrollTicker!.start();
+    }
+  }
+
+  void _stopAutoScroll() {
+    _lastAutoScrollElapsed = null;
+    if (_autoScrollTicker?.isActive ?? false) {
+      _autoScrollTicker!.stop();
+    }
+  }
+
+  void _onAutoScrollTick(Duration elapsed) {
+    final d = _drag;
+    if (!mounted ||
+        d == null ||
+        !d.moving ||
+        d.resolving ||
+        d.lastGlobalPosition == null) {
+      _stopAutoScroll();
+      return;
+    }
+    final velocity = _autoScrollVelocityFor(d.lastGlobalPosition!);
+    if (velocity == 0) {
+      _stopAutoScroll();
+      return;
+    }
+    final prev = _lastAutoScrollElapsed;
+    _lastAutoScrollElapsed = elapsed;
+    if (prev == null) return;
+    final dt = ((elapsed - prev).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    if (dt <= 0) return;
+    final pos = _scrollController.position;
+    final next = (pos.pixels + velocity * dt).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    final delta = next - pos.pixels;
+    if (delta.abs() <= 0) {
+      _stopAutoScroll();
+      return;
+    }
+    _scrollController.jumpTo(next);
+    d.scrollCompensationY += delta;
+    _dragUpdates.value++;
   }
 
   /// 把浮动格滑到 [to]（约 150ms）。
@@ -1121,6 +1320,7 @@ class _WeekGridState extends State<WeekGrid> {
 
   /// 长按被系统打断（如来电、手势被取消）：格子回原位，数据不变。
   void _onDragCancel() {
+    _stopAutoScroll();
     final d = _drag;
     if (d == null || d.resolving) return;
     if (mounted) setState(() => _drag = null);
@@ -1151,8 +1351,12 @@ class _WeekGridState extends State<WeekGrid> {
     final d = _drag;
     if (d == null || d.resolving) return;
     final offset = details.offsetFromOrigin;
+    d.lastGlobalPosition = details.globalPosition;
     if (!d.moving && offset == Offset.zero) return;
-    if (d.moving && d.offset == offset) return;
+    if (d.moving && d.offset == offset) {
+      _updateAutoScroll();
+      return;
+    }
     // §13.14：长按满 0.8s 并开始移动 = 拖起，一次中等震动；拖动中换格不震。
     d.offset = offset;
     if (!d.moving) {
@@ -1163,9 +1367,11 @@ class _WeekGridState extends State<WeekGrid> {
     } else {
       _dragUpdates.value++;
     }
+    _updateAutoScroll();
   }
 
   Future<void> _onDragEnd(LongPressEndDetails details) async {
+    _stopAutoScroll();
     final d = _drag;
     if (d == null || d.resolving) return;
     if (!d.moving) {
@@ -1174,6 +1380,9 @@ class _WeekGridState extends State<WeekGrid> {
       return;
     }
     d.resolving = true;
+    if (d.scrollCompensationY != 0 && _scrollController.hasClients) {
+      _publishSharedScrollOffset(_scrollController.offset);
+    }
     final messenger = ScaffoldMessenger.maybeOf(context);
     final pos = _followTopLeft(d);
     final drop = resolveDropSlot(

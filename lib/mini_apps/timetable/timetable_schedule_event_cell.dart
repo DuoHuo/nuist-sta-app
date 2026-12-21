@@ -130,6 +130,11 @@ class ScheduleEventCell extends StatelessWidget {
     textDirection: Directionality.of(context),
   );
 
+  static const int _eventPlanCacheCapacity = 128;
+  static bool _eventPlanCacheStarted = false;
+  static final _eventPlanCache =
+      <Object, ({double nameSize, double subSize, int? titleMaxLines})>{};
+
   ({double nameSize, double subSize, int? titleMaxLines}) _planContent(
     BuildContext context, {
     required double contentWidth,
@@ -145,12 +150,41 @@ class ScheduleEventCell extends StatelessWidget {
         titleMaxLines: null,
       );
     }
+    if (!_eventPlanCacheStarted) {
+      _eventPlanCacheStarted = true;
+      PaintingBinding.instance.systemFonts.addListener(_eventPlanCache.clear);
+    }
     final base = DefaultTextStyle.of(context).style;
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
-    final nameBase = base.merge(TimetableTheme.cellStyle());
-    final subBase = base.merge(TimetableTheme.cellSubStyle());
-    final locBase = base.merge(TimetableTheme.cellLocationStyle());
+    final nameBase = TimetableTheme.measurementStyle(
+      base.merge(TimetableTheme.cellStyle()),
+    );
+    final subBase = TimetableTheme.measurementStyle(
+      base.merge(TimetableTheme.cellSubStyle()),
+    );
+    final locBase = TimetableTheme.measurementStyle(
+      base.merge(TimetableTheme.cellLocationStyle()),
+    );
+    final key = (
+      event.title,
+      timeText,
+      locText,
+      nameBase,
+      subBase,
+      locBase,
+      sizes.nameSize,
+      sizes.subSize,
+      contentWidth,
+      maxHeight,
+      scaler,
+      direction,
+    );
+    final cached = _eventPlanCache.remove(key);
+    if (cached != null) {
+      _eventPlanCache[key] = cached;
+      return cached;
+    }
     final scale = scaler.scale(1);
     final unit = scale > 0 ? 1 / scale : 1.0;
     final minSize = scale > 0
@@ -171,6 +205,7 @@ class ScheduleEventCell extends StatelessWidget {
       maxLines: maxLines,
     );
 
+    ({double nameSize, double subSize, int? titleMaxLines}) result;
     // 与课程格一致：优先保留完整时间与地点（考场），高度不够先截断标题至 ≥1 行，
     // 再按 1sp 步长逐级缩小字号至 10sp。
     for (var i = 0; ; i++) {
@@ -189,19 +224,27 @@ class ScheduleEventCell extends StatelessWidget {
       final locH = locText.isEmpty ? 0.0 : measure(locText, lSt).height;
       final secondaryH = timeH + locH;
       if (titleM.height + secondaryH <= maxHeight + eps) {
-        return (nameSize: ns, subSize: ss, titleMaxLines: null);
+        result = (nameSize: ns, subSize: ss, titleMaxLines: null);
+        break;
       }
       if (lineH + secondaryH <= maxHeight + eps) {
         final lines = ((maxHeight - secondaryH + eps) / lineH)
             .floor()
             .clamp(1, math.max(1, titleM.lines))
             .toInt();
-        return (nameSize: ns, subSize: ss, titleMaxLines: lines);
+        result = (nameSize: ns, subSize: ss, titleMaxLines: lines);
+        break;
       }
       if (ns <= minSize + 1e-6 && ss <= minSize + 1e-6) {
-        return (nameSize: ns, subSize: ss, titleMaxLines: 1);
+        result = (nameSize: ns, subSize: ss, titleMaxLines: 1);
+        break;
       }
     }
+    if (_eventPlanCache.length >= _eventPlanCacheCapacity) {
+      _eventPlanCache.remove(_eventPlanCache.keys.first);
+    }
+    _eventPlanCache[key] = result;
+    return result;
   }
 
   Widget _content(BuildContext context, BoxConstraints box, Color fg) {
