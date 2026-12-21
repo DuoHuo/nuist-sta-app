@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/schedule/pu_calendar.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_api.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_models.dart';
@@ -197,5 +198,170 @@ void main() {
     expect(hours.total, 2.5);
     expect(hours.activity, 0);
     expect(hours.practice, isNull);
+  });
+
+  test('同步范围包含未开始和进行中的活动，排除其他状态', () {
+    final groups = <PuActivityStatus, List<PuActivity>>{
+      PuActivityStatus.pending: [
+        PuActivity.fromJson({
+          'id': 1,
+          'name': '待审核',
+          'startTime': '2030-05-01 09:00:00',
+          'endTime': '2030-05-01 11:00:00',
+        }),
+      ],
+      PuActivityStatus.upcoming: [
+        PuActivity.fromJson({
+          'id': 2,
+          'name': '未开始活动',
+          'address': '甲楼',
+          'startTime': '2030-05-02 09:00:00',
+          'endTime': '2030-05-02 11:00:00',
+        }),
+      ],
+      PuActivityStatus.ongoing: [
+        PuActivity.fromJson({
+          'id': 3,
+          'name': '进行中活动',
+          'address': '乙楼',
+          'startTime': '2030-05-01 08:00:00',
+          'endTime': '2030-05-01 18:00:00',
+        }),
+      ],
+      PuActivityStatus.ended: [
+        PuActivity.fromJson({
+          'id': 4,
+          'name': '已结束',
+          'startTime': '2030-04-01 09:00:00',
+          'endTime': '2030-04-01 11:00:00',
+        }),
+      ],
+      PuActivityStatus.completed: [
+        PuActivity.fromJson({
+          'id': 5,
+          'name': '已完结',
+          'startTime': '2030-03-01 09:00:00',
+          'endTime': '2030-03-01 11:00:00',
+        }),
+      ],
+    };
+    final entries = puCalendarEntriesFromGroups(groups);
+    expect(entries.map((e) => e.id), [2, 3]);
+    expect(entries.map((e) => e.title), ['未开始活动', '进行中活动']);
+  });
+
+  test('学时明细缓存与同步开关支持往返序列化并兼容旧缓存', () {
+    final controller = PuController.instance;
+    addTearDown(controller.clearMemoryState);
+    controller.clearMemoryState();
+    controller.syncToTimetable.value = false;
+    controller.hours.value = PuHours.fromJson({
+      'totalCredit': 5.5,
+      'activityCredit': 3,
+      'applyCredit': 2.5,
+    });
+    controller.hoursFetchedAt = DateTime(2030, 5, 1, 10, 30);
+    controller.earnedActivities = [
+      PuActivity.fromJson({
+        'id': 11,
+        'name': '讲座',
+        'credit': 1.5,
+        'startTime': '2030-04-20 14:00:00',
+      }),
+    ];
+    controller.practiceHours = [
+      PuPractice.fromJson({
+        'name': '社会实践',
+        'credit': 2.5,
+        'ids': [7, 8],
+        'children': [
+          {
+            'name': '暑期支教',
+            'credit': 2.5,
+            'auditTime': '2030-04-25 12:00:00',
+            'ids': [8],
+          },
+        ],
+      }),
+    ];
+    expect(controller.hasHoursDetailCache, isTrue);
+
+    final encoded = controller.encodeCachePayload();
+    controller.clearMemoryState();
+    expect(controller.hasHoursDetailCache, isFalse);
+    expect(controller.syncToTimetable.value, isTrue);
+
+    controller.restoreCachePayload(encoded);
+    expect(controller.syncToTimetable.value, isFalse);
+    expect(controller.hours.value?.total, 5.5);
+    expect(controller.hoursFetchedAt, DateTime(2030, 5, 1, 10, 30));
+    expect(controller.earnedActivities?.single.id, 11);
+    expect(controller.practiceHours?.single.children.single.name, '暑期支教');
+    expect(
+      controller.practiceHours?.single.children.single.auditTime,
+      '2030-04-25 12:00:00',
+    );
+    expect(controller.hasHoursDetailCache, isTrue);
+
+    // 兼容旧版缓存：缺少新增字段时不抛异常，且 syncToTimetable 保持默认 true。
+    controller.clearMemoryState();
+    controller.restoreCachePayload(
+      '{"hours":{"totalCredit":2,"activityCredit":2,"applyCredit":0},"groups":{}}',
+    );
+    expect(controller.syncToTimetable.value, isTrue);
+    expect(controller.hours.value?.total, 2);
+    expect(controller.earnedActivities, isNull);
+    expect(controller.practiceHours, isNull);
+    expect(controller.hasHoursDetailCache, isFalse);
+  });
+
+  test('关闭同步开关移除活动但保留覆盖，重新开启从缓存重投影', () async {
+    final controller = PuController.instance;
+    final oldClear = clearPuCalendarEntries;
+    final oldApply = applyPuCalendarEntries;
+    final calls = <String>[];
+    List<int>? lastAppliedIds;
+    addTearDown(() {
+      clearPuCalendarEntries = oldClear;
+      applyPuCalendarEntries = oldApply;
+      controller.clearMemoryState();
+    });
+    clearPuCalendarEntries = ({bool clearOverrides = false}) async {
+      calls.add('clear:$clearOverrides');
+    };
+    applyPuCalendarEntries = (entries) async {
+      calls.add('apply:${entries.length}');
+      lastAppliedIds = [for (final e in entries) e.id];
+    };
+
+    controller.clearMemoryState();
+    controller.session.value = const PuSession('test-token', '223825283317760');
+    controller.lastActivitySync = DateTime.now();
+    controller.groups = {
+      PuActivityStatus.upcoming: [
+        PuActivity.fromJson({
+          'id': 20,
+          'name': '明天讲座',
+          'startTime': '2030-05-02 09:00:00',
+          'endTime': '2030-05-02 11:00:00',
+        }),
+      ],
+      PuActivityStatus.ongoing: [
+        PuActivity.fromJson({
+          'id': 21,
+          'name': '进行中活动',
+          'startTime': '2030-05-01 08:00:00',
+          'endTime': '2030-05-01 20:00:00',
+        }),
+      ],
+    };
+
+    await controller.setSyncToTimetable(false);
+    expect(calls, ['clear:false']);
+    expect(await fetchPuUpcomingEntries(automatic: false), isNull);
+
+    await controller.setSyncToTimetable(true);
+    expect(calls, ['clear:false', 'apply:2']);
+    expect(lastAppliedIds, [20, 21]);
   });
 }

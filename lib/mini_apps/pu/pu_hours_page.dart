@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/colors.dart';
-import 'pu_controller.dart';
-import 'pu_models.dart';
-import '../../core/time_format.dart';
 import '../../core/app_select.dart';
+import '../../core/colors.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/refresh/silent_refresh.dart';
+import '../../core/time_format.dart';
 import 'pu_api.dart';
+import 'pu_controller.dart';
 import 'pu_hours_metrics.dart';
+import 'pu_models.dart';
+import 'pu_theme.dart';
 
 /// PU 已获活动与实践学时明细。
 class PuHoursPage extends StatefulWidget {
@@ -19,6 +20,7 @@ class PuHoursPage extends StatefulWidget {
 
   /// 当前已登录的 PU 会话。
   final PuSession session;
+
   @override
   State<PuHoursPage> createState() => _PuHoursPageState();
 }
@@ -27,15 +29,36 @@ class _PuHoursPageState extends State<PuHoursPage> {
   late final _api =
       widget.api ?? PuController.instance.client.queries(widget.session);
   (PuHours, List<PuActivity>, List<PuPractice>)? _records;
+  PuHours? _summaryOnly;
   Future<void>? _pending;
   DateTime? _fetchedAt;
   bool _manualRefreshing = false;
   String? _error;
   bool practice = false;
+  final _practiceRecords = <PuPractice, Future<List<PuPractice>>>{};
+
+  bool _hydrateFromCache() {
+    final controller = PuController.instance;
+    if (!identical(widget.session, controller.session.value)) return false;
+    final cachedHours = controller.hours.value;
+    final cachedEarned = controller.earnedActivities;
+    final cachedPractice = controller.practiceHours;
+    if (cachedHours != null && cachedEarned != null && cachedPractice != null) {
+      _records = (cachedHours, cachedEarned, cachedPractice);
+      _summaryOnly = null;
+      _fetchedAt = controller.hoursFetchedAt;
+      return true;
+    }
+    if (cachedHours != null && _records == null) {
+      _summaryOnly = cachedHours;
+    }
+    return false;
+  }
 
   @override
   void initState() {
     super.initState();
+    _hydrateFromCache();
     _reload(manual: false);
   }
 
@@ -61,15 +84,20 @@ class _PuHoursPageState extends State<PuHoursPage> {
           _api.earnedActivities(),
           _api.practiceHours(),
         ).wait;
+        final fetchedAt = DateTime.now();
         if (!mounted) return;
         setState(() {
           _records = result;
-          _fetchedAt = DateTime.now();
+          _summaryOnly = null;
+          _fetchedAt = fetchedAt;
           _practiceRecords.clear();
         });
         final controller = PuController.instance;
         if (identical(widget.session, controller.session.value)) {
           controller.hours.value = result.$1;
+          controller.earnedActivities = List.unmodifiable(result.$2);
+          controller.practiceHours = List.unmodifiable(result.$3);
+          controller.hoursFetchedAt = fetchedAt;
           await controller.saveCache();
         }
       },
@@ -86,29 +114,122 @@ class _PuHoursPageState extends State<PuHoursPage> {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final records = _records;
+    final summaryOnly = _summaryOnly;
     return Scaffold(
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('PU 学时明细')),
-      body: records == null
-          ? ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              children: [
-                _card(
-                  child: ListTile(
-                    leading: Icon(
-                      Icons.school_outlined,
-                      color: _error == null
-                          ? Colors.deepOrange
-                          : palette.danger,
-                    ),
-                    title: Text(_error == null ? '正在获取学时…' : '暂无学时数据'),
-                    subtitle: Text(_error ?? '数据来自 PU。'),
-                    onTap: _error == null ? null : _reload,
+      body: records != null
+          ? _details(records)
+          : summaryOnly != null
+          ? _summaryWithLoading(summaryOnly)
+          : _loadingOrError(),
+    );
+  }
+
+  Widget _loadingOrError() {
+    final palette = AppPalette.of(context);
+    final accent = puAccent(palette);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      children: [
+        _card(
+          child: InkWell(
+            onTap: _error == null ? null : () => _reload(manual: true),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+              child: Row(
+                children: [
+                  Icon(
+                    _error == null
+                        ? Icons.school_outlined
+                        : Icons.error_outline,
+                    color: _error == null ? accent : palette.danger,
+                    size: 22,
                   ),
-                ),
-              ],
-            )
-          : _details(records),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _error == null ? '正在获取学时…' : '暂无学时数据',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: palette.titleText,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _error ?? '数据来自 PU。',
+                          style: TextStyle(fontSize: 12, color: palette.hint),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_error != null)
+                    TextButton(
+                      onPressed: () => _reload(manual: true),
+                      child: const Text('重试'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _summaryWithLoading(PuHours hours) {
+    final palette = AppPalette.of(context);
+    final accent = puAccent(palette);
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        children: [
+          _overview(hours),
+          const SizedBox(height: 12),
+          _card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+              child: Row(
+                children: [
+                  Icon(
+                    _error == null
+                        ? Icons.school_outlined
+                        : Icons.error_outline,
+                    size: 18,
+                    color: _error == null ? accent : palette.danger,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _error ?? '正在获取已获学时明细…',
+                      style: TextStyle(fontSize: 13, color: palette.hint),
+                    ),
+                  ),
+                  if (_error != null)
+                    TextButton(
+                      onPressed: () => _reload(manual: true),
+                      style: TextButton.styleFrom(
+                        minimumSize: Size.zero,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('重试'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -194,7 +315,9 @@ class _PuHoursPageState extends State<PuHoursPage> {
                           height: 1,
                           indent: 16,
                           color: palette.rowDivider,
-                        ),
+                        )
+                      else
+                        const SizedBox(height: 4),
                     ],
                   );
                 },
@@ -208,6 +331,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
 
   Widget _overview(PuHours hours) {
     final palette = AppPalette.of(context);
+    final accent = puAccent(palette);
     return _card(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
@@ -216,25 +340,33 @@ class _PuHoursPageState extends State<PuHoursPage> {
           children: [
             Row(
               children: [
-                const Icon(
-                  Icons.school_outlined,
-                  size: 20,
-                  color: Colors.deepOrange,
-                ),
+                Icon(Icons.school_outlined, size: 20, color: accent),
                 const SizedBox(width: 6),
-                Text(
-                  '学时概览',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: palette.titleText,
+                Expanded(
+                  child: Text(
+                    '学时概览',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: palette.titleText,
+                    ),
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  formatShortTime(_fetchedAt!),
-                  style: TextStyle(fontSize: 11, color: palette.hint),
-                ),
+                if (_fetchedAt case final ts?) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    formatShortTime(ts),
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: palette.hint,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
                 SizedBox(
                   width: 32,
                   height: 32,
@@ -261,12 +393,27 @@ class _PuHoursPageState extends State<PuHoursPage> {
             PuHoursMetrics(hours: hours),
             if (_error case final error?) ...[
               const SizedBox(height: 10),
-              Text(
-                error,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(context).colorScheme.error,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      error,
+                      style: TextStyle(fontSize: 11, color: palette.danger),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => _reload(manual: true),
+                    style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: const Text('重试', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
             ],
           ],
@@ -275,91 +422,43 @@ class _PuHoursPageState extends State<PuHoursPage> {
     );
   }
 
-  Widget _activityTile(PuActivity row) {
-    final palette = AppPalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  row.name ?? '活动',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: palette.titleText,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  row.startTime ?? '',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: palette.hint,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          _hoursValue(row.hours),
-        ],
-      ),
-    );
-  }
-
-  Widget _hoursValue(num? hours, {bool compact = false}) {
-    final palette = AppPalette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          '${hours ?? "--"}',
-          style: TextStyle(
-            fontSize: compact ? 16 : 20,
-            fontWeight: FontWeight.w700,
-            color: palette.success,
-          ),
-        ),
-        Text('学时', style: TextStyle(fontSize: 11, color: palette.success)),
-      ],
-    );
-  }
-
-  Widget _practiceTitle(PuPractice item, {bool compactHours = false}) {
+  Widget _detailRow({
+    required String title,
+    String? subtitle,
+    required num? hours,
+    bool compactHours = false,
+  }) {
     final palette = AppPalette.of(context);
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                item.name,
+                title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 14,
+                  height: 1.3,
                   fontWeight: FontWeight.w600,
                   color: palette.titleText,
                 ),
               ),
-              if (item.auditTime?.isNotEmpty ?? false) ...[
+              if (subtitle != null && subtitle.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
-                  '审核时间　${item.auditTime}',
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 11,
+                    fontSize: 11.5,
+                    height: 1.25,
                     color: palette.hint,
-                    height: 1.4,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -367,8 +466,54 @@ class _PuHoursPageState extends State<PuHoursPage> {
           ),
         ),
         const SizedBox(width: 12),
-        _hoursValue(item.hours, compact: compactHours),
+        _hoursValue(hours, compact: compactHours),
       ],
+    );
+  }
+
+  Widget _activityTile(PuActivity row) {
+    final startTime = (row.startTime ?? '').trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: _detailRow(
+        title: row.name ?? '活动',
+        subtitle: startTime.isEmpty ? null : startTime,
+        hours: row.hours,
+      ),
+    );
+  }
+
+  Widget _hoursValue(num? hours, {bool compact = false}) {
+    final palette = AppPalette.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          '${hours ?? "--"}',
+          style: TextStyle(
+            fontSize: compact ? 15.5 : 17.5,
+            height: 1.05,
+            fontWeight: FontWeight.w700,
+            color: palette.success,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        Text(
+          '学时',
+          style: TextStyle(fontSize: 10.5, height: 1.2, color: palette.success),
+        ),
+      ],
+    );
+  }
+
+  Widget _practiceTitle(PuPractice item, {bool compactHours = false}) {
+    final auditTime = (item.auditTime ?? '').trim();
+    return _detailRow(
+      title: item.name,
+      subtitle: auditTime.isEmpty ? null : '审核时间　$auditTime',
+      hours: item.hours,
+      compactHours: compactHours,
     );
   }
 
@@ -379,93 +524,134 @@ class _PuHoursPageState extends State<PuHoursPage> {
     child: child,
   );
 
-  final _practiceRecords = <PuPractice, Future<List<PuPractice>>>{};
   Widget _practiceDivider() =>
       Divider(height: 1, indent: 16, color: AppPalette.of(context).rowDivider);
 
-  Widget _practiceTile(PuPractice item, {bool outer = false}) =>
-      ListTileTheme.merge(
-        minVerticalPadding: 0,
-        child: ExpansionTile(
-          tilePadding: EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: outer ? 6 : 8,
-          ),
-          childrenPadding: const EdgeInsets.only(left: 16),
-          expandedAlignment: Alignment.topLeft,
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          minTileHeight: 0,
-          shape: const Border(),
-          collapsedShape: const Border(),
-          iconColor: AppPalette.of(context).chevron,
-          collapsedIconColor: AppPalette.of(context).chevron,
-          title: _practiceTitle(item, compactHours: outer),
-          onExpansionChanged: (open) {
-            if (open &&
-                item.children.isEmpty &&
-                !_practiceRecords.containsKey(item)) {
-              setState(() {
-                _practiceRecords[item] = _api.practiceRecords(item);
-              });
-            }
-          },
-          children: [
-            if (item.children.isNotEmpty) _practiceDivider(),
-            for (var index = 0; index < item.children.length; index++) ...[
-              _practiceTile(item.children[index]),
-              if (index < item.children.length - 1) _practiceDivider(),
-            ],
-            if (_practiceRecords[item] case final future?)
-              FutureBuilder(
-                future: future,
-                builder: (_, snap) {
-                  if (snap.hasError) {
-                    return TextButton(
-                      onPressed: () => setState(() {
-                        _practiceRecords[item] = _api.practiceRecords(item);
-                      }),
-                      child: const Text('获取失败，点击重试'),
-                    );
-                  }
-                  if (!snap.hasData) return const LinearProgressIndicator();
-                  if (snap.requireData.isEmpty) {
-                    return Padding(
+  Widget _practiceTile(
+    PuPractice item, {
+    bool outer = false,
+  }) => ListTileTheme.merge(
+    minVerticalPadding: 0,
+    child: ExpansionTile(
+      tilePadding: EdgeInsets.symmetric(
+        horizontal: 16,
+        vertical: outer ? 10 : 9,
+      ),
+      childrenPadding: const EdgeInsets.only(left: 12),
+      expandedAlignment: Alignment.topLeft,
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      minTileHeight: 0,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      iconColor: AppPalette.of(context).chevron,
+      collapsedIconColor: AppPalette.of(context).chevron,
+      title: _practiceTitle(item, compactHours: outer),
+      onExpansionChanged: (open) {
+        if (open &&
+            item.children.isEmpty &&
+            !_practiceRecords.containsKey(item)) {
+          setState(() {
+            _practiceRecords[item] = _api.practiceRecords(item);
+          });
+        }
+      },
+      children: [
+        if (item.children.isNotEmpty) _practiceDivider(),
+        for (var index = 0; index < item.children.length; index++) ...[
+          _practiceTile(item.children[index]),
+          if (index < item.children.length - 1) _practiceDivider(),
+        ],
+        if (_practiceRecords[item] case final future?)
+          FutureBuilder<List<PuPractice>>(
+            future: future,
+            builder: (_, snap) {
+              final palette = AppPalette.of(context);
+              if (snap.hasError) {
+                return InkWell(
+                  onTap: () => setState(() {
+                    _practiceRecords[item] = _api.practiceRecords(item);
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          size: 16,
+                          color: palette.danger,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '获取失败，点击重试',
+                          style: TextStyle(fontSize: 12, color: palette.danger),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              if (!snap.hasData) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: puAccent(palette),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '正在加载明细…',
+                        style: TextStyle(fontSize: 12, color: palette.hint),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              if (snap.requireData.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    '暂无已获实践学时明细',
+                    style: TextStyle(fontSize: 12, color: palette.hint),
+                  ),
+                );
+              }
+              return Column(
+                children: [
+                  _practiceDivider(),
+                  for (
+                    var index = 0;
+                    index < snap.requireData.length;
+                    index++
+                  ) ...[
+                    Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
-                        vertical: 8,
+                        vertical: 10,
                       ),
-                      child: Text(
-                        '暂无已获实践学时明细',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppPalette.of(context).hint,
-                        ),
-                      ),
-                    );
-                  }
-                  return Column(
-                    children: [
-                      _practiceDivider(),
-                      for (
-                        var index = 0;
-                        index < snap.requireData.length;
-                        index++
-                      ) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          child: _practiceTitle(snap.requireData[index]),
-                        ),
-                        if (index < snap.requireData.length - 1)
-                          _practiceDivider(),
-                      ],
-                    ],
-                  );
-                },
-              ),
-          ],
-        ),
-      );
+                      child: _practiceTitle(snap.requireData[index]),
+                    ),
+                    if (index < snap.requireData.length - 1) _practiceDivider(),
+                  ],
+                ],
+              );
+            },
+          ),
+      ],
+    ),
+  );
 }

@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../../core/colors.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/ui/miuix_dialog.dart';
+import '../../core/ui/notice_banner.dart';
 import 'pu_controller.dart';
 import 'pu_models.dart';
+import 'pu_theme.dart';
 import 'pu_web_client.dart';
 
 /// 用户在 PU 官方网页完成验证后，自动返回当前账号。
@@ -28,6 +31,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
   bool checking = false;
   bool _loadFailed = false;
   String message = '';
+  bool isError = false;
 
   @override
   void initState() {
@@ -59,7 +63,10 @@ class _PuLoginPageState extends State<PuLoginPage> {
                 uri?.host == 'apis.pocketuni.net' &&
                 uri?.path == '/uc/user/login' &&
                 code != null) {
-              setState(() => message = 'PU 网页登录请求失败（HTTP $code）');
+              setState(() {
+                message = 'PU 网页登录请求失败（HTTP $code）';
+                isError = true;
+              });
             }
           },
           onNavigationRequest: (request) {
@@ -102,6 +109,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
     setState(() {
       checking = true;
       message = '';
+      isError = false;
     });
     final client = PuWebClient();
     try {
@@ -119,7 +127,12 @@ class _PuLoginPageState extends State<PuLoginPage> {
       if (fields is String) fields = jsonDecode(fields);
       final session = PuSession.fromWebFields(fields);
       if (session == null) {
-        if (mounted) setState(() => message = '正在等待官网登录信息，点此重试');
+        if (mounted) {
+          setState(() {
+            message = '正在等待官网登录信息，点此重试';
+            isError = false;
+          });
+        }
         return;
       }
       final hours = await client.queries(session).totalHours();
@@ -133,7 +146,12 @@ class _PuLoginPageState extends State<PuLoginPage> {
         Navigator.of(context).pop((session: session, hours: hours));
       }
     } catch (_) {
-      if (mounted) setState(() => message = '未能验证 PU 会话，请检查网络或在网页中重新登录');
+      if (mounted) {
+        setState(() {
+          message = '未能验证 PU 会话，请检查网络或在网页中重新登录';
+          isError = true;
+        });
+      }
     } finally {
       client.close();
       if (mounted) setState(() => checking = false);
@@ -141,27 +159,50 @@ class _PuLoginPageState extends State<PuLoginPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('PU 官方登录')),
-    body: _loadFailed
-        ? Center(
-            child: TextButton(
-              onPressed: _open,
-              child: const Text('PU 登录页未能正常显示，点击重新加载'),
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    final accent = puAccent(palette);
+    return Scaffold(
+      backgroundColor: palette.pageBg,
+      appBar: AppBar(title: const Text('PU 官方登录')),
+      body: _loadFailed
+          ? Center(
+              child: TextButton(
+                onPressed: _open,
+                child: const Text('PU 登录页未能正常显示，点击重新加载'),
+              ),
+            )
+          : Column(
+              children: [
+                if (checking)
+                  LinearProgressIndicator(
+                    minHeight: 2,
+                    color: accent,
+                    backgroundColor: palette.divider.withValues(alpha: 0.4),
+                  ),
+                if (message.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    child: AppNoticeBanner(
+                      icon: isError
+                          ? Icons.error_outline_rounded
+                          : Icons.info_outline_rounded,
+                      iconColor: isError ? palette.danger : accent,
+                      text: message,
+                      elevation: 0,
+                      borderColor: palette.divider,
+                      onTap: () async => _checkHome(await web.currentUrl()),
+                      onClose: () => setState(() {
+                        message = '';
+                        isError = false;
+                      }),
+                    ),
+                  ),
+                Expanded(child: WebViewWidget(controller: web)),
+              ],
             ),
-          )
-        : Column(
-            children: [
-              if (checking) const LinearProgressIndicator(),
-              if (message.isNotEmpty)
-                TextButton(
-                  onPressed: () async => _checkHome(await web.currentUrl()),
-                  child: Text(message),
-                ),
-              Expanded(child: WebViewWidget(controller: web)),
-            ],
-          ),
-  );
+    );
+  }
 }
 
 /// 打开官方登录页并保存已验证的 PU 会话。

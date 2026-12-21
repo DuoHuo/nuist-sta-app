@@ -33,6 +33,12 @@ class PuHours {
   final num? total;
   final num? activity;
   final num? practice;
+
+  Map<String, dynamic> toJson() => {
+    'totalCredit': total,
+    'activityCredit': activity,
+    'applyCredit': practice,
+  };
 }
 
 /// “我的活动”按报名审核结果和活动进度展示的分类。
@@ -162,6 +168,15 @@ class PuPractice {
   final String? auditTime;
   final List<int> ids;
   final List<PuPractice> children;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'credit': hours,
+    if (auditTime != null) 'auditTime': auditTime,
+    'ids': ids,
+    if (children.isNotEmpty)
+      'children': [for (final child in children) child.toJson()],
+  };
 }
 
 /// PU 接口中的校园当地时间，按 UTC+8 解释不带时区的活动日期。

@@ -465,6 +465,179 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('PU 活动与实践明细按标题自然高度布局，在常规屏、窄屏与大字号下无溢出', (tester) async {
+    const singleActivity = '单行活动';
+    const singleActivityTime = '2026-10-01 09:00:00';
+    const doubleActivity = '第二课堂创新创业与社会实践综合素养提升专题系列培训课程活动';
+    const doubleActivityTime = '2026-10-02 14:30:00';
+    const anchorActivity = '锚点活动';
+    const anchorActivityTime = '2026-10-03 16:00:00';
+    const timelessActivity = '无时活动';
+
+    const singlePractice = '单行实践';
+    const singlePracticeTime = '2026-12-01 10:30:00';
+    const doublePractice = '全国大学生暑期三下乡社会实践优秀团队成果汇报总结展示评比活动';
+    const doublePracticeTime = '2026-12-02 15:45:00';
+    const anchorPractice = '锚点实践';
+    const anchorPracticeTime = '2026-12-03 18:00:00';
+    const timelessPractice = '无时实践';
+
+    PuApi buildApi() => PuApi(
+      (uri) async => {
+        'code': 0,
+        'data': uri.path.endsWith('/index')
+            ? {'totalCredit': 14, 'activityCredit': 8, 'applyCredit': 6}
+            : {
+                'list': [
+                  {
+                    'name': '实践分类',
+                    'credit': 6,
+                    'children': [
+                      {
+                        'name': '实践子分类',
+                        'credit': 6,
+                        'ids': [7],
+                      },
+                    ],
+                  },
+                ],
+              },
+      },
+      (uri, body) async {
+        if (uri.path.endsWith('/applyList')) {
+          return {
+            'code': 0,
+            'data': {
+              'list': [
+                {
+                  'name': singlePractice,
+                  'credit': 1.5,
+                  'auditTime': singlePracticeTime,
+                },
+                {
+                  'name': doublePractice,
+                  'credit': 2,
+                  'auditTime': doublePracticeTime,
+                },
+                {
+                  'name': anchorPractice,
+                  'credit': 1.5,
+                  'auditTime': anchorPracticeTime,
+                },
+                {'name': timelessPractice, 'credit': 1},
+              ],
+              'pageInfo': {'total': 1},
+            },
+          };
+        }
+        return {
+          'code': 0,
+          'data': {
+            'list': [
+              {
+                'id': 1,
+                'name': singleActivity,
+                'credit': 2,
+                'startTime': singleActivityTime,
+                'finishStatus': '已完结发分',
+              },
+              {
+                'id': 2,
+                'name': doubleActivity,
+                'credit': 2,
+                'startTime': doubleActivityTime,
+                'finishStatus': '已完结发分',
+              },
+              {
+                'id': 3,
+                'name': anchorActivity,
+                'credit': 2,
+                'startTime': anchorActivityTime,
+                'finishStatus': '已完结发分',
+              },
+              {
+                'id': 4,
+                'name': timelessActivity,
+                'credit': 2,
+                'finishStatus': '已完结发分',
+              },
+            ],
+            'pageInfo': {'total': 1},
+          },
+        };
+      },
+    );
+
+    Future<void> verifyViewport({
+      required Size size,
+      TextScaler textScaler = TextScaler.noScaling,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+            child: child!,
+          ),
+          home: PuHoursPage(
+            session: const PuSession('test-token', '223825283317760'),
+            api: buildApi(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(singleActivity), findsOneWidget);
+      expect(find.text(singleActivityTime), findsOneWidget);
+      expect(find.text(doubleActivity), findsOneWidget);
+      expect(find.text(doubleActivityTime), findsOneWidget);
+      expect(find.text(timelessActivity), findsOneWidget);
+
+      final singleActivityRowHeight =
+          tester.getRect(find.text(doubleActivity)).top -
+          tester.getRect(find.text(singleActivity)).top;
+      final doubleActivityRowHeight =
+          tester.getRect(find.text(anchorActivity)).top -
+          tester.getRect(find.text(doubleActivity)).top;
+      expect(singleActivityRowHeight, lessThan(doubleActivityRowHeight));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.text('活动学时').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实践学时').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实践分类'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('实践子分类'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(singlePractice), findsOneWidget);
+      expect(find.text('审核时间　$singlePracticeTime'), findsOneWidget);
+      expect(find.text(doublePractice), findsOneWidget);
+      expect(find.text('审核时间　$doublePracticeTime'), findsOneWidget);
+      expect(find.text(timelessPractice), findsOneWidget);
+
+      final singlePracticeRowHeight =
+          tester.getRect(find.text(doublePractice)).top -
+          tester.getRect(find.text(singlePractice)).top;
+      final doublePracticeRowHeight =
+          tester.getRect(find.text(anchorPractice)).top -
+          tester.getRect(find.text(doublePractice)).top;
+      expect(singlePracticeRowHeight, lessThan(doublePracticeRowHeight));
+      expect(tester.takeException(), isNull);
+    }
+
+    addTearDown(tester.view.reset);
+    await verifyViewport(size: const Size(390, 960));
+    await verifyViewport(
+      size: const Size(320, 960),
+      textScaler: const TextScaler.linear(1.3),
+    );
+  });
+
   group('学习页懒加载与状态恢复', () {
     testWidgets('根壳键盘与无障碍更新透传隐藏分支，切到双栏保留输入', (tester) async {
       tester.view.devicePixelRatio = 1;

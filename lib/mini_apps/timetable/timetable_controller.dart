@@ -6175,20 +6175,32 @@ class TimetableController extends ChangeNotifier {
     }
   }
 
-  /// 将完整 PU 活动列表分日展开，替换本课表的 PU 日程与过期覆盖。
+  /// 从 `pu-<activityId>` 或 `pu-<activityId>-<dayIndex>` 提取活动级覆盖键 `pu-<activityId>`。
+  String? _puActivityKeyFromOverrideKey(String key) {
+    if (!key.startsWith('pu-')) return null;
+    final rest = key.substring(3);
+    final dash = rest.indexOf('-');
+    final activityId = dash < 0 ? rest : rest.substring(0, dash);
+    return activityId.isEmpty ? null : 'pu-$activityId';
+  }
+
+  bool _isPuEventHidden(ScheduleEvent event) {
+    if (!event.isFromPu) return false;
+    final key = event.remoteKey;
+    if (key == null) return false;
+    final activityKey = _puActivityKeyFromOverrideKey(key);
+    if (activityKey != null && _examOverrides[activityKey]?.deleted == true) {
+      return true;
+    }
+    return _examOverrides[key]?.deleted == true;
+  }
+
+  /// 将 PU 活动列表分日展开并替换本课表的 PU 日程，保留所有 `pu-*` 用户覆盖记录。
+  ///
+  /// 仅在退出账号等明确场景通过 [clearPuEvents] 传入 `clearOverrides: true` 清理覆盖。
   Future<void> replacePuEvents(List<PuCalendarEntry> entries) async {
     await ensureLocalReady();
     final fresh = [for (final entry in entries) ..._calendarEvents(entry)];
-    final keys = {for (final event in fresh) event.remoteKey};
-    final keptOverrides = {
-      for (final override in _examOverrides.values)
-        if (!override.key.startsWith('pu-') || keys.contains(override.key))
-          override.key: override,
-    };
-    if (keptOverrides.length != _examOverrides.length) {
-      await _inScope(() => ScheduleStore.saveExamOverrides(keptOverrides));
-      _examOverrides = Map.unmodifiable(keptOverrides);
-    }
     _scheduleEvents = List.unmodifiable([
       for (final event in _scheduleEvents)
         if (!event.isFromPu) event,
@@ -6199,6 +6211,57 @@ class TimetableController extends ChangeNotifier {
           ScheduleStore.saveEventsAndOtherColors(_scheduleEvents, _otherColors),
     );
     _notifyEvents(ScheduleChangeReason.sync);
+  }
+
+  /// 清空课表中的 PU 活动；[clearOverrides] 为 true（如退出 PU 账号）时一并清除 `pu-*` 覆盖记录。
+  Future<void> clearPuEvents({bool clearOverrides = false}) async {
+    await ensureLocalReady();
+    if (clearOverrides) {
+      final keptOverrides = {
+        for (final override in _examOverrides.values)
+          if (!override.key.startsWith('pu-')) override.key: override,
+      };
+      if (keptOverrides.length != _examOverrides.length) {
+        await _inScope(() => ScheduleStore.saveExamOverrides(keptOverrides));
+        _examOverrides = Map.unmodifiable(keptOverrides);
+      }
+    }
+    _scheduleEvents = List.unmodifiable([
+      for (final event in _scheduleEvents)
+        if (!event.isFromPu) event,
+    ]);
+    await _inScope(
+      () =>
+          ScheduleStore.saveEventsAndOtherColors(_scheduleEvents, _otherColors),
+    );
+    _notifyEvents(ScheduleChangeReason.sync);
+  }
+
+  /// 当前已隐藏的 PU 活动数量（按活动编号去重）。
+  int get hiddenPuEventCount {
+    final ids = <String>{};
+    for (final override in _examOverrides.values) {
+      if (!override.deleted) continue;
+      final activityKey = _puActivityKeyFromOverrideKey(override.key);
+      if (activityKey != null) ids.add(activityKey);
+    }
+    return ids.length;
+  }
+
+  /// 恢复所有已隐藏的 PU 活动（清除 `pu-*` 的删除覆盖记录，保留其他来源与非删除编辑）。
+  Future<int> restoreHiddenPuEvents() async {
+    await ensureLocalReady();
+    final removedCount = hiddenPuEventCount;
+    final next = {
+      for (final entry in _examOverrides.entries)
+        if (!(entry.key.startsWith('pu-') && entry.value.deleted))
+          entry.key: entry.value,
+    };
+    if (next.length == _examOverrides.length) return 0;
+    await _inScope(() => ScheduleStore.saveExamOverrides(next));
+    _examOverrides = Map.unmodifiable(next);
+    _notifyEvents(ScheduleChangeReason.restore);
+    return removedCount;
   }
 
   Object? _effectiveEventSources;
@@ -6227,6 +6290,8 @@ class TimetableController extends ChangeNotifier {
         for (final e in _scheduleEvents)
           if (e.remoteKey == null)
             e
+          else if (_isPuEventHidden(e))
+            ...const <ScheduleEvent>[]
           else if (_examOverrides[e.remoteKey] case final o?)
             ?o.applyTo(e)
           else
@@ -6446,14 +6511,16 @@ class TimetableController extends ChangeNotifier {
     final raw = _rawEvent(id);
     if (raw == null) return false;
     if (raw.isFromJwxt || raw.isFromPu) {
+      final puActivityKey = raw.isFromPu
+          ? _puActivityKeyFromOverrideKey(id)
+          : null;
       final next = Map<String, ExamOverride>.unmodifiable({
         ..._examOverrides,
+        ?puActivityKey: ExamOverride(key: puActivityKey, deleted: true),
         for (final event in _scheduleEvents)
           if (raw.isFromPu
               ? event.isFromPu &&
-                    event.id.startsWith(
-                      id.substring(0, id.lastIndexOf('-') + 1),
-                    )
+                    _puActivityKeyFromOverrideKey(event.id) == puActivityKey
               : event.id == id)
             event.remoteKey!: ExamOverride(
               key: event.remoteKey!,
