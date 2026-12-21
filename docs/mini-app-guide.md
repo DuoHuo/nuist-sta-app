@@ -108,12 +108,15 @@ const demoWebManifest = AppManifest(
   color: Color(0xFF8B5CF6),
   glyph: '网',
   url: 'https://example.com',
+  // desktopUrl: 'https://example.com/desktop', // 桌面端（Windows）需要打开不同原生页面时填写
   // requiresPortal: true, // 需要门户登录态时打开
   // useCampusVpn: true, // 网页只能在校园网内访问时打开
 );
 ```
 
-目前只支持 `url`、`label`、`requiresPortal`、`useCampusVpn`（设为 `true` 时网页经内置校园 VPN 访问网络，含第三方资源；VPN 不可用时显示错误页和「重试」，见 [架构说明 § WebView 与校园 VPN](architecture.md#webview-与校园-vpn)）、`showAppBar`（设为 `false` 时不显示顶栏）和 `backNavigatesWebHistory`（默认系统返回先回退网页历史、再退出小程序；设为 `false` 时返回直接退出小程序），没有自定义 UA、JS 注入白名单或 Native Bridge。
+目前只支持 `url`、`desktopUrl`（可选，桌面端打开对应网页版本，未填时回落到 `url`）、`label`、`requiresPortal`、`useCampusVpn`（设为 `true` 时网页经内置校园 VPN 访问网络，含第三方资源；VPN 不可用时显示错误页和「重试」，见 [架构说明 § WebView 与校园 VPN](architecture.md#webview-与校园-vpn)）、`showAppBar`（设为 `false` 时不显示顶栏）和 `backNavigatesWebHistory`（默认系统返回先回退网页历史、再退出小程序；设为 `false` 时返回直接退出小程序），没有自定义 UA、JS 注入白名单或 Native Bridge。
+
+> **红线：所有 WebView 必须按原样提供**。禁止向任何第三方或校内网页注入 CSS 或脚本以改写页面样式、排版或 DOM；桌面端需要展示不同页面形态时，只允许通过官方公开的 `desktopUrl`（如学习通桌面作业列表）切换目标地址。
 
 ## 方式四：学习页卡片
 
@@ -122,7 +125,7 @@ const demoWebManifest = AppManifest(
 - 有详情页时（如 `lib/mini_apps/score/score_manifest.dart`）用普通 `AppManifest`，不想出现在首页宫格就设 `showInHomeGrid: false`。卡片内用 `AppNavigation.push(context, '/apps/scores')` 进详情。
 - 只有卡片、没有详情页时（如 `student_info`、`academic`）用 `AppManifest.cardOnly(...)`，不用补占位页。
 
-`order` 越小越靠前，同值按 `id` 排序。卡片挂载时自行调用 Controller 的 `ensureStarted()`。
+`order` 越小越靠前，同值按 `id` 排序；`group`（`StudyCardGroup.header` / `academicSummary` / `standard`）用于声明语义分组，供桌面壳按分组组合卡片而无需硬编码模块 ID。卡片内部通过 `StudyCardDensityScope.isCompact(context)` 读取壳注入的紧凑密度，不直接判断平台或窗口状态。卡片挂载时自行调用 Controller 的 `ensureStarted()`。
 
 ### 接入刷新
 
@@ -162,4 +165,5 @@ final response = await PortalSession.instance.request(
 - [ ] 页面内跳转用 `AppNavigation.push(context, '/apps/<id>')`
 - [ ] Store 读写都有 `try/catch` 兜底
 - [ ] 取色使用 `AppPalette.of(context)`，适配深浅色模式
+- [ ] 所有 WebView 页面按原样提供，未注入 CSS 或脚本改写网页样式与 DOM
 - [ ] 解析和业务逻辑已补单元测试

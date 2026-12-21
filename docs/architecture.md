@@ -68,9 +68,13 @@ lib/
 
 普通业务对话框请传 `useRootNavigator: false`，底部弹层统一用 `showAppModalBottomSheet`（`lib/core/ui/app_bottom_sheet.dart`），这样弹层只盖住当前所属栏。应用公告、更新弹窗和全局提示条才走根导航器覆盖整个窗口。
 
-## 宽屏与返回行为
+## 宽屏、桌面端与返回行为
 
-`AppPaneLayout` 只按扣除安全区后的逻辑宽度判断，不看机型或横竖屏。宽度达到 656 dp 起左右分栏（左首页、右学习，每栏至少 320 dp，中间间距 16 dp）；折叠屏有竖向铰链且两侧都够宽时分居两侧，展开后的平面折痕不裁剪窗口。「我的」页及其详情始终占满全屏。三个分支固定在同一个 `Stack` 里，切换宽窄时只改布局和显隐，不重建路由树，滚动位置和表单输入都会保留。
+`AppPaneLayout` 将**平台形态（`desktopChrome`）**与**双栏几何（`wide`）**拆成两个正交维度：
+
+- `desktopChrome` 由桌面平台能力决定（Windows 下始终为 `true`，不随窗口缩窄回落到移动端底栏）；桌面顶栏（`DesktopToolbar`）在双栏时展示「概览 / 我的」，缩窄为单栏时平滑切换为「首页 / 学习 / 我的」，并在详情页展示显式返回按钮。
+- `wide` 按扣除安全区后的逻辑宽度决定：Android 平板与折叠屏从 `656 dp` 起左右分栏（每栏至少 `320 dp`，中间间距 `16 dp`），竖向铰链两侧够宽时分居两侧，展开后的平面折痕不裁剪窗口；桌面端从 `840 dp` 起启用 3:2 左右双栏（确保 1920 屏幕半屏 960 px 保持双栏，窄于 840 dp 时平滑收为桌面单栏），超宽窗口居中并限制在 `1440 dp` 内。
+- 「我的」与设置类窄列表页使用 `CenteredListScope`（`AppContentWidth.narrowMaxWidth = 680`）随容器宽度居中收敛；学习页按 `StudyCardGroup` 分组并通过 `StudyCardDensityScope` 向卡片注入紧凑密度，不硬编码模块 ID。「我的」页及其详情始终占满主内容区。三个分支固定在同一个 `Stack` 里，切换宽窄时只改布局和显隐，不重建路由树，滚动位置和表单输入都会保留。
 
 Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback="true"`）和 `lib/core/theme.dart`（`lib/core/navigation/app_page_transitions.dart` 的 `AppPageTransitionsBuilder`）全局开启，侧滑时当前页跟随手指缩放移动。用户可在「我的 → 设置 → 返回手势」关闭（`lib/core/predictive_back_setting.dart` 的 `AppPredictiveBack`），关闭后仅保留普通短距进出转场、不再跟手，松手按普通系统返回处理，返回拦截与顺序不变；系统层的返回桌面预览由 Manifest 决定，不受此开关影响。同一分组下的「动画速率」（`AppBackAnimationSpeed`）按 Material 3 时长令牌提供优雅 800ms（`extralong2`，默认）、均衡 600ms（`long4`）、快速 400ms（`medium4`），作用于 Android 页面（含系统入口直接打开的页面）的进入、返回与手势收尾，与开关无关。底部半屏弹层（`showAppModalBottomSheet`）统一不接入预测性返回手势，系统返回按标准路径直接收起弹层，并在内部对三指截屏、系统浮层失焦和上层遮挡导致的拖拽中断做触点取消与动画恢复保护。写页面时注意两点：
 
@@ -93,6 +97,7 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 | `icon` | `IconData?` | 否 | Material 图标，优先级最低 |
 | `entry` | `WidgetBuilder?` | 普通构造二选一 | 原生 Flutter 入口页 |
 | `url` | `String?` | 普通构造二选一 | H5 小程序地址 |
+| `desktopUrl` | `String?` | 否 | 仅对 H5 有效，桌面端（Windows）专用地址；未填时回落到 `url` |
 | `requiresPortal` | `bool` | 否 | 仅对 H5 有效（为 `true` 时 `url` 必填），默认 `false` |
 | `useCampusVpn` | `bool` | 否 | 仅对 H5 有效，网页经内置校园 VPN 访问网络，默认 `false`，见 [WebView 与校园 VPN](#webview-与校园-vpn) |
 | `showAppBar` | `bool` | 否 | 仅对 H5 有效，是否显示顶栏，默认 `true` |
@@ -100,7 +105,7 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 | `showInHomeGrid` | `bool` | 否 | 是否显示在首页宫格，普通构造默认 `true` |
 | `homeCard` | `WidgetBuilder?` | 否 | 首页宫格上方的常驻卡片 |
 | `onHomeRefresh` | `Future<void> Function()?` | 否 | 首页下拉刷新回调 |
-| `studyCard` | `StudyCardContribution?` | `cardOnly` 必填 | 学习页卡片（含 `builder`、升序 `order`、可选 `onRefresh`） |
+| `studyCard` | `StudyCardContribution?` | `cardOnly` 必填 | 学习页卡片（含 `builder`、升序 `order`、语义分组 `group`、可选 `onRefresh`） |
 | `onPortalBindingChanged` | `void Function(bool bound)?` | 否 | 门户绑定或解绑时的通知回调 |
 
 普通小程序用 `AppManifest(...)`，`entry` 和 `url` 必须恰好填一个；只有学习卡片、没有详情页的模块用 `AppManifest.cardOnly(...)`，不用补占位页。所有模块都在 `lib/mini_apps/registry.dart` 登记，`AppRegistry` 构造时会拦截重复 `id`。
@@ -236,6 +241,8 @@ WebView 不经过 Dio，要走 VPN 需由 `lib/core/network/campus_web_vpn.dart`
 - 代理设置在单条队列中串行执行；隧道重建后端口变化会自动重新下发。前台的可恢复失效（引擎退出、探活失败、网络恢复、回到前台）由协调器以遵守后台退避的方式重连；断网和解绑等主动停止不重连，页面显示错误页和「重试」。
 - 走 VPN 时页面内全部请求（含第三方资源）都经隧道发出；非校内环境下隧道失效期间保留旧代理设置，请求直接失败，不会悄悄改走直连。直连页出栈恢复下层校园页时若仍需隧道且已失效，前台自动重连，处于后台或此前主动停止时显示错误页；校园页不在栈顶时调用 `prepare()` 会报错而不是按直连加载。
 - 上层直连页位于栈顶期间，下层未销毁的 VPN 页的后台请求会临时走直连（Android 进程级代理的固有限制）。系统 WebView 不支持代理覆盖时显示错误页；iOS 尚未实现原生桥接，同样按不支持处理。
+- **Windows WebView2 隔离与单端口回环中继**：Windows 端不动态创建 `campus-<port>` 目录，而是由进程级单端口回环 SOCKS5 中继（`lib/core/network/windows_web_proxy_relay.dart` 的 `WindowsWebProxyRelay`）固定监听 `127.0.0.1:<relayPort>`，校园通道的 `campus` Profile 环境永久指向该固定端口。路由状态采用三态 `CampusWebRoute`（`Blocked` / `Direct` / `Proxy(port)`）：未就绪、VPN 断连、切网探测窗口或权限撤销时立即切为 `Blocked` 并断开存量连接，端口热切换时同样断开旧连接并切到新端口，严格 fail-closed；页面未离 `Blocked` 前由门控阻止启动 WebView2。各业务页面的 Profile、JS Bridge 源白名单、导航白名单与 DevTools 策略统一由调用方通过 `WindowsWebViewPolicy` 搭配 `WindowsWebViewPlatform.bindCampus(...)` 或 `configure(...)` 声明（核心层仅保留登出清 Cookie 所需的默认可清理 Profile 清单）。
+- **WebView 原样呈现原则**：所有 WebView（H5 小程序、公告、门户登录、PU、校园地图等）必须按原样提供，禁止向第三方或校内网页注入 CSS 或脚本改写网页样式与 DOM。
 
 ## 日志与诊断
 
