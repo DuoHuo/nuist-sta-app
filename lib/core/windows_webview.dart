@@ -4,7 +4,10 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart' as edge;
+import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_platform_interface.dart'
+    as edge;
+import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart'
+    as win;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'app_directories.dart';
@@ -47,20 +50,22 @@ class WindowsWebViewPlatform extends WebViewPlatform {
   ) => _Cookies(params);
 }
 
-final _environments = <String, Future<edge.WebViewEnvironment>>{};
-Future<edge.WebViewEnvironment> _environment(String profile, int? port) {
+final _environments = <String, Future<win.WindowsWebViewEnvironment>>{};
+Future<win.WindowsWebViewEnvironment> _environment(String profile, int? port) {
   final name = '$profile-${port ?? 'direct'}';
   return _environments.putIfAbsent(name, () async {
     try {
       final dir = await AppDirectories.applicationSupport();
-      return await edge.WebViewEnvironment.create(
-        settings: edge.WebViewEnvironmentSettings(
-          userDataFolder: '${dir.path}\\WebView2\\$name',
-          additionalBrowserArguments: port == null
-              ? null
-              : '--proxy-server=socks5://127.0.0.1:$port',
-        ),
-      ).timeout(const Duration(seconds: 20));
+      return await win.WindowsWebViewEnvironment.static()
+          .create(
+            settings: edge.WebViewEnvironmentSettings(
+              userDataFolder: '${dir.path}\\WebView2\\$name',
+              additionalBrowserArguments: port == null
+                  ? null
+                  : '--proxy-server=socks5://127.0.0.1:$port',
+            ),
+          )
+          .timeout(const Duration(seconds: 20));
     } catch (_) {
       _environments.remove(name);
       rethrow;
@@ -73,7 +78,7 @@ class _Cookies extends PlatformWebViewCookieManager {
   @override
   Future<bool> clearCookies() async {
     final env = await _environment('portal', null);
-    return edge.CookieManager.instance(webViewEnvironment: env)
+    return win.WindowsCookieManager.instance(webViewEnvironment: env)
         .deleteAllCookies();
   }
 }
@@ -127,7 +132,7 @@ class _Controller extends PlatformWebViewController {
   final request = ValueNotifier<Uri?>(null);
   final channels = <String, JavaScriptChannelParams>{};
   _Delegate? delegate;
-  edge.InAppWebViewController? browser;
+  edge.PlatformInAppWebViewController? browser;
   ValueListenable<int?>? proxy;
   bool get campus => proxy != null;
   bool scripts = false;
@@ -271,11 +276,12 @@ class _Browser extends StatefulWidget {
 
 class _BrowserState extends State<_Browser> {
   _Controller get c => widget.controller;
-  late Future<edge.WebViewEnvironment> environment = _environment(
+  late Future<win.WindowsWebViewEnvironment> environment = _environment(
     c.profile,
     widget.port,
   );
-  edge.InAppWebViewController? current;
+  edge.PlatformInAppWebViewController? current;
+  win.WindowsInAppWebViewWidget? _view;
   bool _puPageLoaded = false;
 
   // WebView2 的初始空文档是正常的。只有已打开 PU 后回到空文档才报告失败。
@@ -298,6 +304,7 @@ class _BrowserState extends State<_Browser> {
 
   @override
   void dispose() {
+    _view?.dispose();
     if (identical(c.browser, current)) c.browser = null;
     super.dispose();
   }
@@ -319,136 +326,142 @@ class _BrowserState extends State<_Browser> {
       if (!snapshot.hasData) {
         return const Center(child: CircularProgressIndicator());
       }
-      final d = c.delegate;
-      return edge.InAppWebView(
-        webViewEnvironment: snapshot.requireData,
-        initialSettings: edge.InAppWebViewSettings(
-          javaScriptEnabled: c.scripts,
-          userAgent: c.agent,
-          isInspectable: false,
-          javaScriptCanOpenWindowsAutomatically: false,
-        ),
-        initialUserScripts: UnmodifiableListView([
-          for (final name in c.channels.keys)
-            edge.UserScript(
-              source:
-                  '''if(window===window.top){window[${jsonEncode(name)}]={postMessage:function(value){window.flutter_inappwebview.callHandler(${jsonEncode(name)},String(value));}};}''',
-              injectionTime: edge.UserScriptInjectionTime.AT_DOCUMENT_START,
-            ),
-        ]),
-        onWebViewCreated: (web) async {
-          if (!mounted) return;
-          current = c.browser = web;
-          // PU 登录不需要收集网页控制台消息。Windows 插件默认订阅了
-          // Runtime 事件，即使没有注册 onConsoleMessage 也会接收消息。
-          if (c.profile == 'pu') {
-            try {
-              await web.callDevToolsProtocolMethod(
-                methodName: 'Runtime.disable',
-                parameters: const {},
-              );
-            } catch (error, stack) {
-              AppLog.logger('core.windows_web').warning(
-                'pu.console.disable_failed',
-                error: error,
-                stackTrace: stack,
-              );
-            }
-            if (!mounted) return;
-          }
-          for (final channel in c.channels.values) {
-            web.addJavaScriptHandler(
-              handlerName: channel.name,
-              callback: (args) async {
-                if (!mounted || args.length != 1 || args.first is! String) {
-                  return;
-                }
-                final uri = await web.getUrl();
-                if (mounted && uri != null && c.permits(uri)) {
-                  channel.onMessageReceived(
-                    JavaScriptMessage(message: args.first as String),
-                  );
-                }
-              },
-            );
-          }
-          await web.loadUrl(
-            urlRequest: edge.URLRequest(
-              url: edge.WebUri(c.request.value.toString()),
-            ),
-          );
-        },
-        shouldOverrideUrlLoading: (web, action) async {
-          final uri = action.request.url;
-          if (!mounted || uri == null) {
-            return edge.NavigationActionPolicy.CANCEL;
-          }
-          final decision = await d?.navigate?.call(
-            NavigationRequest(
-              url: uri.toString(),
-              isMainFrame: action.isForMainFrame,
-            ),
-          );
-          return mounted &&
-                  decision != NavigationDecision.prevent &&
-                  c.permits(uri)
-              ? edge.NavigationActionPolicy.ALLOW
-              : edge.NavigationActionPolicy.CANCEL;
-        },
-        onPermissionRequest: (_, _) async =>
-            edge.PermissionResponse(action: edge.PermissionResponseAction.DENY),
-        onLoadStart: (_, url) {
-          if (mounted && url != null && c.permits(url)) {
-            d?.started?.call(url.toString());
-          }
-        },
-        onLoadStop: (_, url) {
-          if (mounted) _checkPuDocument(url);
-          if (mounted && url != null && c.permits(url)) {
-            d?.finished?.call(url.toString());
-          }
-        },
-        onUpdateVisitedHistory: (_, url, _) {
-          if (mounted) _checkPuDocument(url);
-          if (mounted && url != null && c.permits(url)) {
-            d?.changed?.call(UrlChange(url: url.toString()));
-          }
-        },
-        onProgressChanged: (_, progress) {
-          if (mounted) d?.progress?.call(progress);
-        },
-        onReceivedError: (_, req, err) {
-          if (!mounted) return;
-          AppLog.logger('core.windows_web').warning(
-            'load.failed',
-            fields: {
-              'reason_code': err.type.toString(),
-              'stage': 'webview.load',
-            },
-          );
-          d?.error?.call(
-            WebResourceError(
-              errorCode: err.type.toNativeValue() ?? -1,
-              description: err.description,
-              url: req.url.toString(),
-              isForMainFrame: req.isForMainFrame,
-            ),
-          );
-        },
-        onReceivedHttpError: (_, req, res) {
-          if (mounted && res.statusCode != null) {
-            d?.http?.call(
-              HttpResponseError(
-                request: WebResourceRequest(uri: req.url),
-                response: WebResourceResponse(
-                  uri: req.url,
-                  statusCode: res.statusCode!,
-                ),
-              ),
-            );
-          }
-        },
+      final view = _view ??= win.WindowsInAppWebViewWidget(
+        _viewParams(snapshot.requireData),
       );
+      return view.build(context);
     },
   );
+
+  win.WindowsInAppWebViewWidgetCreationParams _viewParams(
+    win.WindowsWebViewEnvironment env,
+  ) {
+    final d = c.delegate;
+    return win.WindowsInAppWebViewWidgetCreationParams(
+      webViewEnvironment: env,
+      initialSettings: edge.InAppWebViewSettings(
+        javaScriptEnabled: c.scripts,
+        userAgent: c.agent,
+        isInspectable: false,
+        javaScriptCanOpenWindowsAutomatically: false,
+      ),
+      initialUserScripts: UnmodifiableListView([
+        for (final name in c.channels.keys)
+          edge.UserScript(
+            source:
+                '''if(window===window.top){window[${jsonEncode(name)}]={postMessage:function(value){window.flutter_inappwebview.callHandler(${jsonEncode(name)},String(value));}};}''',
+            injectionTime: edge.UserScriptInjectionTime.AT_DOCUMENT_START,
+          ),
+      ]),
+      onWebViewCreated: (web) async {
+        if (!mounted) return;
+        current = c.browser = web;
+        // PU 登录不需要收集网页控制台消息。Windows 插件默认订阅了
+        // Runtime 事件，即使没有注册 onConsoleMessage 也会接收消息。
+        if (c.profile == 'pu') {
+          try {
+            await web.callDevToolsProtocolMethod(
+              methodName: 'Runtime.disable',
+              parameters: const {},
+            );
+          } catch (error, stack) {
+            AppLog.logger('core.windows_web').warning(
+              'pu.console.disable_failed',
+              error: error,
+              stackTrace: stack,
+            );
+          }
+          if (!mounted) return;
+        }
+        for (final channel in c.channels.values) {
+          web.addJavaScriptHandler(
+            handlerName: channel.name,
+            callback: (args) async {
+              if (!mounted || args.length != 1 || args.first is! String) {
+                return;
+              }
+              final uri = await web.getUrl();
+              if (mounted && uri != null && c.permits(uri)) {
+                channel.onMessageReceived(
+                  JavaScriptMessage(message: args.first as String),
+                );
+              }
+            },
+          );
+        }
+        await web.loadUrl(
+          urlRequest: edge.URLRequest(
+            url: edge.WebUri(c.request.value.toString()),
+          ),
+        );
+      },
+      shouldOverrideUrlLoading: (web, action) async {
+        final uri = action.request.url;
+        if (!mounted || uri == null) {
+          return edge.NavigationActionPolicy.CANCEL;
+        }
+        final decision = await d?.navigate?.call(
+          NavigationRequest(
+            url: uri.toString(),
+            isMainFrame: action.isForMainFrame,
+          ),
+        );
+        return mounted &&
+                decision != NavigationDecision.prevent &&
+                c.permits(uri)
+            ? edge.NavigationActionPolicy.ALLOW
+            : edge.NavigationActionPolicy.CANCEL;
+      },
+      onPermissionRequest: (_, _) async =>
+          edge.PermissionResponse(action: edge.PermissionResponseAction.DENY),
+      onLoadStart: (_, url) {
+        if (mounted && url != null && c.permits(url)) {
+          d?.started?.call(url.toString());
+        }
+      },
+      onLoadStop: (_, url) {
+        if (mounted) _checkPuDocument(url);
+        if (mounted && url != null && c.permits(url)) {
+          d?.finished?.call(url.toString());
+        }
+      },
+      onUpdateVisitedHistory: (_, url, _) {
+        if (mounted) _checkPuDocument(url);
+        if (mounted && url != null && c.permits(url)) {
+          d?.changed?.call(UrlChange(url: url.toString()));
+        }
+      },
+      onProgressChanged: (_, progress) {
+        if (mounted) d?.progress?.call(progress);
+      },
+      onReceivedError: (_, req, err) {
+        if (!mounted) return;
+        AppLog.logger('core.windows_web').warning(
+          'load.failed',
+          fields: {'reason_code': err.type.toString(), 'stage': 'webview.load'},
+        );
+        d?.error?.call(
+          WebResourceError(
+            errorCode: err.type.toNativeValue() ?? -1,
+            description: err.description,
+            url: req.url.toString(),
+            isForMainFrame: req.isForMainFrame,
+          ),
+        );
+      },
+      onReceivedHttpError: (_, req, res) {
+        if (mounted && res.statusCode != null) {
+          d?.http?.call(
+            HttpResponseError(
+              request: WebResourceRequest(uri: req.url),
+              response: WebResourceResponse(
+                uri: req.url,
+                statusCode: res.statusCode!,
+              ),
+            ),
+          );
+        }
+      },
+    );
+  }
 }
