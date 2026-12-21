@@ -183,7 +183,7 @@ class AppNavigationController extends ChangeNotifier {
   }
 
   /// 更新布局，返回窄屏需要显示的分支；只变矩形，不替换导航器。
-  int updateLayout({required bool wide, bool desktop = false}) {
+  int updateLayout({required bool wide, bool desktopChrome = false}) {
     var index = _activeIndex;
     if (_gestureNavigator != null) {
       final target = branchNavigatorKeys.indexWhere(
@@ -214,9 +214,9 @@ class AppNavigationController extends ChangeNotifier {
     }
     if (wide) _returnHomeAfterDetail = false;
     _wide = wide;
-    // 桌面详情独占内容区，两个分支都已有详情时先展示最近操作的一栏。
+    // 桌面双栏下详情独占内容区，两个分支都已有详情时先展示最近操作的一栏。
     // 不重建导航器，也不丢弃另一栏内的编辑状态。
-    if (desktop && index != 2) {
+    if (desktopChrome && wide && index != 2) {
       final detail = [index, 1 - index].where(hasVisibleDetails).firstOrNull;
       if (detail != null) {
         _setVisible([detail]);
@@ -408,7 +408,7 @@ class AppNavigationScope extends InheritedWidget {
     required this.branch,
     required this.visible,
     required this.wide,
-    this.desktop = false,
+    this.desktopChrome = false,
     required super.child,
   });
 
@@ -416,11 +416,22 @@ class AppNavigationScope extends InheritedWidget {
   final int branch;
   final bool visible;
   final bool wide;
-  final bool desktop;
 
-  /// 使用整个窗口的布局判断，避免把双栏中的窄面板误判为手机。
-  static bool desktopOf(BuildContext context) =>
-      maybeOf(context)?.desktop ?? false;
+  /// 是否处于桌面交互形态（顶栏、无底栏、桌面交互控件），不随窗口缩放翻转。
+  final bool desktopChrome;
+
+  /// 兼容别名：等价于 [desktopChrome]。
+  bool get desktop => desktopChrome;
+
+  /// 查询当前是否处于桌面交互形态。
+  static bool desktopChromeOf(BuildContext context) =>
+      maybeOf(context)?.desktopChrome ?? false;
+
+  /// 查询当前窗口是否处于双栏几何布局。
+  static bool wideOf(BuildContext context) => maybeOf(context)?.wide ?? false;
+
+  /// 兼容别名：等价于 [desktopChromeOf]。
+  static bool desktopOf(BuildContext context) => desktopChromeOf(context);
 
   /// 订阅面板可见性。
   static AppNavigationScope? maybeOf(BuildContext context) =>
@@ -436,7 +447,7 @@ class AppNavigationScope extends InheritedWidget {
       branch != oldWidget.branch ||
       visible != oldWidget.visible ||
       wide != oldWidget.wide ||
-      desktop != oldWidget.desktop;
+      desktopChrome != oldWidget.desktopChrome;
 }
 
 /// 保留查询参数、extra 和泛型返回结果的面板导航入口。

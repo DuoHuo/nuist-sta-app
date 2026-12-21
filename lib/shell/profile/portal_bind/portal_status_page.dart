@@ -8,6 +8,7 @@ import '../../../core/auth/passkey_store.dart';
 import '../../../core/auth/portal_exceptions.dart';
 import '../../../core/auth/portal_session.dart';
 import '../../../core/colors.dart';
+import '../../../core/layout/centered_content.dart';
 import '../../../core/logging/app_log.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import '../../../mini_apps/student_info/student_info_models.dart';
@@ -247,31 +248,33 @@ class _PortalStatusPageState extends State<PortalStatusPage> {
               valueListenable: PortalSession.instance.credentialError,
               builder: (context, credentialError, _) {
                 final bundle = _bundle;
-                return ListView(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    24 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  children: [
-                    _StatusHeader(
-                      bundle: bundle,
-                      // 没绑定就谈不上失效，避免解绑后还挂着红色横幅。
-                      revoked: bundle != null && credentialError != null,
-                      revokedMessage: credentialError?.message,
+                return CenteredListScope(
+                  builder: (context, side) => ListView(
+                    padding: EdgeInsets.fromLTRB(
+                      side,
+                      12,
+                      side,
+                      24 + MediaQuery.paddingOf(context).bottom,
                     ),
-                    if (bundle != null) ...[
+                    children: [
+                      _StatusHeader(
+                        bundle: bundle,
+                        // 没绑定就谈不上失效，避免解绑后还挂着红色横幅。
+                        revoked: bundle != null && credentialError != null,
+                        revokedMessage: credentialError?.message,
+                      ),
+                      if (bundle != null) ...[
+                        const SizedBox(height: 12),
+                        _InfoCard(bundle: bundle, user: _user),
+                      ],
                       const SizedBox(height: 12),
-                      _InfoCard(bundle: bundle, user: _user),
+                      _actions(bundle),
+                      if (kDebugMode) ...[
+                        const SizedBox(height: 12),
+                        _debugSection(bundle),
+                      ],
                     ],
-                    const SizedBox(height: 12),
-                    _actions(bundle),
-                    if (kDebugMode) ...[
-                      const SizedBox(height: 12),
-                      _debugSection(bundle),
-                    ],
-                  ],
+                  ),
                 );
               },
             ),

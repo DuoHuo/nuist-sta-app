@@ -18,13 +18,17 @@ import 'announcement/announcement_controller.dart';
 import 'announcement/announcement_overlay.dart';
 import 'update/update_controller.dart';
 
-/// Windows 桌面共用导航和概览工具栏。详情返回仍交给原分支导航器。
+/// Windows 桌面共用导航和概览工具栏。
+///
+/// 无论窗口宽窄都保持桌面顶栏形态：双栏时展示「概览 / 我的」，窄单栏时平滑切换为
+/// 「首页 / 学习 / 我的」，进入详情页时提供显式返回按钮。
 class DesktopToolbar extends StatefulWidget {
   const DesktopToolbar({
     super.key,
     required this.registry,
     required this.navigation,
     required this.current,
+    required this.wide,
     required this.overview,
     required this.updates,
     this.announcements,
@@ -33,6 +37,7 @@ class DesktopToolbar extends StatefulWidget {
   final AppRegistry registry;
   final AppNavigationController navigation;
   final int current;
+  final bool wide;
   final bool overview;
   final UpdateController updates;
   final AnnouncementController? announcements;
@@ -56,17 +61,27 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
     setState(() => _refreshing = true);
     try {
       final apps = widget.registry.apps;
+      final includeHome = widget.overview || widget.current == 0;
+      final includeStudy = widget.overview || widget.current == 1;
       final batch = await SilentRefresh.runAll(
         'shell.desktop',
         {
-          'weather': () => WeatherController.instance.refresh(force: true),
-          for (final app in apps) 'home.${app.id}': ?app.onHomeRefresh,
-          for (final app in apps) 'study.${app.id}': ?app.studyCard?.onRefresh,
+          if (includeHome)
+            'weather': () => WeatherController.instance.refresh(force: true),
+          if (includeHome)
+            for (final app in apps)
+              'home.${app.id}':
+                  ?(app.effectiveHomeCard?.onRefresh ?? app.onHomeRefresh),
+          if (includeStudy)
+            for (final app in apps)
+              'study.${app.id}': ?app.studyCard?.onRefresh,
         },
         labels: {
-          'weather': '天气',
-          for (final app in apps) 'home.${app.id}': app.label,
-          for (final app in apps) 'study.${app.id}': app.label,
+          if (includeHome) 'weather': '天气',
+          if (includeHome)
+            for (final app in apps) 'home.${app.id}': app.label,
+          if (includeStudy)
+            for (final app in apps) 'study.${app.id}': app.label,
         },
       );
       if (mounted) {
@@ -79,7 +94,9 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
 
   Widget _tab(int index, String label) {
     final palette = AppPalette.of(context);
-    final selected = (widget.current == 2 ? 2 : 0) == index;
+    final selected = widget.wide
+        ? (widget.current == 2 ? 2 : 0) == index
+        : widget.current == index;
     return Semantics(
       selected: selected,
       child: TextButton(
@@ -88,6 +105,12 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
           backgroundColor: selected
               ? palette.accent.withValues(alpha: 0.1)
               : null,
+          padding: EdgeInsets.symmetric(
+            horizontal: widget.wide ? 12 : 10,
+            vertical: 8,
+          ),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
         onPressed: () {
@@ -107,6 +130,8 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
     final p = AppPalette.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final navHeight = DesktopToolbar.heightOf(context, overview: false);
+    final hasDetail = widget.navigation.hasDetails(widget.current);
+    final showRefresh = widget.overview || (!hasDetail && widget.current != 2);
     return Column(
       children: [
         Container(
@@ -120,61 +145,108 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
             constraints: const BoxConstraints(
               maxWidth: AppPaneLayout.desktopMaxWidth,
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.asset(
-                      'assets/images/app_icon.png',
-                      width: 32,
-                      height: 32,
-                      cacheWidth: 96,
-                    ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final textScale =
+                    (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+                      1.0,
+                      double.infinity,
+                    );
+                final compactNav = constraints.maxWidth < 560 * textScale;
+                final hideLogo = constraints.maxWidth < 400 * textScale;
+                return Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: widget.wide ? 24 : 12,
                   ),
-                  const SizedBox(width: 10),
-                  Text(
-                    kAppName,
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                      color: p.titleText,
-                    ),
+                  child: Row(
+                    children: [
+                      if (hasDetail) ...[
+                        IconButton(
+                          key: const Key('desktop_toolbar_back'),
+                          tooltip: '返回',
+                          onPressed: () =>
+                              unawaited(widget.navigation.handleBack()),
+                          icon: const Icon(Icons.arrow_back_rounded),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      if (!hideLogo)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: Image.asset(
+                            'assets/images/app_icon.png',
+                            width: 32,
+                            height: 32,
+                            cacheWidth: 96,
+                          ),
+                        ),
+                      if (!compactNav) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          kAppName,
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            color: p.titleText,
+                          ),
+                        ),
+                      ],
+                      SizedBox(width: widget.wide ? 28 : (hideLogo ? 4 : 10)),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (widget.wide) ...[
+                                _tab(0, '概览'),
+                                const SizedBox(width: 6),
+                                _tab(2, '我的'),
+                              ] else ...[
+                                _tab(0, '首页'),
+                                const SizedBox(width: 4),
+                                _tab(1, '学习'),
+                                const SizedBox(width: 4),
+                                _tab(2, '我的'),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (showRefresh)
+                        IconButton(
+                          key: const Key('desktop_toolbar_refresh'),
+                          tooltip: widget.overview ? '刷新概览' : '刷新',
+                          onPressed: _refreshing ? null : _refresh,
+                          icon: _refreshing
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded),
+                        ),
+                      IconButton(
+                        tooltip: dark ? '切换浅色' : '切换深色',
+                        onPressed: () => AppThemeMode.instance.set(
+                          dark ? ThemeMode.light : ThemeMode.dark,
+                        ),
+                        icon: Icon(
+                          dark
+                              ? Icons.light_mode_outlined
+                              : Icons.dark_mode_outlined,
+                          size: 21,
+                        ),
+                      ),
+                      AnnouncementBell(
+                        controller: widget.announcements,
+                        updates: widget.updates,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 28),
-                  _tab(0, '概览'),
-                  const SizedBox(width: 6),
-                  _tab(2, '我的'),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: '刷新概览',
-                    onPressed: _refreshing ? null : _refresh,
-                    icon: _refreshing
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.refresh_rounded),
-                  ),
-                  IconButton(
-                    tooltip: dark ? '切换浅色' : '切换深色',
-                    onPressed: () => AppThemeMode.instance.set(
-                      dark ? ThemeMode.light : ThemeMode.dark,
-                    ),
-                    icon: Icon(
-                      dark
-                          ? Icons.light_mode_outlined
-                          : Icons.dark_mode_outlined,
-                      size: 21,
-                    ),
-                  ),
-                  AnnouncementBell(
-                    controller: widget.announcements,
-                    updates: widget.updates,
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ),

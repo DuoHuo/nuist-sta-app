@@ -3,14 +3,18 @@ import 'dart:ui' show DisplayFeature, DisplayFeatureState, DisplayFeatureType;
 
 import 'package:flutter/material.dart';
 
-/// 根据窗口安全区域和铰链计算面板矩形，不依赖设备型号或横竖屏。
+/// 根据窗口安全区域、铰链与平台交互形态计算面板矩形。
+///
+/// 两个正交维度独立计算：
+/// - [desktopChrome]：平台/交互形态（顶栏、无底栏、弹窗详情、鼠标翻周按钮），不随窗口缩放翻转；
+/// - [wide]：窗口双栏几何断点（桌面端 840dp 起双栏，支持 1920 半屏 960px；移动端/平板 656dp 起双栏）。
 class AppPaneLayout {
   const AppPaneLayout({
     required this.region,
     required this.windowRegion,
     this.home,
     this.study,
-    this.desktop = false,
+    this.desktopChrome = false,
     this.separatedByHinge = false,
   });
 
@@ -18,7 +22,9 @@ class AppPaneLayout {
   static const minPaneWidth = 320.0;
   static const gutter = 16.0;
   static const wideMinWidth = minPaneWidth * 2 + gutter;
-  static const desktopMinWidth = 1000.0;
+
+  /// 桌面端双栏几何断点：保证 1920 半屏（960dp）仍为双栏，缩窄后平滑切单栏但保留桌面顶栏。
+  static const desktopTwoPaneMinWidth = 840.0;
   static const desktopMaxWidth = 1440.0;
 
   final Rect region;
@@ -28,7 +34,12 @@ class AppPaneLayout {
   final Rect? home;
   final Rect? study;
   final bool separatedByHinge;
-  final bool desktop;
+
+  /// 是否使用桌面交互形态（顶栏、无底栏、桌面控件）。
+  final bool desktopChrome;
+
+  /// 兼容别名：等价于 [desktopChrome]。
+  bool get desktop => desktopChrome;
 
   bool get wide => home != null && study != null;
 
@@ -133,6 +144,7 @@ class AppPaneLayout {
       return AppPaneLayout(
         region: region,
         windowRegion: windowRegion,
+        desktopChrome: enableDesktop,
         separatedByHinge: true,
         home: Rect.fromLTRB(
           region.left,
@@ -148,15 +160,8 @@ class AppPaneLayout {
         ),
       );
     }
-    if (region.width < wideMinWidth) {
-      return AppPaneLayout(region: region, windowRegion: windowRegion);
-    }
-    final desktop =
-        enableDesktop &&
-        region.width >= desktopMinWidth &&
-        region.height >= 360 &&
-        region == windowRegion;
-    if (desktop) {
+    final desktopChrome = enableDesktop;
+    if (desktopChrome) {
       final inset = math.max(0.0, (region.width - desktopMaxWidth) / 2);
       region = Rect.fromLTRB(
         region.left + inset,
@@ -165,10 +170,20 @@ class AppPaneLayout {
         region.bottom,
       );
     }
+    final twoPaneThreshold = desktopChrome
+        ? desktopTwoPaneMinWidth
+        : wideMinWidth;
+    if (region.width < twoPaneThreshold) {
+      return AppPaneLayout(
+        region: region,
+        windowRegion: windowRegion,
+        desktopChrome: desktopChrome,
+      );
+    }
     final available = region.width - gutter;
-    final width = available * (desktop ? 0.6 : 0.5);
+    final width = available * (desktopChrome ? 0.6 : 0.5);
     return AppPaneLayout(
-      desktop: desktop,
+      desktopChrome: desktopChrome,
       region: region,
       windowRegion: windowRegion,
       home: Rect.fromLTWH(region.left, region.top, width, region.height),
@@ -183,13 +198,15 @@ class AppPaneLayout {
 
   /// 将窗口级安全区、键盘、显示特征与屏幕圆角换算成面板局部坐标。
   static MediaQueryData mediaForRect(MediaQueryData media, Rect rect) {
+    final safeWidth = math.max(0.0, rect.width);
+    final safeHeight = math.max(0.0, rect.height);
     EdgeInsets crop(EdgeInsets insets) => EdgeInsets.fromLTRB(
-      (insets.left - rect.left).clamp(0.0, rect.width),
-      (insets.top - rect.top).clamp(0.0, rect.height),
-      (rect.right - (media.size.width - insets.right)).clamp(0.0, rect.width),
+      (insets.left - rect.left).clamp(0.0, safeWidth),
+      (insets.top - rect.top).clamp(0.0, safeHeight),
+      (rect.right - (media.size.width - insets.right)).clamp(0.0, safeWidth),
       (rect.bottom - (media.size.height - insets.bottom)).clamp(
         0.0,
-        rect.height,
+        safeHeight,
       ),
     );
     final coversWindow =
@@ -198,7 +215,7 @@ class AppPaneLayout {
         rect.right >= media.size.width &&
         rect.bottom >= media.size.height;
     final cropped = media.copyWith(
-      size: rect.size,
+      size: Size(safeWidth, safeHeight),
       padding: crop(media.padding),
       viewPadding: crop(media.viewPadding),
       viewInsets: crop(media.viewInsets),

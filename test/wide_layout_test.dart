@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/layout/app_pane_layout.dart';
 
 void main() {
-  test('桌面布局按安全宽度启用，超宽窗口居中并为右栏留足空间', () {
+  test('桌面壳形态与双栏断点正交：840dp 起双栏（含 960px 半屏），窄窗仍保留桌面顶栏', () {
     AppPaneLayout layout(double width, {bool desktop = true}) =>
         AppPaneLayout.resolveGeometry(
           size: Size(width, 800),
@@ -13,16 +13,33 @@ void main() {
           displayFeatures: const [],
           enableDesktop: desktop,
         );
-    expect(layout(1019).desktop, isFalse);
-    expect(layout(1020, desktop: false).desktop, isFalse);
-    final normal = layout(1020);
-    expect(normal.desktop, isTrue);
-    expect(normal.home!.width / normal.study!.width, closeTo(1.5, 0.001));
-    expect(
-      normal.study!.width,
-      greaterThanOrEqualTo(AppPaneLayout.minPaneWidth),
-    );
+    // 扣除左右各 10dp 安全区后，859 -> 839 < 840：仍保持 desktopChrome，但退为单栏。
+    final narrowDesktop = layout(859);
+    expect(narrowDesktop.desktopChrome, isTrue);
+    expect(narrowDesktop.wide, isFalse);
+    expect(narrowDesktop.home, isNull);
+    expect(narrowDesktop.study, isNull);
+
+    // 非桌面平台不启用 desktopChrome，走移动端 656dp 双栏断点。
+    final tablet = layout(1020, desktop: false);
+    expect(tablet.desktopChrome, isFalse);
+    expect(tablet.wide, isTrue);
+
+    // 860 -> 840dp 起启用桌面双栏；1920 半屏（960px）保持双栏。
+    for (final width in [860.0, 960.0, 1020.0]) {
+      final normal = layout(width);
+      expect(normal.desktopChrome, isTrue);
+      expect(normal.wide, isTrue);
+      expect(normal.home!.width / normal.study!.width, closeTo(1.5, 0.001));
+      expect(
+        normal.study!.width,
+        greaterThanOrEqualTo(AppPaneLayout.minPaneWidth),
+      );
+    }
+
     final large = layout(2200);
+    expect(large.desktopChrome, isTrue);
+    expect(large.wide, isTrue);
     expect(large.region.center, large.windowRegion.center);
     expect(large.region.width, AppPaneLayout.desktopMaxWidth);
     expect(large.study!.right, closeTo(large.region.right, 0.001));

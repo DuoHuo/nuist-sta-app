@@ -125,22 +125,22 @@ class _RootPageState extends State<RootPage> {
               displayFeatures: MediaQuery.displayFeaturesOf(context),
             );
             final navigation = widget.navigation;
-            final desktop = layout.desktop;
+            final desktopChrome = layout.desktopChrome;
             final current = navigation.updateLayout(
               wide: layout.wide,
-              desktop: desktop,
+              desktopChrome: desktopChrome,
             );
             final combined =
                 layout.wide &&
                 navigation.isVisible(0) &&
                 navigation.isVisible(1);
-            final toolbarHeight = desktop
+            final toolbarHeight = desktopChrome
                 ? DesktopToolbar.heightOf(context, overview: combined)
                 : 0.0;
             final selectedBranch = layout.wide
                 ? (current == 2 ? 2 : 0)
                 : current;
-            final region = desktop || combined
+            final region = desktopChrome || combined
                 ? layout.region
                 : current == 2
                 ? layout.windowRegion
@@ -156,10 +156,13 @@ class _RootPageState extends State<RootPage> {
                 current: region,
             };
             // 面板背景延伸到系统栏下方，内容避让交给面板内的系统内边距。
-            Rect paneRect(Rect rect) => desktop
+            final effectiveToolbarHeight = desktopChrome
+                ? math.min(toolbarHeight, layout.windowRegion.height)
+                : 0.0;
+            Rect paneRect(Rect rect) => desktopChrome
                 ? Rect.fromLTRB(
                     rect.left,
-                    rect.top + toolbarHeight,
+                    math.min(rect.bottom, rect.top + effectiveToolbarHeight),
                     rect.right,
                     rect.bottom,
                   )
@@ -230,7 +233,7 @@ class _RootPageState extends State<RootPage> {
               backgroundColor: palette.pageBg,
               body: Stack(
                 children: [
-                  if (!desktop)
+                  if (!desktopChrome)
                     Positioned(
                       left: 0,
                       right: 0,
@@ -242,35 +245,44 @@ class _RootPageState extends State<RootPage> {
                     _pane(
                       index,
                       rects[index] ??
-                          (desktop
+                          (desktopChrome
                               ? singleRect
                               : _lastRects[index] ?? singleRect),
                       size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
-                      desktop: desktop,
+                      desktopChrome: desktopChrome,
                       barSpec: barSpecFor(
                         index,
                         rects[index] ?? _lastRects[index] ?? singleRect,
                         visible: rects.containsKey(index),
                       ),
                     ),
-                  if (desktop)
+                  if (desktopChrome)
                     Positioned(
                       left: layout.windowRegion.left,
                       top: layout.windowRegion.top,
                       right: size.width - layout.windowRegion.right,
-                      height: toolbarHeight,
-                      child: DesktopToolbar(
-                        registry: widget.registry,
-                        navigation: navigation,
-                        current: current,
-                        overview: combined,
-                        updates: widget.updates ?? UpdateController.instance,
-                        announcements: widget.announcements,
+                      height: effectiveToolbarHeight,
+                      child: ClipRect(
+                        child: OverflowBox(
+                          alignment: Alignment.topCenter,
+                          minHeight: toolbarHeight,
+                          maxHeight: toolbarHeight,
+                          child: DesktopToolbar(
+                            registry: widget.registry,
+                            navigation: navigation,
+                            current: current,
+                            wide: layout.wide,
+                            overview: combined,
+                            updates:
+                                widget.updates ?? UpdateController.instance,
+                            announcements: widget.announcements,
+                          ),
+                        ),
                       ),
                     ),
-                  if (!desktop &&
+                  if (!desktopChrome &&
                       combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
                               ?.canPop() ??
@@ -292,7 +304,7 @@ class _RootPageState extends State<RootPage> {
               ),
               // 全局提示只避让仍有底栏可见的面板，详情退场期间沿用详情布局。
               bottomNavigationBar:
-                  !desktop &&
+                  !desktopChrome &&
                       safeRects.keys.any(
                         (index) => !navigation.hasVisibleDetails(index),
                       )
@@ -314,7 +326,7 @@ class _RootPageState extends State<RootPage> {
     Size windowSize, {
     required bool visible,
     required bool wide,
-    required bool desktop,
+    required bool desktopChrome,
     required _BranchBarSpec barSpec,
   }) => Positioned.fromRect(
     key: ValueKey('app-pane-$index'),
@@ -324,7 +336,7 @@ class _RootPageState extends State<RootPage> {
       branch: index,
       visible: visible,
       wide: wide,
-      desktop: desktop,
+      desktopChrome: desktopChrome,
       child: Offstage(
         offstage: !visible,
         child: TickerMode(
@@ -407,7 +419,7 @@ class AppBranchRootPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     resizeToAvoidBottomInset: false,
     body: child,
-    bottomNavigationBar: AppNavigationScope.desktopOf(context)
+    bottomNavigationBar: AppNavigationScope.desktopChromeOf(context)
         ? null
         : const _BranchBottomBar(),
   );
