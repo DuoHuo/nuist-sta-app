@@ -17,6 +17,7 @@ const laborScoreManifest = AppManifest(
   studyCard: StudyCardContribution(
     builder: _studyCard,
     order: 50,
+    group: StudyCardGroup.academicSummary,
     onRefresh: _studyRefresh,
   ),
 );

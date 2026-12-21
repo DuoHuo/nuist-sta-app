@@ -17,6 +17,7 @@ const scoreManifest = AppManifest(
   studyCard: StudyCardContribution(
     builder: _studyCard,
     order: 30,
+    group: StudyCardGroup.academicSummary,
     onRefresh: _studyRefresh,
   ),
 );

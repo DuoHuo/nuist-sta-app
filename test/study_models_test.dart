@@ -429,6 +429,63 @@ void main() {
       expect(_card('vpn-card').useCampusVpn, isFalse);
     });
 
+    test('desktopUrl 仅允许 H5 声明，resolveUrl 按平台回落；学习通桌面地址指向全部作业页', () {
+      expect(
+        () => AppManifest(
+          id: 'native-desktop-url',
+          label: '原生桌面链接',
+          color: Colors.blue,
+          entry: _entry,
+          desktopUrl: 'https://example.com/desktop',
+        ),
+        throwsAssertionError,
+      );
+      const webWithDesktop = AppManifest(
+        id: 'web-desktop',
+        label: '桌面链接',
+        color: Colors.blue,
+        url: 'https://example.com/mobile',
+        desktopUrl: 'https://example.com/desktop',
+      );
+      expect(
+        webWithDesktop.resolveUrl(desktop: false),
+        'https://example.com/mobile',
+      );
+      expect(
+        webWithDesktop.resolveUrl(desktop: true),
+        'https://example.com/desktop',
+      );
+
+      const webDefault = AppManifest(
+        id: 'web-default',
+        label: '默认链接',
+        color: Colors.blue,
+        url: 'https://example.com/mobile',
+      );
+      expect(
+        webDefault.resolveUrl(desktop: true),
+        'https://example.com/mobile',
+      );
+
+      final chaoxing = appRegistry.byId['chaoxing-work']!;
+      expect(
+        chaoxing.resolveUrl(desktop: true),
+        'https://mooc1-api.chaoxing.com/mooc-ans/mooc2/work/all-task',
+      );
+    });
+
+    test('学习卡片通过 StudyCardGroup 声明语义分组，不依赖硬编码模块 ID', () {
+      final groups = {
+        for (final app in appRegistry.studyApps) app.id: app.studyCard!.group,
+      };
+      expect(groups['student-info'], StudyCardGroup.header);
+      expect(groups['academic'], StudyCardGroup.academicSummary);
+      expect(groups['scores'], StudyCardGroup.academicSummary);
+      expect(groups['innovation-credit'], StudyCardGroup.academicSummary);
+      expect(groups['labor-score'], StudyCardGroup.academicSummary);
+      expect(groups['pu'], StudyCardGroup.standard);
+    });
+
     test('纯卡片不进入宫格或路由，隐藏的详情仍可通过路由访问', () {
       final card = _card('semester');
       final registry = AppRegistry([

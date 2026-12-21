@@ -17,6 +17,7 @@ const innovationCreditManifest = AppManifest(
   studyCard: StudyCardContribution(
     builder: _studyCard,
     order: 40,
+    group: StudyCardGroup.academicSummary,
     onRefresh: _studyRefresh,
   ),
 );

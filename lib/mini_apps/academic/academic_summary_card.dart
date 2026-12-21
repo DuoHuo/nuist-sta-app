@@ -2,10 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
+import '../../core/layout/study_card_density.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import 'academic_controller.dart';
 import 'academic_models.dart';
 
@@ -46,7 +47,7 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final desktop = AppNavigationScope.desktopOf(context);
+    final compact = StudyCardDensityScope.isCompact(context);
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
@@ -68,7 +69,7 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
             onTap: () => refreshWithFeedback(context, c.refresh),
             isError: !c.loading && error != null,
           );
-        } else if (desktop && !_expanded) {
+        } else if (compact && !_expanded) {
           body = Padding(
             padding: const EdgeInsets.only(top: 12),
             child: AdaptiveCardGrid(
@@ -96,7 +97,7 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
             children: [
               Row(
                 children: [
-                  if (!desktop) ...[
+                  if (!compact) ...[
                     Icon(Icons.school, size: 18, color: palette.accent),
                     const SizedBox(width: 4),
                   ],
@@ -109,7 +110,7 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
                     ),
                   ),
                   const Spacer(),
-                  if (desktop && c.portalBound && summary != null)
+                  if (compact && c.portalBound && summary != null)
                     TextButton(
                       onPressed: () => setState(() => _expanded = !_expanded),
                       child: Text(_expanded ? '收起' : '全部指标'),
