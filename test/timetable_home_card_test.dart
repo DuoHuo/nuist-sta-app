@@ -163,7 +163,10 @@ void main() {
     await tester.tap(find.byTooltip('上一周'));
     await tester.pumpAndSettle();
     expect(_c.viewingWeek, _week);
-    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
+    expect(
+      find.byKey(const Key('desktop_toolbar_back')).hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('次日课程'), findsOneWidget);

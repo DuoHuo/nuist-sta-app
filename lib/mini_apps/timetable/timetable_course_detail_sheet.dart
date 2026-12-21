@@ -25,7 +25,7 @@ Future<void> showCourseDetailSheet(
 }) {
   // 叠加选色/备注入口时键盘每帧更新弹层约束，复用详情避免重建底层文字。
   final detail = CourseDetailSheet(cell: cell, controller: controller);
-  if (AppNavigationScope.readOf(context)?.desktop == true) {
+  if (AppNavigationScope.readOf(context)?.desktopChrome == true) {
     return showTimetableDetailDialog(context, detail);
   }
   return showAppModalBottomSheet<void>(
@@ -129,13 +129,16 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
         overrideInfo != null ||
         courseModified;
 
+    final isDialog = ModalRoute.of(context) is DialogRoute;
     return ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.86,
       ),
       child: Material(
         color: colors.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: isDialog
+            ? BorderRadius.zero
+            : const BorderRadius.vertical(top: Radius.circular(24)),
         clipBehavior: Clip.antiAlias,
         // 叠加的选色面板唤起键盘时，详情保持原高度，不随底部内边距归零而重排。
         child: SafeArea(

@@ -1006,7 +1006,7 @@ class _TopBar extends StatelessWidget {
         padding: const EdgeInsets.only(left: 8, right: 4),
         child: Row(
           children: [
-            if (AppNavigationScope.desktopOf(context))
+            if (AppNavigationScope.desktopChromeOf(context))
               BackButton(color: titleColor),
             Expanded(
               child: Column(
@@ -1142,7 +1142,8 @@ class _TopBar extends StatelessWidget {
                 ],
               ),
             ),
-            if (AppNavigationScope.desktopOf(context)) ...[
+            if (AppNavigationScope.desktopChromeOf(context) &&
+                MediaQuery.sizeOf(context).width >= 520) ...[
               IconButton(
                 tooltip: '上一周',
                 onPressed: week > 1 ? () => onSelectWeek(week - 1) : null,
