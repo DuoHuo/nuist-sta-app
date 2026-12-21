@@ -2169,17 +2169,18 @@ class _ShuttleTopologyPainter extends CustomPainter {
           item.kineticP * (1.0 - item.inStationP.clamp(0.0, 1.0));
       if (effectiveK <= 0.04) continue;
       final ringColor = mtrPalette.ringColorFor(item.shuttle.direction);
+      final wakeCoreColor = Color.lerp(ringColor, Colors.white, 0.50)!;
       final segCount = pts.length - 1;
       for (var i = 0; i < segCount; i++) {
         final frac = i / segCount;
-        final fade = math.pow(1.0 - frac, 1.75).toDouble() * effectiveK * pulse;
+        final fade = math.pow(1.0 - frac, 1.85).toDouble() * effectiveK * pulse;
         if (fade <= 0.01) continue;
-        final width = 4.8 + (1.1 - 4.8) * frac;
+        final width = 4.0 + (0.9 - 4.0) * frac;
         canvas.drawLine(
           pts[i],
           pts[i + 1],
           Paint()
-            ..color = ringColor.withValues(alpha: (0.34 * fade).clamp(0.0, 1.0))
+            ..color = ringColor.withValues(alpha: (0.28 * fade).clamp(0.0, 1.0))
             ..strokeWidth = width
             ..strokeCap = StrokeCap.round,
         );
@@ -2187,10 +2188,10 @@ class _ShuttleTopologyPainter extends CustomPainter {
           pts[i],
           pts[i + 1],
           Paint()
-            ..color = Colors.white.withValues(
-              alpha: (0.50 * fade).clamp(0.0, 1.0),
+            ..color = wakeCoreColor.withValues(
+              alpha: (0.18 * fade).clamp(0.0, 1.0),
             )
-            ..strokeWidth = math.max(0.6, width * 0.34)
+            ..strokeWidth = math.max(0.5, width * 0.28)
             ..strokeCap = StrokeCap.round,
         );
       }
@@ -2291,7 +2292,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
     );
 
     // 4. 4 段对角高光釉边（顺行驶方向轻柔扫光，内收于 outerR 内不侵占扣缝）
-    final sweepFreq = 2.0 + (3.6 - 2.0) * k;
+    final sweepFreq = 2.0 + (3.2 - 2.0) * k;
     final sweepA =
         item.headingAngle -
         0.8 +
@@ -2299,16 +2300,16 @@ class _ShuttleTopologyPainter extends CustomPainter {
     final gradR = outerR + halfSpan;
     final lx = math.cos(sweepA) * gradR;
     final ly = math.sin(sweepA) * outerR;
-    final hiAlpha = 0.76 + ((isDark ? 0.80 : 0.60) - 0.76) * p;
+    final hiAlpha = 0.56 + ((isDark ? 0.62 : 0.48) - 0.56) * p;
     final lipShader = LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: [
-        Colors.white.withValues(alpha: 0.14 * hiAlpha),
+        Colors.white.withValues(alpha: 0.10 * hiAlpha),
         Colors.white.withValues(alpha: hiAlpha),
-        Colors.white.withValues(alpha: 0.04),
-        const Color(0xFF0F172A).withValues(alpha: 0.16),
-        Colors.white.withValues(alpha: 0.32 * hiAlpha),
+        Colors.white.withValues(alpha: 0.03),
+        const Color(0xFF0F172A).withValues(alpha: 0.14),
+        Colors.white.withValues(alpha: 0.24 * hiAlpha),
       ],
       stops: const [0.0, 0.28, 0.55, 0.84, 1.0],
     ).createShader(Rect.fromPoints(Offset(-lx, -ly), Offset(lx, ly)));
@@ -2317,16 +2318,17 @@ class _ShuttleTopologyPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..shader = lipShader
-        ..strokeWidth = 0.78,
+        ..strokeWidth = 0.72,
     );
 
-    // 5. 行驶态前缘航向迎光月牙弧与车头微流光点（严控 outerR 内，明确指示行进方向与活力）
+    // 5. 行驶态前缘柔光釉弧（与车环本色融合，克制指示行进方向，不出现生硬白点）
     if (k > 0.04 && halfSpan < 0.5) {
-      final arcSpan = 0.55 + (0.92 - 0.55) * speedNorm;
+      final arcSpan = 0.48 + (0.78 - 0.48) * speedNorm;
       final shimmer = reduceMotion
-          ? 0.85
-          : (0.68 + 0.32 * math.sin(nowSec * 4.4));
-      final leadR = outerR - 0.58;
+          ? 0.82
+          : (0.72 + 0.28 * math.sin(nowSec * 3.8));
+      final leadColor = Color.lerp(ringColor, Colors.white, 0.65)!;
+      final leadR = outerR - 0.56;
       canvas.drawArc(
         Rect.fromCircle(center: Offset.zero, radius: leadR),
         item.headingAngle - arcSpan,
@@ -2334,21 +2336,11 @@ class _ShuttleTopologyPainter extends CustomPainter {
         false,
         Paint()
           ..style = PaintingStyle.stroke
-          ..color = Colors.white.withValues(
-            alpha: (0.92 * k * shimmer).clamp(0.0, 1.0),
+          ..color = leadColor.withValues(
+            alpha: (0.46 * k * shimmer).clamp(0.0, 1.0),
           )
-          ..strokeWidth = 1.25
+          ..strokeWidth = 0.88
           ..strokeCap = StrokeCap.round,
-      );
-      final noseR = outerR - 1.0;
-      canvas.drawCircle(
-        Offset(
-          math.cos(item.headingAngle) * noseR,
-          math.sin(item.headingAngle) * noseR,
-        ),
-        0.95,
-        Paint()
-          ..color = Colors.white.withValues(alpha: (0.96 * k).clamp(0.0, 1.0)),
       );
     }
 
