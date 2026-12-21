@@ -49,3 +49,22 @@ Color puAccent(AppPalette palette) => palette.brightness == Brightness.dark
     foreground: palette.labelText,
   );
 }
+
+String _trimSeconds(String raw) =>
+    RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$').hasMatch(raw)
+    ? raw.substring(0, 16)
+    : raw;
+
+/// 统一格式化活动起止时间（列表与宽屏网格共用）。
+String formatPuActivityRange(String? start, String? end) {
+  final s = _trimSeconds((start ?? '').trim());
+  final e = _trimSeconds((end ?? '').trim());
+  if (s.isEmpty && e.isEmpty) return '待定';
+  if (s.length >= 10 &&
+      e.length > 11 &&
+      s.substring(0, 10) == e.substring(0, 10) &&
+      e[10] == ' ') {
+    return '$s ～ ${e.substring(11)}';
+  }
+  return '${s.isEmpty ? "待定" : s} ～ ${e.isEmpty ? "待定" : e}';
+}

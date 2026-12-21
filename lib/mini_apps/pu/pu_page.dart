@@ -14,6 +14,7 @@ import '../../core/schedule/pu_calendar.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'pu_activity_sheet.dart';
 import 'pu_controller.dart';
+import 'pu_desktop_grid_card.dart';
 import 'pu_login_page.dart';
 import 'pu_models.dart';
 import 'pu_store.dart';
@@ -331,19 +332,19 @@ class _PuPageState extends State<PuPage> {
                             ),
                           ),
                         ),
-                      if (AppNavigationScope.desktopOf(context))
-                        SliverLayoutBuilder(
-                          builder: (context, constraints) {
-                            const gap = 12.0;
-                            final scale =
-                                (MediaQuery.textScalerOf(context).scale(14) /
-                                        14)
-                                    .clamp(1.0, double.infinity);
-                            final columns =
-                                ((constraints.crossAxisExtent + gap) /
-                                        (332 * scale + gap))
-                                    .floor()
-                                    .clamp(1, 4);
+                      SliverLayoutBuilder(
+                        builder: (context, constraints) {
+                          const gap = 12.0;
+                          final scale =
+                              (MediaQuery.textScalerOf(context).scale(14) / 14)
+                                  .clamp(1.0, double.infinity);
+                          final columns =
+                              ((constraints.crossAxisExtent + gap) /
+                                      (332 * scale + gap))
+                                  .floor()
+                                  .clamp(1, 4);
+                          if (constraints.crossAxisExtent >= 680 &&
+                              columns >= 2) {
                             return SliverGrid.builder(
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
@@ -356,16 +357,16 @@ class _PuPageState extends State<PuPage> {
                               itemBuilder: (_, index) =>
                                   _activity(rows[index], grid: true),
                             );
-                          },
-                        )
-                      else
-                        SliverList.builder(
-                          itemCount: rows.length,
-                          itemBuilder: (_, index) => Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: _activity(rows[index], grid: false),
-                          ),
-                        ),
+                          }
+                          return SliverList.builder(
+                            itemCount: rows.length,
+                            itemBuilder: (_, index) => Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: _activity(rows[index], grid: false),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ],
                 ],
@@ -708,137 +709,16 @@ class _ActivityCard extends StatelessWidget {
   final PuActivityStatus? status;
   final VoidCallback onTap;
 
-  String _trimSeconds(String raw) =>
-      RegExp(r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$').hasMatch(raw)
-      ? raw.substring(0, 16)
-      : raw;
-
-  String _range(String? start, String? end) {
-    final s = _trimSeconds((start ?? '').trim());
-    final e = _trimSeconds((end ?? '').trim());
-    if (s.isEmpty && e.isEmpty) return '待定';
-    if (s.length >= 10 &&
-        e.length > 11 &&
-        s.substring(0, 10) == e.substring(0, 10) &&
-        e[10] == ' ') {
-      return '$s ～ ${e.substring(11)}';
-    }
-    return '${s.isEmpty ? "待定" : s} ～ ${e.isEmpty ? "待定" : e}';
-  }
-
-  Widget _gridCard(AppPalette colors, TextTheme theme) {
-    final tone = switch (status) {
-      PuActivityStatus.pending => colors.warning,
-      PuActivityStatus.upcoming => colors.accent,
-      PuActivityStatus.ongoing => colors.success,
-      PuActivityStatus.ended ||
-      PuActivityStatus.completed ||
-      null => colors.hint,
-    };
-    final name = activity.name ?? '活动';
-    final category = activity.category;
-    final address = activity.address?.trim() ?? '';
-    final label = theme.bodySmall?.copyWith(color: colors.labelText);
-    Widget line(IconData icon, String text) => Row(
-      children: [
-        Icon(icon, size: 16, color: colors.labelText),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: label,
-          ),
-        ),
-      ],
-    );
-    return Material(
-      color: colors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: colors.divider),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: colors.accent.withValues(alpha: .07),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      name,
-                      style: theme.titleMedium?.copyWith(
-                        color: colors.titleText,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (status case final value?) ...[
-                    const SizedBox(width: 8),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: tone.withValues(alpha: .14),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.circle, size: 8, color: tone),
-                            const SizedBox(width: 5),
-                            Text(
-                              value.label,
-                              style: theme.labelMedium?.copyWith(
-                                color: colors.titleText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                [
-                  ?category,
-                  'PU 学时  ${activity.hours ?? '暂无数据'}',
-                ].join('   ·   '),
-                style: label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const Spacer(),
-              if (address.isNotEmpty) ...[
-                line(Icons.location_on_outlined, address),
-                const SizedBox(height: 6),
-              ],
-              line(Icons.schedule_outlined, activity.compactTimeRange),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
+    if (grid) {
+      return PuDesktopGridCard(
+        activity: activity,
+        status: status,
+        onTap: onTap,
+      );
+    }
     final palette = AppPalette.of(context);
-    if (grid) return _gridCard(palette, Theme.of(context).textTheme);
     final accent = puAccent(palette);
     final category = activity.category;
     final hours = activity.hours;
@@ -929,7 +809,10 @@ class _ActivityCard extends StatelessWidget {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                      _range(activity.startTime, activity.endTime),
+                      formatPuActivityRange(
+                        activity.startTime,
+                        activity.endTime,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

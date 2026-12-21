@@ -183,14 +183,14 @@ void main() {
           branch: 0,
           visible: true,
           wide: true,
-          desktop: true,
+          desktopChrome: true,
           child: const PuPage(),
         ),
       ),
     );
     await tester.runAsync(() => controller.ensureStarted());
     await tester.pumpAndSettle();
-    expect(find.text('2026-03-01 13:30–14:30'), findsOneWidget);
+    expect(find.text('2026-03-01 13:30 ～ 14:30'), findsOneWidget);
     tester.view.physicalSize = const Size(1060, 800);
     await tester.pumpAndSettle();
     await tester.tap(find.text(title));
