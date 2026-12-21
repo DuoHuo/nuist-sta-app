@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'colors.dart';
-
 /// 一个「小程序」在注册表里的描述。
 ///
 /// 壳按注册信息展示宫格与卡片；有入口的模块统一走 `/apps/[id]`。
@@ -24,7 +22,7 @@ class AppManifest {
     this.iconWidget,
     this.entry,
     this.url,
-    this.desktopListCss,
+    this.desktopUrl,
     this.requiresPortal = false,
     this.useCampusVpn = false,
     this.showAppBar = true,
@@ -39,6 +37,10 @@ class AppManifest {
   }) : assert(
          (entry == null) != (url == null),
          '$id 必须且只能提供 entry（原生）或 url（H5）之一',
+       ),
+       assert(
+         desktopUrl == null || url != null,
+         '$id 的 desktopUrl 只对 H5 小程序有意义',
        ),
        assert(
          !requiresPortal || url != null,
@@ -69,7 +71,7 @@ class AppManifest {
        iconWidget = null,
        entry = null,
        url = null,
-       desktopListCss = null,
+       desktopUrl = null,
        requiresPortal = false,
        useCampusVpn = false,
        showAppBar = true,
@@ -109,8 +111,11 @@ class AppManifest {
   /// H5 小程序的地址。
   final String? url;
 
-  /// 仅用于 H5 入口同源同路径页面的桌面样式，其他页面保持原样。
-  final String Function(AppPalette)? desktopListCss;
+  /// 可选：H5 小程序在桌面端使用的官方入口地址；未提供时回退到 [url]。
+  ///
+  /// 所有 WebView 均按原样提供，禁止注入 CSS 或脚本改写第三方网页外观；
+  /// 若目标站点同时提供桌面端页面地址，通过该字段声明。
+  final String? desktopUrl;
 
   /// H5 小程序是否需要统一门户登录态。
   ///
@@ -193,6 +198,10 @@ class AppManifest {
 
   /// 是否为 H5 形态。
   bool get isWeb => url != null;
+
+  /// 按当前平台返回 H5 入口地址；桌面端未单独配置 [desktopUrl] 时回退 [url]。
+  String? resolveUrl({required bool desktop}) =>
+      desktop ? (desktopUrl ?? url) : url;
 }
 
 /// 进入小程序前的确认提示，见 [AppManifest.entryNotice]。
@@ -214,12 +223,25 @@ class EntryNotice {
   final Future<bool> Function()? shouldShow;
 }
 
+/// 学习页卡片的声明式语义分组，用于桌面端合理编排而不硬编码小程序 ID。
+enum StudyCardGroup {
+  /// 顶部档案/身份卡片（如学生信息）。
+  header,
+
+  /// 学业概览紧凑组合卡片（如学业进度、成绩、双创学分、劳动积分）。
+  academicSummary,
+
+  /// 标准独立卡片。
+  standard,
+}
+
 /// 小程序贡献的学习卡片，展示与刷新始终使用同一份注册配置。
 class StudyCardContribution {
   /// [order] 越小越靠前；相同时按模块 id 排序。
   const StudyCardContribution({
     required this.builder,
     required this.order,
+    this.group = StudyCardGroup.standard,
     this.onRefresh,
   });
 
@@ -228,6 +250,9 @@ class StudyCardContribution {
 
   /// 学习页展示顺序，独立于首页宫格顺序。
   final int order;
+
+  /// 卡片语义分组，决定桌面端的视觉归组方式。
+  final StudyCardGroup group;
 
   /// 可选的下拉刷新操作。
   ///

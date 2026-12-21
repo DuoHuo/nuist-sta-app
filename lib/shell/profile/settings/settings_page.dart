@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/layout/centered_content.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/navigation/app_page.dart';
 import '../../../core/app_snack_bar.dart';
@@ -59,104 +60,102 @@ class SettingsPage extends StatelessWidget {
     final showAppIcon = showAppIconEntry ?? isAndroid;
     // 预测性返回只在 Android 生效，其他平台不显示开关。
     final showPredictiveBack = isAndroid;
-    final side = AppNavigationScope.desktopOf(context)
-        ? ((MediaQuery.sizeOf(context).width - 670) / 2).clamp(
-            16.0,
-            double.infinity,
-          )
-        : 16.0;
     return Scaffold(
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('设置')),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          side,
-          0,
-          side,
-          16 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          const _SectionTitle('外观', first: true),
-          _SettingsCard(
-            children: [
-              ValueListenableBuilder<ThemeMode>(
-                valueListenable: AppThemeMode.instance,
-                builder: (context, current, _) =>
-                    MiuixOverlayDropdownPreference(
-                      key: const Key('settings_theme_mode'),
-                      title: '深色模式',
-                      insideMargin: _settingsRowMargin,
-                      items: [for (final mode in modes) mode.value],
-                      selectedIndex: math.max(
-                        0,
-                        modes.indexWhere((mode) => mode.key == current),
-                      ),
-                      onSelectedIndexChange: (index) =>
-                          AppThemeMode.instance.set(modes[index].key),
-                    ),
-              ),
-            ],
+      body: CenteredListScope(
+        builder: (context, side) => ListView(
+          padding: EdgeInsets.fromLTRB(
+            side,
+            0,
+            side,
+            16 + MediaQuery.paddingOf(context).bottom,
           ),
-          if (showPredictiveBack) ...[
-            const _SectionTitle('返回手势'),
+          children: [
+            const _SectionTitle('外观', first: true),
             _SettingsCard(
               children: [
-                ValueListenableBuilder<bool>(
-                  valueListenable: AppPredictiveBack.instance,
-                  builder: (context, enabled, _) => MiuixSwitchPreference(
-                    key: const Key('settings_predictive_back'),
-                    title: '预测性返回动画',
-                    insideMargin: _settingsRowMargin,
-                    value: enabled,
-                    onChanged: AppPredictiveBack.instance.set,
-                  ),
-                ),
-                ValueListenableBuilder<BackAnimationSpeed>(
-                  valueListenable: AppBackAnimationSpeed.instance,
+                ValueListenableBuilder<ThemeMode>(
+                  valueListenable: AppThemeMode.instance,
                   builder: (context, current, _) =>
                       MiuixOverlayDropdownPreference(
-                        key: const Key('settings_back_speed'),
-                        title: '动画速率',
+                        key: const Key('settings_theme_mode'),
+                        title: '深色模式',
                         insideMargin: _settingsRowMargin,
-                        items: [
-                          for (final speed in BackAnimationSpeed.values)
-                            speed.label,
-                        ],
-                        selectedIndex: current.index,
-                        onSelectedIndexChange: (index) => AppBackAnimationSpeed
-                            .instance
-                            .set(BackAnimationSpeed.values[index]),
+                        items: [for (final mode in modes) mode.value],
+                        selectedIndex: math.max(
+                          0,
+                          modes.indexWhere((mode) => mode.key == current),
+                        ),
+                        onSelectedIndexChange: (index) =>
+                            AppThemeMode.instance.set(modes[index].key),
                       ),
                 ),
               ],
             ),
-          ],
-          if (showAppIcon) ...[
-            const _SectionTitle('应用图标'),
-            const _AppIconEntry(),
-          ],
-          const _SectionTitle('隐私'),
-          const _PrivacyConsentEntry(),
-          if (kDebugMode) ...[
-            const _SectionTitle('开发者选项'),
-            _SettingsCard(
-              children: [
-                MiuixArrowPreference(
-                  title: '调试环境',
-                  summary: '数据来源、故障场景与测试通知',
-                  insideMargin: _settingsRowMargin,
-                  onClick: () => AppNavigation.push(context, '/settings/debug'),
-                ),
-              ],
+            if (showPredictiveBack) ...[
+              const _SectionTitle('返回手势'),
+              _SettingsCard(
+                children: [
+                  ValueListenableBuilder<bool>(
+                    valueListenable: AppPredictiveBack.instance,
+                    builder: (context, enabled, _) => MiuixSwitchPreference(
+                      key: const Key('settings_predictive_back'),
+                      title: '预测性返回动画',
+                      insideMargin: _settingsRowMargin,
+                      value: enabled,
+                      onChanged: AppPredictiveBack.instance.set,
+                    ),
+                  ),
+                  ValueListenableBuilder<BackAnimationSpeed>(
+                    valueListenable: AppBackAnimationSpeed.instance,
+                    builder: (context, current, _) =>
+                        MiuixOverlayDropdownPreference(
+                          key: const Key('settings_back_speed'),
+                          title: '动画速率',
+                          insideMargin: _settingsRowMargin,
+                          items: [
+                            for (final speed in BackAnimationSpeed.values)
+                              speed.label,
+                          ],
+                          selectedIndex: current.index,
+                          onSelectedIndexChange: (index) =>
+                              AppBackAnimationSpeed.instance.set(
+                                BackAnimationSpeed.values[index],
+                              ),
+                        ),
+                  ),
+                ],
+              ),
+            ],
+            if (showAppIcon) ...[
+              const _SectionTitle('应用图标'),
+              const _AppIconEntry(),
+            ],
+            const _SectionTitle('隐私'),
+            const _PrivacyConsentEntry(),
+            if (kDebugMode) ...[
+              const _SectionTitle('开发者选项'),
+              _SettingsCard(
+                children: [
+                  MiuixArrowPreference(
+                    title: '调试环境',
+                    summary: '数据来源、故障场景与测试通知',
+                    insideMargin: _settingsRowMargin,
+                    onClick: () =>
+                        AppNavigation.push(context, '/settings/debug'),
+                  ),
+                ],
+              ),
+            ],
+            ValueListenableBuilder<bool>(
+              valueListenable: AppLog.diagnosticsVisible,
+              builder: (context, visible, _) => kDebugMode || visible
+                  ? const _DiagnosticLogSection()
+                  : const SizedBox.shrink(),
             ),
           ],
-          ValueListenableBuilder<bool>(
-            valueListenable: AppLog.diagnosticsVisible,
-            builder: (context, visible, _) => kDebugMode || visible
-                ? const _DiagnosticLogSection()
-                : const SizedBox.shrink(),
-          ),
-        ],
+        ),
       ),
     );
   }

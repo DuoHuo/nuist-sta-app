@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
-import '../../core/layout/desktop_study_row.dart';
 import '../../core/layout/adaptive_card_grid.dart';
+import '../../core/layout/desktop_study_row.dart';
+import '../../core/layout/study_card_density.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import 'labor_score_controller.dart';
 import 'labor_score_models.dart';
 
@@ -54,7 +55,7 @@ class _LaborScoreCardState extends State<LaborScoreCard> {
       builder: (context, _) {
         final c = _controller;
         final score = c.score;
-        if (AppNavigationScope.desktopOf(context)) {
+        if (StudyCardDensityScope.isCompact(context)) {
           final total = score?.official?.total ?? '';
           return DesktopStudyRow(
             title: '劳动积分',

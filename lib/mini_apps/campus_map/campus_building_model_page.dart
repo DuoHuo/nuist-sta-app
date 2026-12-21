@@ -12,6 +12,7 @@ import '../../core/app_select.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/diagnostic_error.dart';
 import '../../core/network/web_diagnostics.dart';
+import '../../core/windows_webview.dart';
 import 'campus_building_model.dart';
 import 'campus_map_api.dart';
 import 'campus_map_source.dart';
@@ -303,6 +304,15 @@ class _ModelWebViewState extends State<_ModelWebView> {
           : await widget.resolveLoadUri!(widget.uri);
       if (!mounted) return;
       final controller = WebViewController();
+      WindowsWebViewPlatform.configure(
+        controller.platform,
+        policy: WindowsWebViewPolicy(
+          profile: 'map',
+          clearCookiesOnLogout: false,
+          allowedNavigation: (target, _) =>
+              target.origin == loadUri.origin && target.path == loadUri.path,
+        ),
+      );
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       final diagnostics = _diagnostics = WebDiagnostics(
         controller,

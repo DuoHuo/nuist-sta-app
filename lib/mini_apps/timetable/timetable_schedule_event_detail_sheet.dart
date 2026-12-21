@@ -80,7 +80,7 @@ Future<void> showScheduleEventDetailSheet(
     eventId: event.id,
     controller: controller,
   );
-  if (AppNavigationScope.readOf(context)?.desktop == true) {
+  if (AppNavigationScope.readOf(context)?.desktopChrome == true) {
     return showTimetableDetailDialog(context, detail);
   }
   return showAppModalBottomSheet<void>(
@@ -180,13 +180,16 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
             : scheduleDateText(e.date);
         final hasNote = e.note.trim().isNotEmpty;
 
+        final isDialog = ModalRoute.of(context) is DialogRoute;
         return ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.86,
           ),
           child: Material(
             color: colors.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            borderRadius: isDialog
+                ? BorderRadius.zero
+                : const BorderRadius.vertical(top: Radius.circular(24)),
             clipBehavior: Clip.antiAlias,
             child: SafeArea(
               top: false,

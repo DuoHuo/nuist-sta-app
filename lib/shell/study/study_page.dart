@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_manifest.dart';
 import '../../core/app_registry.dart';
 import '../../core/colors.dart';
+import '../../core/layout/study_card_density.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/silent_refresh.dart';
@@ -29,15 +30,21 @@ class StudyPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final all = registry ?? appRegistry;
     final apps = all.studyApps;
-    if (AppNavigationScope.desktopOf(context)) {
-      const summary = {
-        'academic',
-        'scores',
-        'innovation-credit',
-        'labor-score',
-      };
+    if (AppNavigationScope.desktopChromeOf(context)) {
       final p = AppPalette.of(context);
-      final bulletin = all.byId['bulletin']?.effectiveHomeCard;
+      final wide = AppNavigationScope.wideOf(context);
+      final headerApps = [
+        for (final app in apps)
+          if (app.studyCard!.group == StudyCardGroup.header) app,
+      ];
+      final summaryApps = [
+        for (final app in apps)
+          if (app.studyCard!.group == StudyCardGroup.academicSummary) app,
+      ];
+      final standardApps = [
+        for (final app in apps)
+          if (app.studyCard!.group == StudyCardGroup.standard) app,
+      ];
       Widget card(AppManifest app) => DeferredWhileHidden(
         key: ValueKey(app.id),
         delay: Duration(milliseconds: 2000 + apps.indexOf(app) * 200),
@@ -45,12 +52,23 @@ class StudyPage extends StatelessWidget {
       );
       return Scaffold(
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(0, 0, 24, 24),
+          padding: EdgeInsets.fromLTRB(wide ? 0 : 24, wide ? 0 : 14, 24, 24),
           children: [
-            for (final app in apps.where((a) => a.id == 'student-info'))
-              card(app),
-            if (apps.any((a) => summary.contains(a.id))) ...[
-              const SizedBox(height: 14),
+            if (headerApps.isNotEmpty)
+              StudyCardDensityScope(
+                compact: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (index, app) in headerApps.indexed) ...[
+                      if (index > 0) const SizedBox(height: 14),
+                      card(app),
+                    ],
+                  ],
+                ),
+              ),
+            if (summaryApps.isNotEmpty) ...[
+              if (headerApps.isNotEmpty) const SizedBox(height: 14),
               Material(
                 color: p.surface,
                 clipBehavior: Clip.antiAlias,
@@ -58,27 +76,19 @@ class StudyPage extends StatelessWidget {
                   borderRadius: BorderRadius.circular(13),
                   side: BorderSide(color: p.divider),
                 ),
-                child: Column(
-                  children: [
-                    for (final app in apps.where((a) => summary.contains(a.id)))
-                      card(app),
-                  ],
+                child: StudyCardDensityScope(
+                  compact: true,
+                  child: Column(
+                    children: [for (final app in summaryApps) card(app)],
+                  ),
                 ),
               ),
             ],
-            if (bulletin != null) ...[
-              const SizedBox(height: 14),
-              DeferredWhileHidden(
-                delay: const Duration(milliseconds: 1200),
-                builder: (context) =>
-                    bulletin.builder(context, HomeCardSize.full),
-              ),
-            ],
-            for (final app in apps)
-              if (app.id != 'student-info' && !summary.contains(app.id)) ...[
+            for (final (index, app) in standardApps.indexed) ...[
+              if (index > 0 || headerApps.isNotEmpty || summaryApps.isNotEmpty)
                 const SizedBox(height: 14),
-                card(app),
-              ],
+              card(app),
+            ],
           ],
         ),
       );

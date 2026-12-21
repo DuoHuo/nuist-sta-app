@@ -163,8 +163,9 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
           },
         ),
       );
-    // 公告站与原生解析一样只能经校园 VPN 访问；隧道失效时沿用加载失败遮罩。
-    _vpn = CampusWebVpn.instance.register(
+    // 公告站与原生解析一样只能经校园 VPN 访问；在挂载前原子绑定路由与 Windows 策略。
+    _vpn = WindowsWebViewPlatform.bindCampus(
+      controller.platform,
       useCampusVpn: true,
       onLost: (_) {
         if (mounted) setState(() => _failed = true);
@@ -188,10 +189,6 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
       return;
     }
     if (!mounted) return;
-    WindowsWebViewPlatform.configure(
-      controller.platform,
-      proxy: _vpn!.proxyPort,
-    );
     await controller.loadRequest(Uri.parse(widget.bulletin.url));
   }
 

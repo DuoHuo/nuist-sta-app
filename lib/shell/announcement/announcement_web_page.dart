@@ -9,6 +9,7 @@ import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/network/campus_web_vpn.dart';
 import '../../core/network/web_diagnostics.dart';
+import '../../core/windows_webview.dart';
 import 'announcement_models.dart';
 
 /// 构造公告外链页面的工厂；测试环境没有 WebView 平台实现，可替换为伪页面。
@@ -35,7 +36,7 @@ class _AnnouncementWebPageState extends State<AnnouncementWebPage> {
   late final WebViewController _controller;
   late final WebDiagnostics _diagnostics;
   // 外链可能从走 VPN 的小程序上方打开（更新日志链接），必须登记以清除下层代理。
-  final _vpn = CampusWebVpn.instance.register(useCampusVpn: false);
+  late final CampusWebVpnLease _vpn;
   int _progress = 0;
   String? _error;
   String? _pageTitle;
@@ -46,6 +47,14 @@ class _AnnouncementWebPageState extends State<AnnouncementWebPage> {
   void initState() {
     super.initState();
     _controller = WebViewController();
+    _vpn = WindowsWebViewPlatform.bindCampus(
+      _controller.platform,
+      useCampusVpn: false,
+      policy: WindowsWebViewPolicy(
+        profile: 'web',
+        allowedNavigation: (uri, _) => uri.scheme == 'https',
+      ),
+    );
     _diagnostics = WebDiagnostics(_controller, scope: 'shell.announcement.web');
     _controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)

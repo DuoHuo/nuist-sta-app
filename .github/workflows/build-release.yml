@@ -1,4 +1,4 @@
-name: Build Release APK
+name: Build Release
 
 on:
   push:
@@ -6,6 +6,15 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
+      platform:
+        description: 构建平台：all（Android + Windows）、android 或 windows
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - android
+          - windows
       channel:
         description: App channel. release 只能在 main 分支上选
         required: true
@@ -25,28 +34,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
-    environment: release
     permissions:
       contents: read
     outputs:
+      channel: ${{ steps.plan.outputs.channel }}
+      build_name: ${{ steps.plan.outputs.build_name }}
       publish: ${{ steps.plan.outputs.publish }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
+      build_android: ${{ steps.plan.outputs.build_android }}
+      build_windows: ${{ steps.plan.outputs.build_windows }}
+      android_artifact_file: ${{ steps.plan.outputs.android_artifact_file }}
+      windows_artifact_file: ${{ steps.plan.outputs.windows_artifact_file }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      # tag 触发固定为 release 渠道；手动触发按输入选择，只上传 artifact，
-      # 仅当选择 release 并给出已存在的 tag 时才发布。
+      # tag 触发固定为 release 渠道并同时构建 Android 与 Windows；
+      # 手动触发按输入选择平台与渠道，只上传 artifact，仅当选择 release 并给出已存在的 tag 时才发布。
       - name: Plan Build
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
           INPUT_CHANNEL: ${{ inputs.channel }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_SHA: ${{ github.sha }}
@@ -55,11 +70,33 @@ jobs:
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           BUILD_NAME=""
           RELEASE_TAG=""
+          BUILD_ANDROID=true
+          BUILD_WINDOWS=true
           if [ "$EVENT_NAME" = "push" ]; then
             CHANNEL=release
             RELEASE_TAG="$REF_NAME"
-            ARTIFACT_FILE="NUIST++-android-arm64.apk"
+            ANDROID_ARTIFACT_FILE="NUIST++-android-arm64.apk"
+            WINDOWS_ARTIFACT_FILE="NUIST++-windows-x64.zip"
           else
+            PLATFORM="${INPUT_PLATFORM:-all}"
+            case "$PLATFORM" in
+              all)
+                BUILD_ANDROID=true
+                BUILD_WINDOWS=true
+                ;;
+              android)
+                BUILD_ANDROID=true
+                BUILD_WINDOWS=false
+                ;;
+              windows)
+                BUILD_ANDROID=false
+                BUILD_WINDOWS=true
+                ;;
+              *)
+                echo "::error::未知构建平台 $PLATFORM"
+                exit 1
+                ;;
+            esac
             CHANNEL="$INPUT_CHANNEL"
             case "$CHANNEL" in
               dev|release) ;;
@@ -77,7 +114,8 @@ jobs:
             BASE_VERSION="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' pubspec.yaml)"
             test -n "$BASE_VERSION"
             BUILD_NAME="${BASE_VERSION}+${SHORT_SHA}"
-            ARTIFACT_FILE="NUIST++-${CHANNEL}-${SHORT_SHA}-android-arm64.apk"
+            ANDROID_ARTIFACT_FILE="NUIST++-${CHANNEL}-${SHORT_SHA}-android-arm64.apk"
+            WINDOWS_ARTIFACT_FILE="NUIST++-${CHANNEL}-${SHORT_SHA}-windows-x64.zip"
           fi
           PUBLISH=false
           if [ -n "$RELEASE_TAG" ]; then
@@ -96,17 +134,27 @@ jobs:
             PUBLISH=true
           fi
           {
-            # 写入 GITHUB_ENV 的变量会传给后续所有步骤（包括第三方 Action），
-            # 统一加 NUIST_ 前缀，避免与 flutter-action 内部的 CHANNEL 等变量冲突。
-            echo "NUIST_APP_CHANNEL=$CHANNEL"
-            echo "NUIST_BUILD_NAME=$BUILD_NAME"
-            echo "NUIST_ARTIFACT_FILE=$ARTIFACT_FILE"
-          } >> "$GITHUB_ENV"
-          {
+            echo "channel=$CHANNEL"
+            echo "build_name=$BUILD_NAME"
             echo "publish=$PUBLISH"
             echo "release_tag=$RELEASE_TAG"
+            echo "build_android=$BUILD_ANDROID"
+            echo "build_windows=$BUILD_WINDOWS"
+            echo "android_artifact_file=$ANDROID_ARTIFACT_FILE"
+            echo "windows_artifact_file=$WINDOWS_ARTIFACT_FILE"
           } >> "$GITHUB_OUTPUT"
-          echo "channel=$CHANNEL build_name=${BUILD_NAME:-<pubspec>} publish=$PUBLISH tag=${RELEASE_TAG:-<none>}"
+          echo "channel=$CHANNEL build_name=${BUILD_NAME:-<pubspec>} android=$BUILD_ANDROID windows=$BUILD_WINDOWS publish=$PUBLISH tag=${RELEASE_TAG:-<none>}"
+
+  build-android:
+    needs: plan
+    if: needs.plan.outputs.build_android == 'true'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
@@ -197,6 +245,8 @@ jobs:
           SKIP_RELEASE_LINT: 'true'
           SIGNING_KEY_PATH: ${{ github.workspace }}/release.jks
           KEYSTORE_PASSWORD: ${{ secrets.DH_KEYSTORE_PASSWORD }}
+          NUIST_APP_CHANNEL: ${{ needs.plan.outputs.channel }}
+          NUIST_BUILD_NAME: ${{ needs.plan.outputs.build_name }}
         run: |
           set -euo pipefail
           # 手动触发时版本号带短 SHA；tag 触发沿用 pubspec.yaml 的版本号。
@@ -209,22 +259,94 @@ jobs:
             --dart-define=APP_CHANNEL="$NUIST_APP_CHANNEL" "${EXTRA_ARGS[@]}"
 
       - name: Rename Release APK
+        env:
+          NUIST_ARTIFACT_FILE: ${{ needs.plan.outputs.android_artifact_file }}
         run: mv build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/$NUIST_ARTIFACT_FILE"
 
       - name: Clean up Keystore
         if: always()
         run: rm -f release.jks
 
-      - name: Upload Artifact
+      - name: Upload Android Artifact
         uses: actions/upload-artifact@v7
         with:
           name: release-apk
-          path: build/app/outputs/flutter-apk/${{ env.NUIST_ARTIFACT_FILE }}
+          path: build/app/outputs/flutter-apk/${{ needs.plan.outputs.android_artifact_file }}
+          if-no-files-found: error
+
+  build-windows:
+    needs: plan
+    if: needs.plan.outputs.build_windows == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Set up Rust
+        working-directory: native/vpn
+        run: |
+          rustup show
+          cargo --version
+
+      # 只读取 CI 在 main 上写入的 Rust 依赖缓存，发布构建不写缓存。
+      - name: Restore Rust dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: native/vpn -> ../../build/windows/x64/rust-vpn
+          shared-key: windows-vpn
+          key: ${{ hashFiles('native/vpn/rust-toolchain.toml') }}
+          save-if: false
+
+      - name: Build Release Windows x64
+        env:
+          NUIST_APP_CHANNEL: ${{ needs.plan.outputs.channel }}
+          NUIST_BUILD_NAME: ${{ needs.plan.outputs.build_name }}
+          NUIST_ARTIFACT_FILE: ${{ needs.plan.outputs.windows_artifact_file }}
+        run: |
+          $extraArgs = @()
+          if ($env:NUIST_BUILD_NAME) {
+            $extraArgs += "--build-name=$env:NUIST_BUILD_NAME"
+          }
+          flutter build windows --no-pub --release --obfuscate `
+            --split-debug-info=build/windows/symbols `
+            --dart-define="APP_CHANNEL=$env:NUIST_APP_CHANNEL" @extraArgs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bundle = 'build/windows/x64/runner/Release'
+          foreach ($file in 'nuist_sta_app.exe','nuist_vpn.dll','flutter_windows.dll','WebView2Loader.dll','flutter_inappwebview_windows_plugin.dll','data/app.so','data/flutter_assets/assets/map/windows/maplibre-gl.js') {
+            if (!(Test-Path "$bundle/$file")) { throw "缺少 $file" }
+          }
+          Compress-Archive -Path "$bundle/*" -DestinationPath "build/$env:NUIST_ARTIFACT_FILE" -Force
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: build/${{ needs.plan.outputs.windows_artifact_file }}
           if-no-files-found: error
 
   publish:
-    if: needs.build.outputs.publish == 'true'
-    needs: build
+    needs: [plan, build-android, build-windows]
+    if: >-
+      always() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.publish == 'true' &&
+      (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-android.result == 'success' || needs.build-windows.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -234,11 +356,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      # tag 已在 build 的 Plan Build 中校验过：格式为 v*、已存在且指向本次提交。
+      # tag 已在 plan 的 Plan Build 中校验过：格式为 v*、已存在且指向本次提交。
       - name: Resolve Release Tag
         id: release-tag
         env:
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
         run: |
           set -euo pipefail
           test -n "$RELEASE_TAG"
@@ -295,22 +417,43 @@ jobs:
             done
           } > release-notes.md
 
-      - name: Download Build Artifact
+      - name: Download Android Artifact
+        if: needs.build-android.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: release-apk
           path: release-artifact
 
+      - name: Download Windows Artifact
+        if: needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: release-artifact
+
       - name: Prepare Release Assets
         env:
           RELEASE_TAG: ${{ steps.release-tag.outputs.release_tag }}
+          HAS_ANDROID: ${{ needs.build-android.result == 'success' }}
+          HAS_WINDOWS: ${{ needs.build-windows.result == 'success' }}
         run: |
           set -euo pipefail
           # tag 触发与手动 release 的 artifact 文件名不同，这里统一改成带 tag 的名字。
           shopt -s nullglob
-          apks=(release-artifact/*.apk)
-          test "${#apks[@]}" -eq 1
-          mv "${apks[0]}" "release-artifact/NUIST++-${RELEASE_TAG}-android-arm64.apk"
+          count=0
+          if [ "$HAS_ANDROID" = "true" ]; then
+            apks=(release-artifact/*.apk)
+            test "${#apks[@]}" -eq 1
+            mv "${apks[0]}" "release-artifact/NUIST++-${RELEASE_TAG}-android-arm64.apk"
+            count=$((count + 1))
+          fi
+          if [ "$HAS_WINDOWS" = "true" ]; then
+            zips=(release-artifact/*.zip)
+            test "${#zips[@]}" -eq 1
+            mv "${zips[0]}" "release-artifact/NUIST++-${RELEASE_TAG}-windows-x64.zip"
+            count=$((count + 1))
+          fi
+          test "$count" -ge 1
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -318,4 +461,4 @@ jobs:
           tag_name: ${{ steps.release-tag.outputs.release_tag }}
           name: ${{ steps.release-tag.outputs.release_tag }}
           body_path: release-notes.md
-          files: release-artifact/NUIST++-${{ steps.release-tag.outputs.release_tag }}-android-arm64.apk
+          files: release-artifact/NUIST++-${{ steps.release-tag.outputs.release_tag }}-*

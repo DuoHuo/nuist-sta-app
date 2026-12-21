@@ -302,6 +302,8 @@ fn serve(
     dns.bind((Ipv4Addr::LOCALHOST, 53)).unwrap();
     let dns = sockets.add(dns);
     let mut pending_dns: VecDeque<(Instant, Vec<u8>, smoltcp::wire::IpEndpoint)> = VecDeque::new();
+    let mut pending_out: VecDeque<Vec<u8>> = VecDeque::new();
+    let mut pending_offset = 0usize;
     let started = Instant::now();
     let mut wire = Vec::new();
     let mut dropped_syn = false;
@@ -347,10 +349,7 @@ fn serve(
                     }
                 }
                 1 if heartbeat_replies => {
-                    tls.conn
-                        .writer()
-                        .write_all(&[1, 2, 0, 8, 0, 0, 0, 0])
-                        .unwrap();
+                    pending_out.push_back(vec![1, 2, 0, 8, 0, 0, 0, 0]);
                 }
                 1 => {}
                 kind => panic!("未知帧 {kind}"),
@@ -408,21 +407,40 @@ fn serve(
         }
         iface.poll(now, &mut device, &mut sockets);
         while let Some(packet) = device.outgoing.pop_front() {
+            let mut frame = Vec::with_capacity(8 + packet.len());
             let mut header = [1, 4, 0, 0, 0, 0, 0, 0];
             header[2..4].copy_from_slice(&((packet.len() + 8) as u16).to_be_bytes());
-            tls.conn.writer().write_all(&header).unwrap();
-            tls.conn.writer().write_all(&packet).unwrap();
+            frame.extend_from_slice(&header);
+            frame.extend_from_slice(&packet);
+            pending_out.push_back(frame);
         }
-        while tls.conn.wants_write() {
-            match tls.conn.write_tls(&mut tls.sock) {
-                Ok(0) => break,
-                Ok(_) => {}
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                Err(_) => return (received, graceful),
+        loop {
+            while let Some(frame) = pending_out.front() {
+                let count = tls.conn.writer().write(&frame[pending_offset..]).unwrap();
+                if count == 0 {
+                    break;
+                }
+                pending_offset += count;
+                if pending_offset == frame.len() {
+                    pending_out.pop_front();
+                    pending_offset = 0;
+                }
+            }
+            let mut wrote_tls = false;
+            while tls.conn.wants_write() {
+                match tls.conn.write_tls(&mut tls.sock) {
+                    Ok(0) => break,
+                    Ok(_) => wrote_tls = true,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(_) => return (received, graceful),
+                }
+            }
+            if pending_out.is_empty() || !wrote_tls {
+                break;
             }
         }
         if let Some((target, orderly)) = terminal_after {
-            if received >= target && all_send_queues_empty {
+            if received >= target && all_send_queues_empty && pending_out.is_empty() {
                 if orderly {
                     tls.conn.send_close_notify();
                     // close_notify 和最后一批数据包同次写入，再保持 TCP 开放。

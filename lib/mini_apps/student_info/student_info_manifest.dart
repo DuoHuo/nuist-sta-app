@@ -12,6 +12,7 @@ const studentInfoManifest = AppManifest.cardOnly(
   studyCard: StudyCardContribution(
     builder: _studyCard,
     order: 10,
+    group: StudyCardGroup.header,
     onRefresh: _studyRefresh,
   ),
 );

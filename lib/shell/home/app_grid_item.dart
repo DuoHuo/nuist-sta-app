@@ -27,7 +27,7 @@ class AppGridItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    if (AppNavigationScope.desktopOf(context)) {
+    if (AppNavigationScope.desktopChromeOf(context)) {
       final color = app.color ?? palette.accent;
       final simple = app.iconWidget == null && app.glyph == null;
       return InkWell(
@@ -63,9 +63,12 @@ class AppGridItem extends StatelessWidget {
               Expanded(
                 child: Text(
                   app.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 13, color: palette.titleText),
                 ),
               ),
+              if (iconBadge != null) ...[const SizedBox(width: 4), iconBadge!],
             ],
           ),
         ),

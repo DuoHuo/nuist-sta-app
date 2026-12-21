@@ -362,17 +362,23 @@ void main() {
     await tester.pumpWidget(const NuistApp());
     await tester.pumpAndSettle();
     expect(find.text('校园概览'), findsOneWidget);
-    expect(find.text('校园服务'), findsOneWidget);
-    await tester.tap(find.text('空教室'));
+    final emptyClassroomEntry = find.text('空教室');
+    await tester.ensureVisible(emptyClassroomEntry);
+    await tester.pumpAndSettle();
+    await tester.tap(emptyClassroomEntry);
     await tester.pumpAndSettle();
     final classroom = find.text('空教室');
     expect(
       MediaQuery.sizeOf(tester.element(classroom)).width,
       AppPaneLayout.desktopMaxWidth,
     );
-    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
+    expect(
+      find.byKey(const Key('desktop_toolbar_back')).hitTestable(),
+      findsOneWidget,
+    );
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
+    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('切换深色'));
     await tester.pumpAndSettle();
     expect(AppThemeMode.instance.value, ThemeMode.dark);
@@ -388,12 +394,15 @@ void main() {
     tester.view.physicalSize = const Size(800, 640);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('settings_theme_mode')), findsOneWidget);
+    // 窄屏窗口（< 840dp）仍保留桌面顶栏，切为首页/学习/我的三标签。
+    expect(find.text('学习'), findsOneWidget);
     tester.view.physicalSize = const Size(1120, 720);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('刷新概览').hitTestable(), findsOneWidget);
-    await tester.tap(find.text('我的'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('返回概览'));
+    expect(
+      find.byKey(const Key('desktop_toolbar_back')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('概览'));
     await tester.pumpAndSettle();
     expect(find.text('校园概览'), findsOneWidget);
     expect(find.byTooltip('切换浅色'), findsOneWidget);

@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
-import '../../core/layout/desktop_study_row.dart';
 import '../../core/layout/adaptive_card_grid.dart';
+import '../../core/layout/desktop_study_row.dart';
+import '../../core/layout/study_card_density.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import 'score_controller.dart';
 import 'score_models.dart';
 
@@ -52,7 +53,7 @@ class _ScoreCardState extends State<ScoreCard> {
         final report = c.report;
         final latest = report?.latestTerm;
         final summary = report?.summaryFor(latest);
-        if (AppNavigationScope.desktopOf(context)) {
+        if (StudyCardDensityScope.isCompact(context)) {
           return DesktopStudyRow(
             title: '成绩查询',
             location: '/apps/scores',

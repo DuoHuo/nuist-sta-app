@@ -7,7 +7,6 @@ import '../../core/app_manifest.dart';
 import '../../core/app_registry.dart';
 import '../../core/colors.dart';
 import '../../core/home/home_card_layout_store.dart';
-import '../../core/layout/adaptive_card_grid.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/silent_refresh.dart';
@@ -622,10 +621,15 @@ class _HomePageState extends State<HomePage>
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final desktopChrome = AppNavigationScope.desktopChromeOf(context);
             final labelSize = MediaQuery.textScalerOf(context).scale(12);
-            final columns = (constraints.maxWidth / math.max(46, labelSize * 3))
-                .floor()
-                .clamp(1, 4);
+            final minCellWidth = desktopChrome
+                ? math.max(120.0, 56 + labelSize * 5)
+                : math.max(46.0, labelSize * 3);
+            final columns = (constraints.maxWidth / minCellWidth).floor().clamp(
+              1,
+              4,
+            );
             final rowCount = (visibleGridApps.length + columns - 1) ~/ columns;
             return Column(
               mainAxisSize: MainAxisSize.min,
@@ -747,6 +751,7 @@ class _HomePageState extends State<HomePage>
     required WeatherController weatherController,
     required Map<String, AppManifest> cardById,
     required bool hasHiddenCompactCards,
+    required bool weatherInToolbar,
     required AppPalette palette,
     required int Function() nextDelayIndex,
     required Set<String> targetKeys,
@@ -755,8 +760,9 @@ class _HomePageState extends State<HomePage>
     Widget content;
     switch (section) {
       case HomeWeatherSection():
-        // 非编辑态下无新鲜实况数据时不占位、不留间距。
-        if (!_editing && !weatherController.isRealtimeFresh) {
+        // 非编辑态下，若桌面双栏顶栏已展示天气或无新鲜实况数据，不重复占位。
+        if (!_editing &&
+            (weatherInToolbar || !weatherController.isRealtimeFresh)) {
           return null;
         }
         content = _buildWeatherSection(
@@ -863,8 +869,9 @@ class _HomePageState extends State<HomePage>
     final registry = _registry;
     final updateController = widget.updates ?? UpdateController.instance;
     final weatherController = widget.weather ?? WeatherController.instance;
-    final wide = AppNavigationScope.maybeOf(context)?.wide ?? false;
-    final desktop = AppNavigationScope.desktopOf(context);
+    final wide = AppNavigationScope.wideOf(context);
+    final desktopChrome = AppNavigationScope.desktopChromeOf(context);
+    final weatherInToolbar = desktopChrome && wide;
     final homeCardApps = [
       for (final app in registry.apps)
         if (app.hasHomeCard) app,
@@ -877,14 +884,14 @@ class _HomePageState extends State<HomePage>
 
     return PopScope(
       key: const Key('home_edit_pop_scope'),
-      canPop: desktop || !_editing,
+      canPop: !_editing,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !desktop && _editing) {
+        if (!didPop && _editing) {
           _requestExitEditMode();
         }
       },
       child: Scaffold(
-        appBar: desktop
+        appBar: desktopChrome && !_editing
             ? null
             : AppBar(
                 leading: _editing
@@ -952,256 +959,164 @@ class _HomePageState extends State<HomePage>
                 : WeatherAlertBanner(controller: weatherController),
             child: child!,
           ),
-          child: desktop
-              ? _desktopHome(context, registry, homeCardApps)
-              : ListenableBuilder(
-                  listenable: Listenable.merge([
-                    _activeLayoutStore,
-                    _dragCoordinator,
-                    weatherController,
-                  ]),
-                  builder: (context, _) {
-                    final reconciled = _editing
-                        ? _activeLayoutStore.value.reconcile(registry.apps)
-                        : _resolvedSavedLayout();
-                    final hasHiddenCompactCards = reconciled.hiddenCards.any(
-                      (entry) =>
-                          cardById[entry.id]?.effectiveHomeCard?.supportedSizes
-                              .contains(HomeCardSize.compact) ??
-                          false,
-                    );
-                    final hiddenCount =
-                        (reconciled.weatherHidden ? 1 : 0) +
-                        reconciled.hiddenCards.length +
-                        reconciled.hiddenGridIds.length;
-                    var delayIndex = 0;
-                    final targetKeys = <String>{};
+          child: ListenableBuilder(
+            listenable: Listenable.merge([
+              _activeLayoutStore,
+              _dragCoordinator,
+              weatherController,
+            ]),
+            builder: (context, _) {
+              final reconciled = _editing
+                  ? _activeLayoutStore.value.reconcile(registry.apps)
+                  : _resolvedSavedLayout();
+              final hasHiddenCompactCards = reconciled.hiddenCards.any(
+                (entry) =>
+                    cardById[entry.id]?.effectiveHomeCard?.supportedSizes
+                        .contains(HomeCardSize.compact) ??
+                    false,
+              );
+              final hiddenCount =
+                  (reconciled.weatherHidden ? 1 : 0) +
+                  reconciled.hiddenCards.length +
+                  reconciled.hiddenGridIds.length;
+              var delayIndex = 0;
+              final targetKeys = <String>{};
 
-                    final sectionWidgets = <Widget>[];
-                    for (var i = 0; i < reconciled.sections.length; i++) {
-                      final built = _buildSection(
-                        context: context,
-                        sectionIndex: i,
-                        section: reconciled.sections[i],
-                        layout: reconciled,
-                        registry: registry,
-                        weatherController: weatherController,
-                        cardById: cardById,
-                        hasHiddenCompactCards: hasHiddenCompactCards,
-                        palette: palette,
-                        nextDelayIndex: () => delayIndex++,
-                        targetKeys: targetKeys,
-                      );
-                      if (built != null) {
-                        sectionWidgets.add(built);
-                      }
-                    }
+              final sectionWidgets = <Widget>[];
+              for (var i = 0; i < reconciled.sections.length; i++) {
+                final built = _buildSection(
+                  context: context,
+                  sectionIndex: i,
+                  section: reconciled.sections[i],
+                  layout: reconciled,
+                  registry: registry,
+                  weatherController: weatherController,
+                  cardById: cardById,
+                  hasHiddenCompactCards: hasHiddenCompactCards,
+                  weatherInToolbar: weatherInToolbar,
+                  palette: palette,
+                  nextDelayIndex: () => delayIndex++,
+                  targetKeys: targetKeys,
+                );
+                if (built != null) {
+                  sectionWidgets.add(built);
+                }
+              }
 
-                    // 保持单一 SingleChildScrollView + PullToRefresh 树形结构稳定，
-                    // 切换编辑态时不重挂载滚动容器，彻底保持当前滚动位置。
-                    // 每个区块自带 top/right 各 12dp 悬浮槽位（同时构成精确 12dp 间距），
-                    // 因此外层只需 left: 16, top: 2, right: 4 即可得到视觉上 16/14/16 的标准边距。
-                    final scrollView = SingleChildScrollView(
-                      controller: _scrollController,
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        2,
-                        16 - kHomeEditBadgeBleed,
-                        (_editing ? 96 : 16) +
-                            MediaQuery.paddingOf(context).bottom,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ...sectionWidgets,
-                          if (_editing && hiddenCount > 0)
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: kHomeEditBadgeBleed,
-                                right: kHomeEditBadgeBleed,
-                              ),
-                              child: HomeBottomAddPlaceholder(
-                                hasHiddenItems: true,
-                                onTap: () => _openHiddenPicker(context),
-                              ),
-                            )
-                          else if (!_editing &&
-                              (hasHomeCards || reconciled.hasWeatherSection))
-                            Padding(
-                              padding: const EdgeInsets.only(
-                                top: kHomeEditBadgeBleed,
-                                right: kHomeEditBadgeBleed,
-                              ),
-                              child: Center(
-                                child: TextButton.icon(
-                                  key: const Key('home_edit_cards_button'),
-                                  onPressed: _enterEditMode,
-                                  icon: Icon(
-                                    Icons.tune_outlined,
-                                    size: 16,
-                                    color: palette.hint,
-                                  ),
-                                  label: Text(
-                                    '整理首页',
-                                    style: TextStyle(
-                                      color: palette.hint,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: palette.hint,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 6,
-                                    ),
-                                    minimumSize: Size.zero,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-
-                    _frameTargetKeys = targetKeys;
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) {
-                        _dragCoordinator.pruneTargets(_frameTargetKeys);
-                      }
-                    });
-
-                    return HomeWiggleScope(
-                      active: _editing,
-                      child: Stack(
-                        children: [
-                          PullToRefresh.batch(
-                            enabled: !_editing,
-                            onRefresh: _refreshAll,
-                            child: scrollView,
-                          ),
-                          Positioned(
-                            right: 20,
-                            bottom: 20 + MediaQuery.paddingOf(context).bottom,
-                            child: IgnorePointer(
-                              ignoring: !_editing,
-                              child: AnimatedSlide(
-                                offset: _editing
-                                    ? Offset.zero
-                                    : const Offset(0, 0.4),
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOutCubic,
-                                child: AnimatedOpacity(
-                                  opacity: _editing ? 1 : 0,
-                                  duration: const Duration(milliseconds: 180),
-                                  child: HomeEditFloatingActions(
-                                    hiddenCount: hiddenCount,
-                                    onOpenHidden: () =>
-                                        _openHiddenPicker(context),
-                                    onSave: _saveEditMode,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+              // 保持单一 SingleChildScrollView + PullToRefresh 树形结构稳定，
+              // 切换编辑态时不重挂载滚动容器，彻底保持当前滚动位置。
+              // 每个区块自带 top/right 各 12dp 悬浮槽位（同时构成精确 12dp 间距），
+              // 因此外层只需扣除该槽位即可得到视觉一致的标准边距。
+              final leftPadding = desktopChrome ? 24.0 : 16.0;
+              final rightPadding =
+                  (desktopChrome && !wide ? 24.0 : 16.0) - kHomeEditBadgeBleed;
+              final scrollView = SingleChildScrollView(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  leftPadding,
+                  2,
+                  rightPadding,
+                  (_editing ? 96 : 16) + MediaQuery.paddingOf(context).bottom,
                 ),
-        ),
-      ),
-    );
-  }
-
-  Widget _desktopHome(
-    BuildContext context,
-    AppRegistry apps,
-    List<AppManifest> cards,
-  ) {
-    final palette = AppPalette.of(context);
-    const priority = [
-      'free-classroom',
-      'library',
-      'electricity',
-      'campus-map',
-      'timetable',
-      'exam-schedule',
-      'sunshine-run',
-      'bulletin',
-    ];
-    final services = {for (final app in apps.homeGridApps) app.id: app};
-    final ordered = [
-      for (final id in priority) ?services.remove(id),
-      ...services.values,
-    ];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 0, 0, 24),
-      children: [
-        for (final app in cards.where((app) => app.id == 'timetable'))
-          DeferredWhileHidden(
-            key: ValueKey(app.id),
-            delay: const Duration(milliseconds: 1200),
-            builder: (context) =>
-                app.effectiveHomeCard!.builder(context, HomeCardSize.full),
-          ),
-        if (ordered.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 14),
-            child: Material(
-              color: palette.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(13),
-                side: BorderSide(color: palette.divider),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      '校园服务',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: palette.titleText,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    AdaptiveCardGrid(
-                      maxColumns: 4,
-                      minItemWidth:
-                          56 + MediaQuery.textScalerOf(context).scale(65),
-                      spacing: 4,
-                      runSpacing: 5,
-                      children: [
-                        for (final app in ordered)
-                          AppGridItem(
-                            app: app,
-                            onTap: () => _openApp(context, app),
+                    ...sectionWidgets,
+                    if (_editing && hiddenCount > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: kHomeEditBadgeBleed,
+                          right: kHomeEditBadgeBleed,
+                        ),
+                        child: HomeBottomAddPlaceholder(
+                          hasHiddenItems: true,
+                          onTap: () => _openHiddenPicker(context),
+                        ),
+                      )
+                    else if (!_editing &&
+                        (hasHomeCards || reconciled.hasWeatherSection))
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: kHomeEditBadgeBleed,
+                          right: kHomeEditBadgeBleed,
+                        ),
+                        child: Center(
+                          child: TextButton.icon(
+                            key: const Key('home_edit_cards_button'),
+                            onPressed: _enterEditMode,
+                            icon: Icon(
+                              Icons.tune_outlined,
+                              size: 16,
+                              color: palette.hint,
+                            ),
+                            label: Text(
+                              '整理首页',
+                              style: TextStyle(
+                                color: palette.hint,
+                                fontSize: 13,
+                              ),
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor: palette.hint,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                           ),
-                      ],
+                        ),
+                      ),
+                  ],
+                ),
+              );
+
+              _frameTargetKeys = targetKeys;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  _dragCoordinator.pruneTargets(_frameTargetKeys);
+                }
+              });
+
+              return HomeWiggleScope(
+                active: _editing,
+                child: Stack(
+                  children: [
+                    PullToRefresh.batch(
+                      enabled: !_editing,
+                      onRefresh: _refreshAll,
+                      child: scrollView,
+                    ),
+                    Positioned(
+                      right: 20,
+                      bottom: 20 + MediaQuery.paddingOf(context).bottom,
+                      child: IgnorePointer(
+                        ignoring: !_editing,
+                        child: AnimatedSlide(
+                          offset: _editing ? Offset.zero : const Offset(0, 0.4),
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutCubic,
+                          child: AnimatedOpacity(
+                            opacity: _editing ? 1 : 0,
+                            duration: const Duration(milliseconds: 180),
+                            child: HomeEditFloatingActions(
+                              hiddenCount: hiddenCount,
+                              onOpenHidden: () => _openHiddenPicker(context),
+                              onSave: _saveEditMode,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-            ),
+              );
+            },
           ),
-        // 订阅公告放在学习栏，保留电费、近期考试和后续注册的首页卡片。
-        for (final (i, app) in cards.indexed)
-          if (app.id != 'timetable' && app.id != 'bulletin')
-            Padding(
-              key: ValueKey(app.id),
-              padding: const EdgeInsets.only(top: 14),
-              child: DeferredWhileHidden(
-                delay: Duration(milliseconds: 1200 + i * 150),
-                builder: (context) =>
-                    app.effectiveHomeCard!.builder(context, HomeCardSize.full),
-              ),
-            ),
-      ],
+        ),
+      ),
     );
   }
 }

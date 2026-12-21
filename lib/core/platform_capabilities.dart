@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 abstract final class PlatformCapabilities {
   static bool get _windows =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+
+  /// 当前是否运行在桌面端平台（目前为 Windows）。
+  static bool get isDesktop => _windows;
+
   static bool get cameraScan => !_windows;
 }
 

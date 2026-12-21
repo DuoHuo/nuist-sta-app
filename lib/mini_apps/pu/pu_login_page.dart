@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/colors.dart';
+import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/network/campus_web_vpn.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/ui/miuix_dialog.dart';
 import '../../core/ui/notice_banner.dart';
+import '../../core/windows_webview.dart';
 import 'pu_controller.dart';
 import 'pu_models.dart';
 import 'pu_theme.dart';
@@ -21,38 +26,73 @@ class PuLoginPage extends StatefulWidget {
 }
 
 class _PuLoginPageState extends State<PuLoginPage> {
+  static final _log = AppLog.logger('pu.login');
   static const origin = 'https://class.pocketuni.net';
   static const _nuistSchoolId = '223825283317760';
   // PU 网页登录使用 PC 站，保持与已验证的桌面浏览器入口一致。
   static const _desktopUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+
   late final WebViewController web;
+  late final CampusWebVpnLease _vpn;
   bool checking = false;
   bool _loadFailed = false;
+  bool _sawPuDocument = false;
   String message = '';
   bool isError = false;
+
+  static bool _isAllowedPuUri(Uri uri, Uri? _) =>
+      uri.scheme == 'https' &&
+      uri.host == 'class.pocketuni.net' &&
+      uri.port == 443 &&
+      uri.userInfo.isEmpty;
 
   @override
   void initState() {
     super.initState();
     web = WebViewController();
+    // PU 是公网站点，必须登记为直连以清除下层页面可能留下的校园 VPN 代理。
+    _vpn = WindowsWebViewPlatform.bindCampus(
+      web.platform,
+      useCampusVpn: false,
+      policy: const WindowsWebViewPolicy(
+        profile: 'pu',
+        disableDevToolsRuntime: true,
+        allowedNavigation: _isAllowedPuUri,
+      ),
+    );
     _open();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_vpn.release());
+    super.dispose();
   }
 
   Future<void> _open() async {
     if (_loadFailed) setState(() => _loadFailed = false);
+    _sawPuDocument = false;
     try {
+      await _vpn.prepare();
+      if (!mounted) return;
       await web.setJavaScriptMode(JavaScriptMode.unrestricted);
       await web.setUserAgent(_desktopUserAgent);
       await web.setNavigationDelegate(
         NavigationDelegate(
-          onUrlChange: (change) => _checkHome(change.url),
-          onPageFinished: _checkHome,
+          onUrlChange: (change) => _handleUrl(change.url),
+          onPageFinished: _handleUrl,
           onWebResourceError: (error) {
-            if (mounted &&
-                error.isForMainFrame == true &&
-                error.url == 'about:blank') {
+            if (mounted && error.isForMainFrame == true) {
+              _log.warning(
+                'webview.load_failed',
+                fields: {
+                  'stage': 'pu.login',
+                  'error_code': error.errorCode,
+                  'reason_code': error.errorType?.name,
+                },
+              );
               setState(() => _loadFailed = true);
             }
           },
@@ -71,10 +111,7 @@ class _PuLoginPageState extends State<PuLoginPage> {
           },
           onNavigationRequest: (request) {
             final uri = Uri.tryParse(request.url);
-            return uri?.scheme == 'https' &&
-                    uri?.host == 'class.pocketuni.net' &&
-                    uri?.port == 443 &&
-                    uri?.userInfo == ''
+            return uri != null && _isAllowedPuUri(uri, null)
                 ? NavigationDecision.navigate
                 : NavigationDecision.prevent;
           },
@@ -88,19 +125,35 @@ class _PuLoginPageState extends State<PuLoginPage> {
       ]);
       final login = Uri(path: '/login', queryParameters: {'sid': school});
       await web.loadRequest(Uri.parse('$origin/#$login'));
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _log.warning(
+        'webview.open_failed',
+        error: error,
+        stackTrace: stackTrace,
+        fields: const {'stage': 'pu.login'},
+      );
       if (mounted) setState(() => _loadFailed = true);
     }
   }
 
-  void _checkHome(String? url) {
-    final uri = Uri.tryParse(url ?? '');
-    if (mounted &&
-        uri?.scheme == 'https' &&
-        uri?.host == 'class.pocketuni.net' &&
-        uri?.port == 443 &&
-        uri?.fragment.split('?').first == '/home') {
-      _confirm();
+  void _handleUrl(String? url) {
+    if (!mounted || url == null) return;
+    if (PlatformCapabilities.isDesktop &&
+        _sawPuDocument &&
+        url == 'about:blank') {
+      _log.warning(
+        'webview.blank_redirect',
+        fields: const {'stage': 'pu.login', 'reason_code': 'about_blank'},
+      );
+      setState(() => _loadFailed = true);
+      return;
+    }
+    final uri = Uri.tryParse(url);
+    if (uri != null && _isAllowedPuUri(uri, null)) {
+      _sawPuDocument = true;
+      if (uri.fragment.split('?').first == '/home') {
+        _confirm();
+      }
     }
   }
 
@@ -139,13 +192,18 @@ class _PuLoginPageState extends State<PuLoginPage> {
       final current = Uri.tryParse(await web.currentUrl() ?? '');
       if (mounted &&
           ModalRoute.of(context)?.isCurrent == true &&
-          current?.scheme == 'https' &&
-          current?.host == 'class.pocketuni.net' &&
-          current?.port == 443 &&
-          current?.fragment.split('?').first == '/home') {
+          current != null &&
+          _isAllowedPuUri(current, null) &&
+          current.fragment.split('?').first == '/home') {
         Navigator.of(context).pop((session: session, hours: hours));
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _log.warning(
+        'session.verify_failed',
+        error: error,
+        stackTrace: stackTrace,
+        fields: const {'stage': 'pu.login.confirm'},
+      );
       if (mounted) {
         setState(() {
           message = '未能验证 PU 会话，请检查网络或在网页中重新登录';
@@ -165,42 +223,51 @@ class _PuLoginPageState extends State<PuLoginPage> {
     return Scaffold(
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('PU 官方登录')),
-      body: _loadFailed
-          ? Center(
-              child: TextButton(
-                onPressed: _open,
-                child: const Text('PU 登录页未能正常显示，点击重新加载'),
+      body: Stack(
+        children: [
+          Column(
+            children: [
+              if (checking)
+                LinearProgressIndicator(
+                  minHeight: 2,
+                  color: accent,
+                  backgroundColor: palette.divider.withValues(alpha: 0.4),
+                ),
+              if (message.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  child: AppNoticeBanner(
+                    icon: isError
+                        ? Icons.error_outline_rounded
+                        : Icons.info_outline_rounded,
+                    iconColor: isError ? palette.danger : accent,
+                    text: message,
+                    elevation: 0,
+                    borderColor: palette.divider,
+                    onTap: () async => _handleUrl(await web.currentUrl()),
+                    onClose: () => setState(() {
+                      message = '';
+                      isError = false;
+                    }),
+                  ),
+                ),
+              Expanded(child: WebViewWidget(controller: web)),
+            ],
+          ),
+          if (_loadFailed)
+            Positioned.fill(
+              child: ColoredBox(
+                color: palette.pageBg,
+                child: Center(
+                  child: TextButton(
+                    onPressed: _open,
+                    child: const Text('PU 登录页未能正常显示，点击重新加载'),
+                  ),
+                ),
               ),
-            )
-          : Column(
-              children: [
-                if (checking)
-                  LinearProgressIndicator(
-                    minHeight: 2,
-                    color: accent,
-                    backgroundColor: palette.divider.withValues(alpha: 0.4),
-                  ),
-                if (message.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                    child: AppNoticeBanner(
-                      icon: isError
-                          ? Icons.error_outline_rounded
-                          : Icons.info_outline_rounded,
-                      iconColor: isError ? palette.danger : accent,
-                      text: message,
-                      elevation: 0,
-                      borderColor: palette.divider,
-                      onTap: () async => _checkHome(await web.currentUrl()),
-                      onClose: () => setState(() {
-                        message = '';
-                        isError = false;
-                      }),
-                    ),
-                  ),
-                Expanded(child: WebViewWidget(controller: web)),
-              ],
             ),
+        ],
+      ),
     );
   }
 }

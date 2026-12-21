@@ -2,9 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/layout/study_card_density.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/time_format.dart';
 import 'student_info_controller.dart';
 import 'student_info_models.dart';
@@ -53,7 +54,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final desktop = AppNavigationScope.desktopOf(context);
+    final compact = StudyCardDensityScope.isCompact(context);
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
@@ -77,7 +78,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
             isError: !c.loading && error != null,
           );
         } else {
-          if (desktop && info.semester != null) {
+          if (compact && info.semester != null) {
             return _DesktopSemester(semester: info.semester!);
           }
           body = _SemesterSection(semester: info.semester, divided: identity);
@@ -87,7 +88,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
           decoration: BoxDecoration(
             color: palette.surface,
-            border: desktop ? Border.all(color: palette.divider) : null,
+            border: compact ? Border.all(color: palette.divider) : null,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(
