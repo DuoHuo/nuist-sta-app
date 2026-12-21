@@ -1648,7 +1648,8 @@ void main() {
       now = DateTime(2026, 12, 2, 11);
       await tester.pump(const Duration(minutes: 1));
       expect(find.text('高等数学'), findsNothing);
-      expect(find.text('考试安排'), findsNothing);
+      expect(find.text('考试安排'), findsOneWidget);
+      expect(find.byKey(const Key('exams_card_empty')), findsOneWidget);
       // 重新进入尚未结束的时刻后切后台，在后台跨过结束点。
       now = DateTime(2026, 12, 2, 10, 59);
       background();
@@ -1660,6 +1661,7 @@ void main() {
       resume();
       await tester.pump();
       expect(find.text('高等数学'), findsNothing);
+      expect(find.byKey(const Key('exams_card_empty')), findsOneWidget);
     });
 
     testWidgets('主页考试卡片默认复用 TimetableController.clock，浅色倒计时胶囊满足 WCAG 对比度', (
@@ -1727,6 +1729,10 @@ void main() {
               pushedTargets.add((state.extra as ScheduleEvent?)?.id ?? '');
               return const Scaffold(body: Text('TIMETABLE_TARGET'));
             },
+          ),
+          GoRoute(
+            path: '/apps/exam-schedule/settings',
+            builder: (_, _) => const TimetableExamSettingsPage(),
           ),
         ],
       );
@@ -1871,9 +1877,12 @@ void main() {
       // 7. 考试显示设置打开后有预置卡片预览，切换批次开关会同步作用到预览和考试列表。
       final examRow = find.byKey(
         const Key('exams_page_row_jwxt-exam:MATH01|2026-12-02|09:00'),
+        skipOffstage: false,
       );
-      Finder rowText(String value) =>
-          find.descendant(of: examRow, matching: find.textContaining(value));
+      Finder rowText(String value) => find.descendant(
+        of: examRow,
+        matching: find.textContaining(value, skipOffstage: false),
+      );
       Future<void> toggleSetting(String key) async {
         await tester.tap(find.byKey(const Key('exams_page_settings_button')));
         await tester.pumpAndSettle();
@@ -1965,6 +1974,69 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('exam_detail_sheet')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('考试设置卡片选项热区裁剪在圆角内且正常交互', (tester) async {
+      await tester.runAsync(seedSampleExamState);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: const TimetableExamSettingsPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 首行左上角圆角外区域不应触发开关。
+      final campusFinder = find.byKey(const Key('exam_settings_campus'));
+      await tester.ensureVisible(campusFinder);
+      final campusRect = tester.getRect(campusFinder);
+      final initialCampus = _c.settings.showExamCampus;
+      await tester.tapAt(campusRect.topLeft + const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(_c.settings.showExamCampus, initialCampus);
+
+      // 点击行内正常切换。
+      await tester.tap(campusFinder);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(_c.settings.showExamCampus, !initialCampus);
+
+      // 末行右下角圆角外区域不应触发开关。
+      final weekFinder = find.byKey(const Key('exam_settings_week'));
+      await tester.ensureVisible(weekFinder);
+      final weekRect = tester.getRect(weekFinder);
+      final initialWeek = _c.settings.showExamWeek;
+      await tester.tapAt(weekRect.bottomRight - const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(_c.settings.showExamWeek, initialWeek);
+
+      // 首页卡片数量选项的圆角外区域不应触发弹层，点击行内可正常修改数量。
+      final maxExamsFinder = find.byKey(
+        const Key('tt_settings_home_max_exams'),
+      );
+      await tester.ensureVisible(maxExamsFinder);
+      await tester.pumpAndSettle();
+      final maxExamsRect = tester.getRect(maxExamsFinder);
+      await tester.tapAt(maxExamsRect.topLeft + const Offset(1, 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('tt_settings_home_max_exams_opt_2')),
+        findsNothing,
+      );
+
+      await tester.tap(maxExamsFinder);
+      await tester.pumpAndSettle();
+      final opt2 = find.byKey(const Key('tt_settings_home_max_exams_opt_2'));
+      expect(opt2, findsOneWidget);
+      await tester.tap(opt2);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      expect(_c.settings.homeMaxExams, 2);
       expect(tester.takeException(), isNull);
     });
   });

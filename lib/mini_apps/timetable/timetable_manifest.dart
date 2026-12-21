@@ -15,6 +15,13 @@ const timetableManifest = AppManifest(
   iconWidget: _tileIcon,
   entry: _entry,
   homeCard: _homeCard,
+  homeCardContribution: HomeCardContribution(
+    builder: _homeCardSized,
+    supportedSizes: {HomeCardSize.compact, HomeCardSize.full},
+    defaultSize: HomeCardSize.full,
+    defaultOrder: 30,
+    onRefresh: _homeRefresh,
+  ),
   onHomeRefresh: _homeRefresh,
   onPortalBindingChanged: _portalBindingChanged,
 );
@@ -24,6 +31,9 @@ Widget _tileIcon(BuildContext context) => const TimetableTileIcon();
 Widget _entry(BuildContext context) => const TimetablePage();
 
 Widget _homeCard(BuildContext context) => const TimetableHomeCard();
+
+Widget _homeCardSized(BuildContext context, HomeCardSize size) =>
+    TimetableHomeCard(size: size);
 
 /// 本地重读不计为远程更新。课程、考试、PU 由考试卡片合并上报。
 Future<void> _homeRefresh() async {

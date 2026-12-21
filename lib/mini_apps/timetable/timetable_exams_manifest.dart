@@ -18,6 +18,13 @@ const examScheduleManifest = AppManifest(
   glyph: '考',
   entry: _entry,
   homeCard: _homeCard,
+  homeCardContribution: HomeCardContribution(
+    builder: _homeCardSized,
+    supportedSizes: {HomeCardSize.compact, HomeCardSize.full},
+    defaultSize: HomeCardSize.compact,
+    defaultOrder: 20,
+    onRefresh: _homeRefresh,
+  ),
   onHomeRefresh: _homeRefresh,
   onPortalBindingChanged: _portalBindingChanged,
 );
@@ -25,6 +32,9 @@ const examScheduleManifest = AppManifest(
 Widget _entry(BuildContext context) => const TimetableExamsPage();
 
 Widget _homeCard(BuildContext context) => const TimetableExamsCard();
+
+Widget _homeCardSized(BuildContext context, HomeCardSize size) =>
+    TimetableExamsCard(size: size);
 
 /// 首页下拉等同课表手动同步（考试随课表一起拉取）；未绑定门户时不发请求。
 Future<void> _homeRefresh() async {

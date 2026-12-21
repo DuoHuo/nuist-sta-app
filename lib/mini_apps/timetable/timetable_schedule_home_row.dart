@@ -83,7 +83,10 @@ class ScheduleHomeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
-    final accent = scheduleAccentOnWhite(controller, event);
+    final accent = TimetableTheme.readableCellText(
+      colors.surface,
+      scheduleAccentOnWhite(controller, event, dark: colors.isDark),
+    );
     final fg = done ? colors.hint : colors.titleText;
     return Padding(
       key: Key('home_event_row_${event.id}'),
