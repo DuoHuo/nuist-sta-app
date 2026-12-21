@@ -1,22 +1,22 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../../core/navigation/app_navigation.dart';
 import '../../core/app_manifest.dart';
 import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_session.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/network/campus_web_vpn.dart';
-import '../../core/windows_webview.dart';
 import '../../core/network/web_diagnostics.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/ui/system_bars.dart';
+import '../../core/windows_webview.dart';
 
-/// H5 小程序的通用承载页：顶栏显示小程序名，正文加载 [manifest.url]。
+/// H5 小程序的通用承载页：顶栏显示小程序名，正文按原样加载对应入口地址。
 ///
 /// [AppManifest.showAppBar] 为 false 时不显示顶栏，只保留顶部加载进度条。
 ///
@@ -48,56 +48,19 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
   bool _preparing = false;
   bool _canGoBack = false;
   int _historyRevision = 0;
-  String? _desktopCss;
-  bool _loaded = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final style = widget.manifest.desktopListCss;
-    if (style == null) return;
-    final css = AppNavigationScope.desktopOf(context)
-        ? style(AppPalette.of(context))
-        : null;
-    if (css == _desktopCss) return;
-    _desktopCss = css;
-    if (_loaded) unawaited(_applyDesktopStyle());
-  }
-
-  Future<void> _applyDesktopStyle() async {
-    final entry = Uri.parse(widget.manifest.url!);
-    // 在实际执行时复核页面，避免快速跳转后把列表样式应用到登录或详情。
-    try {
-      await _controller.runJavaScript('''
-        (() => {
-          if (location.origin !== ${jsonEncode(entry.origin)} ||
-              location.pathname !== ${jsonEncode(entry.path)}) return;
-          const css = ${jsonEncode(_desktopCss)};
-          const id = 'nuist-desktop-list';
-          const previous = document.getElementById(id);
-          if (!css) { previous?.remove(); return; }
-          const style = previous || document.createElement('style');
-          style.id = id;
-          style.textContent = css;
-          if (!previous) document.head.appendChild(style);
-        })()
-      ''');
-    } catch (error, stack) {
-      _log.warning('desktop_style.failed', error: error, stackTrace: stack);
-    }
-  }
 
   @override
   void initState() {
     super.initState();
-    // 不走 VPN 的页面也要登记：WebView 代理对整个进程生效，以栈顶页面为准。
-    _vpn = CampusWebVpn.instance.register(
+    _controller = WebViewController();
+    // 不走 VPN 的页面也要登记：WebView 代理以栈顶页面为准；同时原子绑定 Windows 策略与路由。
+    _vpn = WindowsWebViewPlatform.bindCampus(
+      _controller.platform,
       useCampusVpn: widget.manifest.useCampusVpn,
       onLost: (error) {
         if (mounted) setState(() => _error = error);
       },
     );
-    _controller = WebViewController();
     _diagnostics = WebDiagnostics(_controller, scope: 'web_mini_app.page');
     _controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -107,16 +70,11 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
             if (mounted) setState(() => _progress = p);
           },
           onPageStarted: (url) {
-            _loaded = false;
             _diagnostics.pageStarted(url);
             _syncBackHistory();
           },
           onUrlChange: (_) => _syncBackHistory(),
           onPageFinished: (url) async {
-            if (mounted && widget.manifest.desktopListCss != null) {
-              _loaded = true;
-              if (_desktopCss != null) unawaited(_applyDesktopStyle());
-            }
             await _diagnostics.pageFinished(url);
             await _syncBackHistory();
           },
@@ -162,8 +120,8 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
       );
     }
     if (!mounted) return;
-    final url = widget.manifest.url!;
     final manifest = widget.manifest;
+    final url = manifest.resolveUrl(desktop: PlatformCapabilities.isDesktop)!;
     final showPreparing = manifest.requiresPortal || manifest.useCampusVpn;
     if (showPreparing) {
       setState(() {
@@ -203,10 +161,6 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
     if (!mounted) return;
     if (showPreparing) setState(() => _preparing = false);
     try {
-      WindowsWebViewPlatform.configure(
-        _controller.platform,
-        proxy: manifest.useCampusVpn ? _vpn.proxyPort : null,
-      );
       await _controller.loadRequest(Uri.parse(url));
     } catch (error, stackTrace) {
       _log.warning(
@@ -228,7 +182,7 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
 
   @override
   Widget build(BuildContext context) {
-    // 只管容器层（顶栏、进度条、错误页）；网页内容是学校自己的页面，不做反色。
+    // 只管容器层（顶栏、进度条、错误页）；所有网页按原样呈现，不注入样式或反色。
     final body = switch ((_error, _preparing)) {
       (final PortalException error, _) => _PortalErrorView(
         error: error,
@@ -247,12 +201,12 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _onBack();
       },
-      child: widget.manifest.showAppBar || WindowsWebViewPlatform.enabled
+      child: widget.manifest.showAppBar
           ? Scaffold(
               appBar: AppBar(
                 title: Text(widget.manifest.label),
                 actions: [
-                  if (WindowsWebViewPlatform.enabled &&
+                  if (PlatformCapabilities.isDesktop &&
                       !_preparing &&
                       _error == null) ...[
                     IconButton(

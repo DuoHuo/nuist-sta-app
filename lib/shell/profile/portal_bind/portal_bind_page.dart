@@ -17,6 +17,7 @@ import '../../../core/logging/diagnostic_error.dart';
 import '../../../core/network/campus_web_vpn.dart';
 import '../../../core/network/web_diagnostics.dart';
 import '../../../core/ui/miuix_dialog.dart';
+import '../../../core/windows_webview.dart';
 import 'portal_binding_actions.dart';
 
 /// 「绑定统一门户」页：内嵌门户登录，登录后自动跳到「账户安全-通行密钥」，
@@ -51,7 +52,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   late final WebDiagnostics _diagnostics;
   late final AppLogSpan _bindingFlow;
   // 校园 VPN 依赖门户绑定，绑定页必须直连；从走 VPN 的小程序点「去绑定」进入时会清除代理。
-  final _vpn = CampusWebVpn.instance.register(useCampusVpn: false);
+  late final CampusWebVpnLease _vpn;
   int _progress = 0;
   bool _finished = false;
 
@@ -63,7 +64,17 @@ class _PortalBindPageState extends State<PortalBindPage> {
   void initState() {
     super.initState();
     _bindingFlow = _log.startSpan();
-    _controller = WebViewController()
+    _controller = WebViewController();
+    _vpn = WindowsWebViewPlatform.bindCampus(
+      _controller.platform,
+      useCampusVpn: false,
+      policy: WindowsWebViewPolicy(
+        profile: 'portal',
+        allowedBridgeOrigin: (uri, _) =>
+            uri.scheme == 'https' && uri.host == PortalBindPage.portalHost,
+      ),
+    );
+    _controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setUserAgent(_desktopUserAgent)
       ..addJavaScriptChannel(

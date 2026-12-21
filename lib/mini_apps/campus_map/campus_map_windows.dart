@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/logging/app_log.dart';
+import '../../core/windows_webview.dart';
 import 'campus_map_canvas.dart';
 import 'campus_map_data.dart';
 import 'campus_map_native.dart';
@@ -48,7 +49,16 @@ class _CampusMapWindowsState extends State<CampusMapWindows> {
     }
 
     _timer = Timer(const Duration(seconds: 45), fail);
-    _web = WebViewController()
+    _web = WebViewController();
+    WindowsWebViewPlatform.configure(
+      _web.platform,
+      policy: WindowsWebViewPolicy(
+        profile: 'map',
+        clearCookiesOnLogout: false,
+        allowedNavigation: (uri, _) => uri.toString() == url.toString(),
+      ),
+    );
+    _web
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..addJavaScriptChannel(
         'CampusMap',

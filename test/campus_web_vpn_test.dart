@@ -50,6 +50,7 @@ class _FakeTunnel implements VpnSessionSource {
 class _FakeBridge implements WebProxyBridge {
   bool supported = true;
   final calls = <String>[];
+  final campusRoutes = <String>[];
   Completer<void>? setGate;
 
   @override
@@ -58,11 +59,18 @@ class _FakeBridge implements WebProxyBridge {
   @override
   Future<void> setOverride(int port) async {
     calls.add('set:$port');
+    campusRoutes.add('proxy:$port');
     await setGate?.future;
   }
 
   @override
   Future<void> clearOverride() async => calls.add('clear');
+
+  @override
+  Future<void> setCampusDirect() async => campusRoutes.add('direct');
+
+  @override
+  Future<void> setCampusBlocked() async => campusRoutes.add('blocked');
 }
 
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
@@ -680,7 +688,9 @@ void main() {
       // 前台关闭 B 恢复 A：先按当前 4G 网络重评估再同步，绝不先 clearOverride 泄露直连。
       await pageB.release();
       await _settle();
-      expect(bridge.calls, ['set:$portB']);
+      expect(bridge.calls, isNot(contains('clear')));
+      expect(bridge.calls.last, 'set:$portB');
+      expect(pageA.route.value, CampusWebRouteProxy(portB));
       expect(webVpn.appliedPort, portB);
       expect(webVpn.usingDirect, isFalse);
       expect(lost, isEmpty);
@@ -733,7 +743,155 @@ void main() {
       expect(bgBridge.calls, ['set:$bgPortB', 'clear']);
       expect(bgWebVpn.appliedPort, isNull);
       expect(bgWebVpn.usingDirect, isTrue);
+      expect(bgA.route.value, const CampusWebRouteDirect());
       expect(bgReleased, [bgEngineB]);
+    });
+
+    test('三态路由：校园页未就绪与失联时保持 Blocked，校内确认后切 Direct，校外走 Proxy', () async {
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async => CampusNetworkState.onCampus,
+      );
+      addTearDown(probe.dispose);
+      probe.syncInitialConnectivity([ConnectivityResult.wifi]);
+      await _settle();
+
+      final webVpn = CampusWebVpn(
+        tunnel: tunnel,
+        bridge: bridge,
+        detectCampusNetwork: probe.detect,
+        networkEpochChanges: probe.onEpochChanged,
+        ensurePortalBound: () async {},
+      );
+      addTearDown(webVpn.dispose);
+
+      final app = webVpn.register(useCampusVpn: true);
+      expect(
+        app.route.value,
+        const CampusWebRouteBlocked(),
+        reason: '准备完成前必须默认阻断（fail-closed）',
+      );
+      await app.prepare();
+      expect(app.route.value, const CampusWebRouteDirect());
+      expect(bridge.campusRoutes.last, 'direct');
+
+      probe.onConnectivityChanged([ConnectivityResult.mobile]);
+      await _settle();
+      await _settle();
+      final port = tunnel.session!.proxyPort;
+      expect(app.route.value, CampusWebRouteProxy(port));
+      expect(bridge.campusRoutes.last, 'proxy:$port');
+
+      tunnel.session = null;
+      tunnel.emit(const VpnSessionChange.lost('reset', recoverable: false));
+      await _settle();
+      expect(app.route.value, const CampusWebRouteBlocked());
+      expect(bridge.campusRoutes.last, 'blocked');
+    });
+
+    test('回归：校内直连页之上打开再关闭非校园页，中继恢复为 Direct 不卡死在 Blocked', () async {
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async => CampusNetworkState.onCampus,
+      );
+      addTearDown(probe.dispose);
+      probe.syncInitialConnectivity([ConnectivityResult.wifi]);
+      await _settle();
+
+      final webVpn = CampusWebVpn(
+        tunnel: tunnel,
+        bridge: bridge,
+        detectCampusNetwork: probe.detect,
+        networkEpochChanges: probe.onEpochChanged,
+        ensurePortalBound: () async {},
+      );
+      addTearDown(webVpn.dispose);
+
+      final campusPage = webVpn.register(useCampusVpn: true);
+      await campusPage.prepare();
+      expect(bridge.campusRoutes.last, 'direct');
+
+      final externalPage = webVpn.register(useCampusVpn: false);
+      await externalPage.prepare();
+      expect(bridge.campusRoutes.last, 'blocked');
+
+      await externalPage.release();
+      await _settle();
+      expect(campusPage.route.value, const CampusWebRouteDirect());
+      expect(bridge.campusRoutes.last, 'direct');
+    });
+
+    test('回归：校外 VPN 页之上压入新校园页失败退出，恢复下层页面时中继重新切回 Proxy', () async {
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async => CampusNetworkState.offCampus,
+      );
+      addTearDown(probe.dispose);
+      probe.syncInitialConnectivity([ConnectivityResult.mobile]);
+      await _settle();
+
+      final webVpn = CampusWebVpn(
+        tunnel: tunnel,
+        bridge: bridge,
+        detectCampusNetwork: probe.detect,
+        networkEpochChanges: probe.onEpochChanged,
+        ensurePortalBound: () async {},
+      );
+      addTearDown(webVpn.dispose);
+
+      final pageA = webVpn.register(useCampusVpn: true);
+      await pageA.prepare();
+      final port = tunnel.session!.proxyPort;
+      expect(bridge.campusRoutes.last, 'proxy:$port');
+
+      // 上层校园页 B 在 ensureReady 阶段失败并释放，曾调用 setCampusBlocked。
+      tunnel.failure = const PortalNetworkError('transient');
+      final pageB = webVpn.register(useCampusVpn: true);
+      await expectLater(pageB.prepare(), throwsA(isA<PortalNetworkError>()));
+      tunnel.failure = null;
+      expect(bridge.campusRoutes.last, 'blocked');
+
+      await pageB.release();
+      await _settle();
+      expect(pageA.route.value, CampusWebRouteProxy(port));
+      expect(bridge.campusRoutes.last, 'proxy:$port');
+    });
+
+    test('回归：后台切网瞬间撤回校内直连并阻断中继，回前台后再重评估恢复', () async {
+      var probeResult = CampusNetworkState.onCampus;
+      final probe = CampusNetworkProbe(
+        probeRequest: (_, _) async => probeResult,
+      );
+      addTearDown(probe.dispose);
+      probe.syncInitialConnectivity([ConnectivityResult.wifi]);
+      await _settle();
+
+      final webVpn = CampusWebVpn(
+        tunnel: tunnel,
+        bridge: bridge,
+        detectCampusNetwork: probe.detect,
+        networkEpochChanges: probe.onEpochChanged,
+        ensurePortalBound: () async {},
+      );
+      addTearDown(webVpn.dispose);
+
+      final page = webVpn.register(useCampusVpn: true);
+      await page.prepare();
+      expect(bridge.campusRoutes.last, 'direct');
+
+      // 切到后台后网络变化：必须立即阻断中继，防止回前台前直连泄露。
+      tunnel.foreground = false;
+      probeResult = CampusNetworkState.offCampus;
+      probe.onConnectivityChanged([ConnectivityResult.mobile]);
+      await _settle();
+      expect(page.route.value, const CampusWebRouteBlocked());
+      expect(bridge.campusRoutes.last, 'blocked');
+
+      // 回到前台触发恢复重评估，自动切到 VPN 代理。
+      tunnel.foreground = true;
+      tunnel.emit(const VpnSessionChange.lost('foreground', recoverable: true));
+      await _settle();
+      await _settle();
+      final port = tunnel.session!.proxyPort;
+      expect(page.route.value, CampusWebRouteProxy(port));
+      expect(bridge.campusRoutes.last, 'proxy:$port');
     });
   });
 }

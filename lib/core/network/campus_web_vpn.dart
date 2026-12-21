@@ -11,6 +11,13 @@ import 'vpn_gateway.dart';
 import 'vpn_http_adapter.dart';
 import 'web_proxy_bridge.dart';
 
+export 'web_proxy_bridge.dart'
+    show
+        CampusWebRoute,
+        CampusWebRouteBlocked,
+        CampusWebRouteDirect,
+        CampusWebRouteProxy;
+
 /// 决定应用内 WebView 是否经内置校园 VPN 访问网络。
 ///
 /// Android 的 WebView 代理对整个进程生效，同一时刻只能有一种设置，因此按「栈顶
@@ -54,6 +61,7 @@ class CampusWebVpn {
   Future<bool>? _supported;
   int? _appliedPort;
   int? _appliedEngineId;
+  CampusWebRoute _appliedCampusRoute = const CampusWebRouteBlocked();
   bool _reconnecting = false;
   int? _reconnectingSeq;
   int _routeSyncSeq = 0;
@@ -162,6 +170,8 @@ class CampusWebVpn {
           try {
             await _checkPortalBound();
           } catch (error, stackTrace) {
+            lease._setRoute(const CampusWebRouteBlocked());
+            unawaited(_enqueue(_applyCampusBlocked));
             throw _wrap(error, stackTrace, stage: 'web_vpn.prepare');
           }
           if (lease._released) return;
@@ -211,7 +221,9 @@ class CampusWebVpn {
         }
         lease._usingDirect = false;
         lease._directPending = false;
+        lease._setRoute(const CampusWebRouteBlocked());
         try {
+          await _enqueue(_applyCampusBlocked);
           await _tunnel.ensureReady();
           await _enqueue(_sync);
         } catch (error, stackTrace) {
@@ -272,9 +284,14 @@ class CampusWebVpn {
         _lost(top, _stopped(_stopReason!));
         return;
       }
-      if (top._usingDirect && _appliedPort != null) {
-        // 下层校园页记录的是陈旧直连状态，未确认仍在校内前绝不清除当前代理。
+      if (top._usingDirect &&
+          (_appliedPort != null ||
+              _appliedCampusRoute != const CampusWebRouteDirect())) {
+        // 下层校园页记录的是陈旧直连状态，或 Windows 中继曾被上层页面阻断，
+        // 未确认仍在校内前绝不清除代理或提前放行直连。
         top._directPending = true;
+        top._setRoute(const CampusWebRouteBlocked());
+        unawaited(_enqueue(_applyCampusBlocked));
       }
       if (_tunnel.foreground) {
         await _reevaluateRoute(top, reason: 'restored');
@@ -348,23 +365,50 @@ class CampusWebVpn {
     _reconnect('restored', expectedSeq: expectedSeq);
   }
 
+  Future<void> _applyCampusBlocked() async {
+    if (_appliedCampusRoute == const CampusWebRouteBlocked()) return;
+    await _bridge.setCampusBlocked();
+    _appliedCampusRoute = const CampusWebRouteBlocked();
+  }
+
+  Future<void> _applyCampusDirect() async {
+    if (_appliedCampusRoute == const CampusWebRouteDirect()) return;
+    await _bridge.setCampusDirect();
+    _appliedCampusRoute = const CampusWebRouteDirect();
+  }
+
+  Future<void> _applyProxy(int port) async {
+    await _bridge.setOverride(port);
+    _appliedPort = port;
+    _appliedCampusRoute = CampusWebRouteProxy(port);
+  }
+
   /// 按当前栈顶与隧道会话下发或清除代理；只在队列中调用。
   Future<void> _sync() async {
     final top = _stack.lastOrNull;
     if (top != null &&
         top.useCampusVpn &&
         (!top._usingDirect || top._directPending)) {
-      if (top._directPending) return;
-      // 隧道失效期间保留旧端口：请求直接失败，不能悄悄改走直连。
-      final session = _tunnel.readySession;
-      if (session == null) return;
-      if (_appliedPort == session.proxyPort) {
-        top._port.value = session.proxyPort;
+      if (top._directPending) {
+        await _applyCampusBlocked();
+        top._setRoute(const CampusWebRouteBlocked());
         return;
       }
-      await _bridge.setOverride(session.proxyPort);
-      _appliedPort = session.proxyPort;
-      top._port.value = session.proxyPort;
+      // 隧道失效期间保留旧端口：请求直接失败，不能悄悄改走直连。
+      final session = _tunnel.readySession;
+      if (session == null) {
+        await _applyCampusBlocked();
+        top._setRoute(const CampusWebRouteBlocked());
+        return;
+      }
+      final targetRoute = CampusWebRouteProxy(session.proxyPort);
+      if (_appliedPort == session.proxyPort &&
+          _appliedCampusRoute == targetRoute) {
+        top._setRoute(targetRoute);
+        return;
+      }
+      await _applyProxy(session.proxyPort);
+      top._setRoute(targetRoute);
       _appliedEngineId = session.engineId;
       _log.info(
         'override.applied',
@@ -373,15 +417,27 @@ class CampusWebVpn {
           'vpn_session_id': session.engineId,
         },
       );
-    } else if (_appliedPort != null) {
-      // 从未下发过（含系统不支持）时不调用清除，避免注销阶段再抛不支持异常。
-      await _bridge.clearOverride();
-      _appliedPort = null;
-      _appliedEngineId = null;
-      _log.info('override.cleared');
-    }
-    if (top != null && top._usingDirect && !top._directPending) {
-      top._port.value = null;
+    } else {
+      if (_appliedPort != null) {
+        // 从未下发过（含系统不支持）时不调用清除，避免注销阶段再抛不支持异常。
+        await _bridge.clearOverride();
+        _appliedPort = null;
+        _appliedEngineId = null;
+        _log.info('override.cleared');
+      }
+      if (top != null &&
+          top.useCampusVpn &&
+          top._usingDirect &&
+          !top._directPending) {
+        await _applyCampusDirect();
+        top._setRoute(const CampusWebRouteDirect());
+      } else {
+        // 非校园页在栈顶或栈为空时，Windows 校园中继保持阻断，防止下层校园页静默直连。
+        await _applyCampusBlocked();
+        if (top != null && !top.useCampusVpn) {
+          top._setRoute(const CampusWebRouteDirect());
+        }
+      }
     }
   }
 
@@ -389,12 +445,18 @@ class CampusWebVpn {
     final detector = _activeDetector;
     if (detector == null) return;
     final top = _stack.lastOrNull;
-    if (top != null &&
-        top.useCampusVpn &&
-        top._prepared &&
-        _tunnel.foreground) {
-      unawaited(_reevaluateRoute(top, reason: 'network_epoch'));
-      return;
+    if (top != null && top.useCampusVpn && top._prepared) {
+      if (top._usingDirect) {
+        // 网络切换瞬间先撤回直连授权并断开存量直连 socket（含后台切网与探测窗口），
+        // 确认仍在校内后再放行，严格 fail-closed。
+        top._directPending = true;
+        top._setRoute(const CampusWebRouteBlocked());
+        unawaited(_enqueue(_applyCampusBlocked));
+      }
+      if (_tunnel.foreground) {
+        unawaited(_reevaluateRoute(top, reason: 'network_epoch'));
+        return;
+      }
     }
     if (_stopReason == 'disconnected') {
       final version = _stopReasonVersion;
@@ -468,7 +530,8 @@ class CampusWebVpn {
         if (previousEngineId != null) {
           await _releaseTunnelForDirect(expectedEngineId: previousEngineId);
         }
-      } else if (_appliedPort != null) {
+      } else if (_appliedPort != null ||
+          _appliedCampusRoute != const CampusWebRouteDirect()) {
         final previousEngineId =
             _appliedEngineId ?? _tunnel.readySession?.engineId;
         try {
@@ -515,8 +578,10 @@ class CampusWebVpn {
       }
       lease._usingDirect = false;
       lease._directPending = false;
+      lease._setRoute(const CampusWebRouteBlocked());
       _log.info('route.switched_vpn', fields: {'reason': reason});
       try {
+        await _enqueue(_applyCampusBlocked);
         await _tunnel.ensureReady(userInitiated: true);
         if (seq != _routeSyncSeq ||
             lease._released ||
@@ -571,6 +636,12 @@ class CampusWebVpn {
     } else if (!change.recoverable) {
       _stopReason = change.reason;
       _stopReasonVersion++;
+      // 断网、解绑等不可恢复停止到达时，即使栈顶页面尚未 prepared，也必须立即阻断校园中继。
+      final activeTop = _stack.lastOrNull;
+      if (activeTop != null && activeTop.useCampusVpn) {
+        activeTop._setRoute(const CampusWebRouteBlocked());
+      }
+      unawaited(_enqueue(_applyCampusBlocked));
     } else if (change.reason == 'network_changed' &&
         _stopReason == 'disconnected') {
       // 网络恢复到非离线状态后清除旧断网停止原因；解绑原因仍保留至再次校验绑定通过。
@@ -606,6 +677,8 @@ class CampusWebVpn {
       }
       return;
     }
+    top._setRoute(const CampusWebRouteBlocked());
+    unawaited(_enqueue(_bridge.setCampusBlocked));
     // 后台期间不重连，回前台时网关会再次通知；后台退避由网关自己判定。
     if (!_tunnel.foreground) return;
     if (_activeDetector != null) {
@@ -659,6 +732,10 @@ class CampusWebVpn {
   void _lost(CampusWebVpnLease lease, PortalException error) {
     if (lease._released || !lease._prepared) return;
     lease._prepared = false;
+    if (lease.useCampusVpn) {
+      lease._setRoute(const CampusWebRouteBlocked());
+      unawaited(_enqueue(_applyCampusBlocked));
+    }
     _log.warning(
       'session.lost',
       error: error,
@@ -691,7 +768,12 @@ class CampusWebVpn {
 
 /// 一个 WebView 页面在 [CampusWebVpn] 栈中的登记。
 class CampusWebVpnLease {
-  CampusWebVpnLease._(this._owner, this.useCampusVpn, this._onLost);
+  CampusWebVpnLease._(this._owner, this.useCampusVpn, this._onLost)
+    : _route = ValueNotifier<CampusWebRoute>(
+        useCampusVpn
+            ? const CampusWebRouteBlocked()
+            : const CampusWebRouteDirect(),
+      );
 
   final CampusWebVpn _owner;
 
@@ -699,12 +781,27 @@ class CampusWebVpnLease {
   final bool useCampusVpn;
   final void Function(PortalException error)? _onLost;
   // 仅更新栈顶页；被覆盖的校园页不能因打开直连页面而切换到公网。
+  final ValueNotifier<CampusWebRoute> _route;
   final _port = ValueNotifier<int?>(null);
+
+  /// 明确区分「阻断 / 确认直连 / 经代理端口」三态路由。
+  ValueListenable<CampusWebRoute> get route => _route;
+
+  /// 当前代理端口（兼容读取，需严格区分阻断与直连时请使用 [route]）。
   ValueListenable<int?> get proxyPort => _port;
+
   bool _prepared = false;
   bool _released = false;
   bool _usingDirect = false;
   bool _directPending = false;
+
+  void _setRoute(CampusWebRoute next) {
+    _route.value = next;
+    _port.value = switch (next) {
+      CampusWebRouteProxy(:final port) => port,
+      CampusWebRouteDirect() || CampusWebRouteBlocked() => null,
+    };
+  }
 
   /// 加载页面前调用：本页在栈顶时，等代理设置生效（走 VPN 时还要等隧道就绪）后返回。
   ///
