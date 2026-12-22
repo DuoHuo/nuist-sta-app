@@ -1,0 +1,113 @@
+name: Dependabot Pub Lock
+
+# Dependabot 的 pub 更新器使用其容器内最新版 Flutter，与项目固定的 Flutter 版本存在
+# flutter_test 传递依赖（如 test_api / listen）差异。本工作流在 Dependabot 更新
+# pub 依赖后，用与 ci.yml / build-release.yml 一致的 Flutter 版本重算并提交 pubspec.lock。
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 要同步 pubspec.lock 的同仓库 PR 编号（例如 97）
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: read
+
+# 不取消已在运行的同步任务，同一 PR 按顺序排队。
+concurrency:
+  group: dependabot-pub-lock-${{ github.event.pull_request.number || inputs.pr_number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync-pubspec-lock:
+    # 仅允许同仓库由 dependabot[bot] 发起的 pub PR 或手动触发；
+    # 使用自定义 PAT 推送同步提交后，actor 不再是 dependabot[bot]，不会循环触发。
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.actor == 'dependabot[bot]' &&
+       github.event.pull_request.user.login == 'dependabot[bot]' &&
+       startsWith(github.event.pull_request.head.ref, 'dependabot/pub/') &&
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve target branch
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.DEPENDABOT_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          INPUT_PR: ${{ inputs.pr_number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request_target" ]; then
+            test -n "$PR_HEAD_REF"
+            echo "ref=$PR_HEAD_REF" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! [[ "$INPUT_PR" =~ ^[0-9]+$ ]]; then
+            echo "::error::pr_number 必须是纯数字，当前为 $INPUT_PR"
+            exit 1
+          fi
+
+          info="$(gh api "repos/$REPO/pulls/$INPUT_PR")"
+          state="$(jq -r '.state' <<<"$info")"
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"$info")"
+          head_ref="$(jq -r '.head.ref // ""' <<<"$info")"
+          if [ "$state" != "open" ]; then
+            echo "::error::PR #$INPUT_PR 当前状态为 $state，仅支持打开中的 PR"
+            exit 1
+          fi
+          if [ "$head_repo" != "$REPO" ]; then
+            echo "::error::PR #$INPUT_PR 来自外部 fork（$head_repo），不允许写回"
+            exit 1
+          fi
+          test -n "$head_ref"
+          echo "ref=$head_ref" >> "$GITHUB_OUTPUT"
+
+      # 如需推送后自动重新触发 ci.yml / commit-lint.yml，请在仓库 Secrets 中配置
+      # DEPENDABOT_SYNC_TOKEN（Fine-grained PAT，仅需本仓库 Contents: Read and write）。
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          token: ${{ secrets.DEPENDABOT_SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # 与 ci.yml / build-release.yml 保持同一 Flutter 版本。
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.4'
+          channel: stable
+          cache: true
+
+      # 安全边界：仅运行 flutter pub get 解析锁文件，不执行 PR 中的任何脚本或测试代码。
+      - name: Sync pubspec.lock
+        env:
+          TARGET_REF: ${{ steps.target.outputs.ref }}
+          HAS_CUSTOM_TOKEN: ${{ secrets.DEPENDABOT_SYNC_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          flutter pub get
+          if git diff --quiet -- pubspec.lock; then
+            echo "pubspec.lock 已与当前固定 Flutter 版本一致，无需提交。"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pubspec.lock
+          git commit -m "build(deps): 按固定 Flutter 版本同步 pubspec.lock"
+          git push origin "HEAD:refs/heads/${TARGET_REF}"
+
+          if [ "$HAS_CUSTOM_TOKEN" != "true" ]; then
+            echo "::notice::当前使用默认 GITHUB_TOKEN 推送，GitHub 不会自动重跑 CI；如需自动重跑请配置 DEPENDABOT_SYNC_TOKEN Secret，或手动重跑该 PR 的 CI。"
+          fi

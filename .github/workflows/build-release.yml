@@ -205,7 +205,7 @@ jobs:
           key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}-cmake-3.22.1
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # 与普通 CI 一样，使用仓库固定的 Rust 工具链和 Android target。
       - name: Set up Rust

@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: flutter-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   rust-test:
@@ -128,7 +128,7 @@ jobs:
           cache: true
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # 启动图标必须由 assets/images/app_icon.png 经 flutter_launcher_icons 生成，且已提交。
       - name: Check launcher icons
@@ -217,7 +217,7 @@ jobs:
           key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}-cmake-3.22.1
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       # 在 crate 目录执行，让 rustup 按 rust-toolchain.toml 安装固定工具链和 Android target。
       - name: Set up Rust
@@ -325,7 +325,7 @@ jobs:
           key: android-ndk-${{ runner.os }}-${{ env.NDK_VERSION }}-cmake-3.22.1
 
       - name: Install dependencies
-        run: flutter pub get
+        run: flutter pub get --enforce-lockfile
 
       - name: Set up Rust
         working-directory: native/vpn
