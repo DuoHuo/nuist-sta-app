@@ -7,36 +7,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../../../core/navigation/app_navigation.dart';
 import '../../../core/app_info.dart';
 import '../../../core/auth/passkey_bundle.dart';
-import '../../../core/config/campus_config.dart';
 import '../../../core/colors.dart';
+import '../../../core/config/campus_config.dart';
+import '../../../core/layout/windows_detail.dart';
 import '../../../core/logging/app_log.dart';
 import '../../../core/logging/diagnostic_error.dart';
+import '../../../core/navigation/app_navigation.dart';
 import '../../../core/network/campus_web_vpn.dart';
 import '../../../core/network/web_diagnostics.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import '../../../core/windows_webview.dart';
 import 'portal_binding_actions.dart';
 
+part 'mobile/portal_bind_page.dart';
+part 'windows/portal_bind_page.dart';
+
 /// 「绑定统一门户」页：内嵌门户登录，登录后自动跳到「账户安全-通行密钥」，
 /// 注入 assets/js/portal_passkey.js 完成软件 Passkey 注册，私钥包经
 /// JavaScriptChannel 回传后存入安全存储。
-class PortalBindPage extends StatefulWidget {
-  const PortalBindPage({super.key});
+abstract class _PortalBindPageInput extends StatefulWidget {
+  const _PortalBindPageInput({super.key});
 
   // 门户根地址会 302 到 http://…/authserver/login，Android WebView 禁止明文流量，
   // 所以直接从登录页进；后续任何 http 跳转也一律改写成 https（见 _rewriteToHttps）。
   // 登录后落到个人中心，脚本自己把 SPA 路由到 #/accountsecurity。
   static final portalHost = CampusHosts.authserver;
   static final portalUrl = 'https://$portalHost/authserver/login';
-
-  @override
-  State<PortalBindPage> createState() => _PortalBindPageState();
 }
 
-class _PortalBindPageState extends State<PortalBindPage> {
+abstract class _PortalBindPageState<T extends _PortalBindPageInput>
+    extends State<T> {
   static final _log = AppLog.logger('shell.profile.portal_bind');
 
   static const _channelName = 'NuistPasskey';
@@ -71,7 +73,8 @@ class _PortalBindPageState extends State<PortalBindPage> {
       policy: WindowsWebViewPolicy(
         profile: 'portal',
         allowedBridgeOrigin: (uri, _) =>
-            uri.scheme == 'https' && uri.host == PortalBindPage.portalHost,
+            uri.scheme == 'https' &&
+            uri.host == _PortalBindPageInput.portalHost,
       ),
     );
     _controller
@@ -124,7 +127,7 @@ class _PortalBindPageState extends State<PortalBindPage> {
   static String? _rewriteToHttps(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.scheme != 'http') return null;
-    if (uri.host != PortalBindPage.portalHost) return null;
+    if (uri.host != _PortalBindPageInput.portalHost) return null;
     return uri.replace(scheme: 'https').toString();
   }
 
@@ -145,7 +148,9 @@ class _PortalBindPageState extends State<PortalBindPage> {
           );
         }
         await _vpn.prepare();
-        await _controller.loadRequest(Uri.parse(PortalBindPage.portalUrl));
+        await _controller.loadRequest(
+          Uri.parse(_PortalBindPageInput.portalUrl),
+        );
       }),
     );
   }
@@ -177,7 +182,8 @@ class _PortalBindPageState extends State<PortalBindPage> {
     await _bindingFlow.run(
       () => _log.operation(
         'registration.switch_account',
-        () => _controller.loadRequest(Uri.parse(PortalBindPage.portalUrl)),
+        () =>
+            _controller.loadRequest(Uri.parse(_PortalBindPageInput.portalUrl)),
       ),
     );
   }
@@ -354,67 +360,5 @@ class _PortalBindPageState extends State<PortalBindPage> {
       _hint = '正在重新加载…';
     });
     _controller.reload();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final error = _error;
-    // WebView 里是门户自己的页面，不注入任何样式脚本，只适配容器层。
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('绑定统一门户'),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(2),
-          // 加载完成后隐藏；value 传 null 会变成无限循环的不确定进度动画。
-          child: _progress < 100
-              ? LinearProgressIndicator(
-                  minHeight: 2,
-                  value: _progress / 100,
-                  color: Theme.of(context).colorScheme.primary,
-                  backgroundColor: palette.rowDivider,
-                )
-              : const SizedBox(height: 2),
-        ),
-      ),
-      body: Column(
-        children: [
-          Material(
-            color: error == null
-                ? Theme.of(context).colorScheme.primaryContainer
-                : Theme.of(context).colorScheme.errorContainer,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-              child: Row(
-                children: [
-                  Icon(
-                    error == null ? Icons.info_outline : Icons.error_outline,
-                    size: 18,
-                    color: error == null
-                        ? Theme.of(context).colorScheme.onPrimaryContainer
-                        : Theme.of(context).colorScheme.onErrorContainer,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      error ?? _hint,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ),
-                  if (error != null)
-                    TextButton(onPressed: _retry, child: const Text('重试'))
-                  else if (!_finished)
-                    TextButton(
-                      onPressed: _switchAccount,
-                      child: const Text('换个账号'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          Expanded(child: WebViewWidget(controller: _controller)),
-        ],
-      ),
-    );
   }
 }

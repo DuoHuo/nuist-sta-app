@@ -2,17 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
-import '../../core/layout/desktop_study_row.dart';
-import '../../core/layout/study_card_density.dart';
-import '../../core/navigation/app_navigation.dart';
-import '../../core/refresh/refresh_feedback.dart';
 import 'labor_score_controller.dart';
+import 'labor_score_display.dart';
 import 'labor_score_models.dart';
 
+export 'labor_score_display.dart';
+
 /// 劳动小程序自己的配色：标题图标用绿色。
-const kLaborColor = Color(0xFF00B42A);
 
 /// 学习页的「劳动积分」卡片：官方核算的总积分 + 确认状态 + 核算日期，
 /// 下面四个分项（理论 / 生活 / 服务 / 专业），整卡可点进详情页。
@@ -55,22 +55,6 @@ class _LaborScoreCardState extends State<LaborScoreCard> {
       builder: (context, _) {
         final c = _controller;
         final score = c.score;
-        if (StudyCardDensityScope.isCompact(context)) {
-          final total = score?.official?.total ?? '';
-          return DesktopStudyRow(
-            title: '劳动积分',
-            location: '/apps/labor-score',
-            value: score == null
-                ? null
-                : total.isEmpty
-                ? '尚未核算'
-                : '$total 分',
-            bound: c.portalBound,
-            loading: c.loading,
-            error: c.error,
-            retry: c.refresh,
-          );
-        }
         final error = c.error;
 
         final Widget body;

@@ -6,11 +6,16 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/network/campus_web_vpn.dart';
 import '../../core/network/web_diagnostics.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/windows_webview.dart';
 import 'announcement_models.dart';
+
+part 'mobile/announcement_web_page.dart';
+part 'windows/announcement_web_page.dart';
 
 /// 构造公告外链页面的工厂；测试环境没有 WebView 平台实现，可替换为伪页面。
 typedef AnnouncementWebPageBuilder = Widget Function(AnnouncementLink link);
@@ -19,20 +24,21 @@ typedef AnnouncementWebPageBuilder = Widget Function(AnnouncementLink link);
 ///
 /// 仅测试应覆盖此值，用完需恢复。
 AnnouncementWebPageBuilder announcementWebPageBuilder = (link) =>
-    AnnouncementWebPage(link: link);
+    PlatformCapabilities.view(
+      mobile: AnnouncementWebPage.new,
+      windows: WindowsAnnouncementWebPage.new,
+    )(link: link);
 
 /// 公告外链的应用内浏览器：只允许 https 导航，不注入门户会话，不经校园 VPN。
-class AnnouncementWebPage extends StatefulWidget {
-  const AnnouncementWebPage({super.key, required this.link});
+abstract class _AnnouncementWebPageInput extends StatefulWidget {
+  const _AnnouncementWebPageInput({super.key, required this.link});
 
   /// 要打开的链接，由 [AnnouncementLink.tryParse] 保证为 https。
   final AnnouncementLink link;
-
-  @override
-  State<AnnouncementWebPage> createState() => _AnnouncementWebPageState();
 }
 
-class _AnnouncementWebPageState extends State<AnnouncementWebPage> {
+abstract class _AnnouncementWebPageState<T extends _AnnouncementWebPageInput>
+    extends State<T> {
   late final WebViewController _controller;
   late final WebDiagnostics _diagnostics;
   // 外链可能从走 VPN 的小程序上方打开（更新日志链接），必须登记以清除下层代理。
@@ -142,54 +148,5 @@ class _AnnouncementWebPageState extends State<AnnouncementWebPage> {
     } else {
       Navigator.of(context).pop();
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final loading = _progress > 0 && _progress < 100;
-    return PopScope(
-      canPop: !_canGoBack,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _onBack();
-      },
-      child: Scaffold(
-        appBar: AppBar(
-          leading: IconButton(
-            tooltip: '关闭',
-            icon: const Icon(Icons.close),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          title: Text(
-            _pageTitle ?? widget.link.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          actions: [
-            IconButton(
-              tooltip: '复制链接',
-              icon: const Icon(Icons.copy),
-              onPressed: _copyLink,
-            ),
-          ],
-          bottom: loading
-              ? PreferredSize(
-                  preferredSize: const Size.fromHeight(2),
-                  child: LinearProgressIndicator(
-                    value: _progress / 100,
-                    minHeight: 2,
-                    color: palette.accent,
-                  ),
-                )
-              : null,
-        ),
-        // 网页内容是学校自己的页面，不做任何注入或反色，只适配容器层。
-        body: _error != null
-            ? Center(
-                child: Text(_error!, style: TextStyle(color: palette.hint)),
-              )
-            : WebViewWidget(controller: _controller),
-      ),
-    );
   }
 }

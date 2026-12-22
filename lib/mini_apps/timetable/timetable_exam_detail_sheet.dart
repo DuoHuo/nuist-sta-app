@@ -8,7 +8,7 @@ import 'timetable_controller.dart';
 import 'timetable_entry_edit_page.dart';
 import 'timetable_entry_form_widgets.dart';
 import 'timetable_exam_parser.dart';
-import 'timetable_exams_card.dart';
+import 'timetable_exam_summary.dart';
 import 'timetable_persistence_feedback.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_schedule_event_layout.dart';

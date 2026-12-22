@@ -125,7 +125,33 @@ const demoWebManifest = AppManifest(
 - 有详情页时（如 `lib/mini_apps/score/score_manifest.dart`）用普通 `AppManifest`，不想出现在首页宫格就设 `showInHomeGrid: false`。卡片内用 `AppNavigation.push(context, '/apps/scores')` 进详情。
 - 只有卡片、没有详情页时（如 `student_info`、`academic`）用 `AppManifest.cardOnly(...)`，不用补占位页。
 
-`order` 越小越靠前，同值按 `id` 排序；`group`（`StudyCardGroup.header` / `academicSummary` / `standard`）用于声明语义分组，供桌面壳按分组组合卡片而无需硬编码模块 ID。卡片内部通过 `StudyCardDensityScope.isCompact(context)` 读取壳注入的紧凑密度，不直接判断平台或窗口状态。卡片挂载时自行调用 Controller 的 `ensureStarted()`。
+`order` 越小越靠前，同值按 `id` 排序；`group`（`StudyCardGroup.header` / `academicSummary` / `standard`）用于声明语义分组，供桌面壳按分组组合卡片而无需硬编码模块 ID。卡片按页面可见性启动 Controller，隐藏时只预加载缓存。
+
+### 为 Windows 提供独立页面和卡片
+
+每个模块只在 `registry.dart` 登记一次。移动端原生页面使用 `entry`，桌面页面使用 `AppManifest.windowsBuilder`。首页和学习页分别在其贡献对象中声明自己的 `windowsBuilder`，参数与对应的 `builder` 一致。原生模块缺省时保留兼容回退，仓库内置模块要提供独立视图。网页型模块由路由选择平台容器，沿用原有的登录、校园网络策略和官方网页。
+
+以成绩模块为例，两端通过同一个 `ScoreController` 获取数据。以下是注册项的关键字段。
+
+```dart
+entry: (_) => const ScorePage(),
+windowsBuilder: (_) => const WindowsScorePage(),
+studyCard: StudyCardContribution(
+  order: 30,
+  group: StudyCardGroup.academicSummary,
+  builder: (_) => const ScoreCard(),
+  windowsBuilder: (_) => const WindowsScoreCard(),
+  onRefresh: _studyRefresh,
+),
+```
+
+页面库 `score_page.dart` 保存共用的输入和事件。移动端和桌面端的视图分别在 `mobile/score_page.dart`、`windows/score_page.dart` 中绘制。使用 `part of` 的视图从所属库导入类型。独立卡片直接导入本模块的 Controller，避免一个平台的卡片包裹另一个平台的卡片。
+
+- 首页卡片可设置 `windowsPosition`。默认 `normal` 放在校园服务之后，`agenda` 放在之前，`sidebar` 用于双栏概览右侧。仅默认可见、整行并已提供 Windows 构建器的卡片会移入右侧。
+- 服务入口可在 `AppManifest` 设置 `windowsTile`，例如 `(order: 20, icon: Icons.menu_book_outlined, color: Color(0xFF11BCB2))`。未配置的入口沿用通用图标。
+- 继续使用同一 Controller 和刷新回调。检查未绑定、空数据、加载失败、重试及窗口缩放。移动端半宽卡片仍须适应正方形约束。
+- Windows 在可伸展的高度约束下调用整行构建器。用 `LayoutBuilder` 读取实际宽度，避免在纵向无界的 `Column` 里放置 `Expanded`。仅提供正方形视图的兼容卡片仍会获得有限高度。支持更窄布局的模块可在 `HomeCardContribution` 声明 `windowsQuarter: true`，参见电费与考试安排。
+- 点击顶栏的「整理卡片」或页尾的「整理首页」。拖动标题跨栏排序，拖动右下角改变尺寸，双击手柄恢复这张卡片的默认大小。百分比菜单可以指定宽度或移到另一栏。调整时检查窗口缩放后内容仍可读、放宽后首选宽度恢复、取消编辑不写入配置。
 
 ### 接入刷新
 

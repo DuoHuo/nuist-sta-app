@@ -17,6 +17,7 @@ import '../mini_apps/timetable/timetable_controller.dart';
 import 'announcement/announcement_controller.dart';
 import 'announcement/announcement_overlay.dart';
 import 'update/update_controller.dart';
+import 'windows/windows_board_controller.dart';
 
 /// Windows 桌面共用导航和概览工具栏。
 ///
@@ -61,8 +62,28 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
     setState(() => _refreshing = true);
     try {
       final apps = widget.registry.apps;
-      final includeHome = widget.overview || widget.current == 0;
-      final includeStudy = widget.overview || widget.current == 1;
+      final board = WindowsBoardScope.of(context);
+      final slots = board
+          ?.resolve(BoardCard.catalog(widget.registry, board.current))
+          .slots;
+      final visible = slots?.where(
+        (slot) =>
+            !slot.hidden &&
+            (widget.overview || slot.right == (widget.current == 1)),
+      );
+      final includeHome =
+          widget.overview ||
+          widget.current == 0 ||
+          visible?.any((slot) => slot.id.startsWith('home:')) == true;
+      final includeStudy =
+          widget.overview ||
+          widget.current == 1 ||
+          visible?.any(
+                (slot) =>
+                    slot.id.startsWith('study:') ||
+                    slot.id == BoardCard.summaryId,
+              ) ==
+              true;
       final batch = await SilentRefresh.runAll(
         'shell.desktop',
         {
@@ -132,6 +153,7 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
     final navHeight = DesktopToolbar.heightOf(context, overview: false);
     final hasDetail = widget.navigation.hasDetails(widget.current);
     final showRefresh = widget.overview || (!hasDetail && widget.current != 2);
+    final board = WindowsBoardScope.of(context);
     return Column(
       children: [
         Container(
@@ -174,7 +196,7 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
                         ClipRRect(
                           borderRadius: BorderRadius.circular(8),
                           child: Image.asset(
-                            'assets/images/app_icon.png',
+                            'assets/images/app_icon_mascot_color.png',
                             width: 32,
                             height: 32,
                             cacheWidth: 96,
@@ -213,6 +235,20 @@ class _DesktopToolbarState extends State<DesktopToolbar> {
                           ),
                         ),
                       ),
+                      if (board != null && showRefresh && !compactNav)
+                        ListenableBuilder(
+                          listenable: board,
+                          builder: (context, _) => board.editing
+                              ? const SizedBox.shrink()
+                              : IconButton(
+                                  tooltip: '整理卡片',
+                                  icon: const Icon(
+                                    Icons.tune_rounded,
+                                    size: 20,
+                                  ),
+                                  onPressed: () => board.begin(widget.registry),
+                                ),
+                        ),
                       if (showRefresh)
                         IconButton(
                           key: const Key('desktop_toolbar_refresh'),

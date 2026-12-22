@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/layout/windows_detail.dart';
 import '../../core/logging/app_log.dart';
 import 'campus_building_model.dart';
 import 'campus_building_model_page.dart';
@@ -11,29 +12,27 @@ import 'campus_map_source.dart';
 import 'campus_map_widgets.dart';
 import 'campus_photo_gallery_page.dart';
 
-/// 地物详情页：建筑、地点 POI、通用地物共用同一个页面。
-///
-/// 三类地物各有稳定编号（建筑 `building_id` / POI `poi_id` / 通用地物
-/// `feature_id`），因此都能被单独打开、分享与深链（路由 `/place/:placeId`）。
-/// 页面按编号自行取数，不依赖地图页是否已经打开；建筑专有的 3D 模型与实景
-/// 照片模块按数据源能力显示。
-///
-/// 注意：只有进了业务库的地物才有详情页。底图瓦片里的道路、绿地等要素没有
-/// 业务编号，点不开——要让某类地物能被点开，得先在管理台把它提交进库。
-class CampusPlaceDetailPage extends StatefulWidget {
-  const CampusPlaceDetailPage({super.key, required this.placeId, this.source});
+part 'mobile/campus_place_detail_page.dart';
+part 'windows/campus_place_detail_page.dart';
+
+abstract class _CampusPlaceDetailPageInput extends StatefulWidget {
+  const _CampusPlaceDetailPageInput({
+    super.key,
+    required this.placeId,
+    this.source,
+  });
 
   /// 地物编号：`feature:3`、`poi:8` 或建筑编号（如 `OSM-Way862952692`）。
   final String placeId;
 
   /// 从地图页进来时复用同一个数据源实例；为空时自建并在销毁时关闭。
   final CampusMapSource? source;
-
-  @override
-  State<CampusPlaceDetailPage> createState() => _CampusPlaceDetailPageState();
 }
 
-class _CampusPlaceDetailPageState extends State<CampusPlaceDetailPage> {
+abstract class _CampusPlaceDetailPageState<
+  T extends _CampusPlaceDetailPageInput
+>
+    extends State<T> {
   static final _log = AppLog.logger('campus_map.place_detail');
   MapPalette get colors => MapPalette.of(context);
 
@@ -95,27 +94,6 @@ class _CampusPlaceDetailPageState extends State<CampusPlaceDetailPage> {
             : '地物详情加载失败，请稍后重试';
       });
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final place = _place;
-    return Scaffold(
-      backgroundColor: colors.surface,
-      appBar: AppBar(
-        title: Text(
-          place != null && place.name.isNotEmpty ? place.name : '地物详情',
-        ),
-        backgroundColor: colors.panel,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? _ErrorView(message: _error!, onRetry: _load)
-          : _content(place!),
-    );
   }
 
   Widget _content(CampusPlace place) => ListView(

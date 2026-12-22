@@ -12,18 +12,20 @@ import '../../../core/auth/passkey_bundle.dart';
 import '../../../core/auth/passkey_store.dart';
 import '../../../core/auth/passkey_transfer.dart';
 import '../../../core/colors.dart';
+import '../../../core/layout/windows_detail.dart';
 import '../../../core/logging/app_log.dart';
 import 'portal_bind_widgets.dart';
 
-/// 导出通行密钥：设置 PIN → 生成加密文本 → 以二维码 / 复制 / 文件三种方式给出。
-class PortalExportPage extends StatefulWidget {
-  const PortalExportPage({super.key});
+part 'mobile/portal_export_page.dart';
+part 'windows/portal_export_page.dart';
 
-  @override
-  State<PortalExportPage> createState() => _PortalExportPageState();
+/// 导出通行密钥：设置 PIN → 生成加密文本 → 以二维码 / 复制 / 文件三种方式给出。
+abstract class _PortalExportPageInput extends StatefulWidget {
+  const _PortalExportPageInput({super.key});
 }
 
-class _PortalExportPageState extends State<PortalExportPage> {
+abstract class _PortalExportPageState<T extends _PortalExportPageInput>
+    extends State<T> {
   static final _log = AppLog.logger('shell.profile.portal_export');
 
   PasskeyBundle? _bundle;
@@ -124,26 +126,6 @@ class _PortalExportPageState extends State<PortalExportPage> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(AppSnackBar(content: Text(text)));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('导出通行密钥')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                12,
-                16,
-                24 + MediaQuery.paddingOf(context).bottom,
-              ),
-              children: _text == null ? _setupChildren() : _resultChildren(),
-            ),
-    );
   }
 
   List<Widget> _setupChildren() {

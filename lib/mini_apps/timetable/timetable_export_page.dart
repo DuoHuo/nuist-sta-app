@@ -4,27 +4,33 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
-import '../../core/network/owned_api_client.dart';
-import '../../core/ui/app_bottom_sheet.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/network/owned_api_client.dart';
 import '../../core/privacy/privacy_consent_dialog.dart';
+import '../../core/ui/app_bottom_sheet.dart';
 import 'timetable_controller.dart';
+import 'timetable_copy.dart';
 import 'timetable_export_api.dart';
 import 'timetable_export_models.dart';
-import 'timetable_copy.dart';
+
+part 'mobile/timetable_export_page.dart';
+part 'windows/timetable_export_page.dart';
 
 /// WakeUp 导出页：预览范围、生成口令与复制分享文本。
-class TimetableExportPage extends StatefulWidget {
-  const TimetableExportPage({super.key, required this.controller, this.api});
+abstract class _TimetableExportPageInput extends StatefulWidget {
+  const _TimetableExportPageInput({
+    super.key,
+    required this.controller,
+    this.api,
+  });
 
   final TimetableController controller;
   final TimetableExportApi? api;
-
-  @override
-  State<TimetableExportPage> createState() => _TimetableExportPageState();
 }
 
-class _TimetableExportPageState extends State<TimetableExportPage> {
+abstract class _TimetableExportPageState<T extends _TimetableExportPageInput>
+    extends State<T> {
   static final _log = AppLog.logger('timetable.export');
 
   late final TimetableExportApi _api;
@@ -203,109 +209,6 @@ class _TimetableExportPageState extends State<TimetableExportPage> {
           ),
         );
       },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final snapshot = _snapshot;
-    final share = _share;
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('导出到 WakeUp')),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          20,
-          20,
-          20 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          if (snapshot != null) ...[
-            Text(
-              snapshot.payload['name'] as String,
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w600,
-                color: palette.titleText,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '${snapshot.courseCount} 门课程、${snapshot.examCount} 场考试、${snapshot.otherCount} 个其他日程。',
-              style: TextStyle(color: palette.labelText),
-            ),
-            for (final warning in snapshot.warnings) ...[
-              const SizedBox(height: 12),
-              Text(warning, style: TextStyle(color: palette.warning)),
-            ],
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 20),
-            Text(
-              _error!,
-              key: const Key('timetable_export_error'),
-              style: TextStyle(color: palette.danger),
-            ),
-          ],
-          if (snapshot != null && share == null) ...[
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              key: const Key('timetable_export_generate'),
-              onPressed: _generating ? null : _generate,
-              icon: _generating
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.ios_share),
-              label: Text(
-                _generating
-                    ? '正在生成…'
-                    : _error == null
-                    ? '生成 WakeUp 口令'
-                    : '重新生成',
-              ),
-            ),
-          ],
-          if (share != null) ...[
-            const SizedBox(height: 24),
-            SelectableText(
-              share.shareText,
-              key: const Key('timetable_export_share_id'),
-              style: TextStyle(
-                fontSize: 15,
-                color: palette.labelText,
-                height: 1.6,
-              ),
-            ),
-            if (snapshot != null && snapshot.skippedItems.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: InkWell(
-                  key: const Key('tt_export_skipped_link'),
-                  onTap: () => _showSkippedSheet(snapshot.skippedItems),
-                  child: Text(
-                    TimetableCopy.exportSkippedLinkLabel(
-                      snapshot.skippedItems.length,
-                    ),
-                    style: TextStyle(fontSize: 13, color: palette.hint),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: () => _copy(share.shareText, '已复制口令'),
-              icon: const Icon(Icons.copy_outlined),
-              label: const Text('复制口令'),
-            ),
-          ],
-        ],
-      ),
     );
   }
 }

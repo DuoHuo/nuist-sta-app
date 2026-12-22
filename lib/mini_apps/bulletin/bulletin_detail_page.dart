@@ -7,6 +7,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/auth/portal_exceptions.dart';
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/network/campus_web_vpn.dart';
@@ -16,10 +17,12 @@ import 'bulletin_attachment_preview_dialog.dart';
 import 'bulletin_detail_repository.dart';
 import 'bulletin_models.dart';
 
-/// 在应用内优先以原生排版阅读学校官网的公告正文。
-class BulletinDetailPage extends StatefulWidget {
+part 'mobile/bulletin_detail_page.dart';
+part 'windows/bulletin_detail_page.dart';
+
+abstract class _BulletinDetailPageInput extends StatefulWidget {
   /// 创建指定公告的详情阅读页。
-  const BulletinDetailPage({
+  const _BulletinDetailPageInput({
     super.key,
     required this.bulletin,
     this.api,
@@ -31,12 +34,10 @@ class BulletinDetailPage extends StatefulWidget {
 
   /// 可注入缓存与请求入口；生产环境与列表共用默认实例。
   final BulletinDetailRepository? repository;
-
-  @override
-  State<BulletinDetailPage> createState() => _BulletinDetailPageState();
 }
 
-class _BulletinDetailPageState extends State<BulletinDetailPage> {
+abstract class _BulletinDetailPageState<T extends _BulletinDetailPageInput>
+    extends State<T> {
   static final _log = AppLog.logger('bulletin.detail');
   late final BulletinDetailRepository _repository;
   BulletinDetailDocument? _detail;
@@ -274,59 +275,6 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
     if (vpn != null) unawaited(vpn.release());
     _progress.dispose();
     super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final detail = _detail;
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(
-        title: const Text('公告详情'),
-        actions: [
-          if (detail != null) ...[
-            IconButton(
-              tooltip: '刷新正文',
-              icon: const Icon(Icons.refresh),
-              onPressed: _refreshing ? null : _refreshDocument,
-            ),
-            IconButton(
-              tooltip: '复制全文',
-              icon: const Icon(Icons.copy_outlined),
-              onPressed: () => _copyDocument(detail),
-            ),
-          ],
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(2),
-          child: ValueListenableBuilder<int>(
-            valueListenable: _progress,
-            builder: (context, progress, _) =>
-                _webViewController != null && progress < 100
-                ? LinearProgressIndicator(
-                    minHeight: 2,
-                    value: progress / 100,
-                    color: palette.accent,
-                    backgroundColor: palette.rowDivider,
-                  )
-                : const SizedBox(height: 2),
-          ),
-        ),
-      ),
-      body: detail != null
-          ? _buildNativeDocument(detail, palette)
-          : _webViewController != null
-          ? _buildWebViewFallback(palette)
-          : _failed
-          ? Center(
-              child: OutlinedButton(
-                onPressed: _refreshing ? null : _refreshDocument,
-                child: const Text('公告加载失败，点击重试'),
-              ),
-            )
-          : const Center(child: CircularProgressIndicator()),
-    );
   }
 
   String get _metadata => [

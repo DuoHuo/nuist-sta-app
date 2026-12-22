@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'library_api.dart';
@@ -12,17 +13,16 @@ import 'library_detail_page.dart';
 import 'library_models.dart';
 import 'library_widgets.dart';
 
-/// 首页「图书馆」入口，馆藏可直接查询，借阅走统一门户。
-class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key, this.api});
+part 'mobile/library_page.dart';
+part 'windows/library_page.dart';
+
+abstract class _LibraryPageInput extends StatefulWidget {
+  const _LibraryPageInput({super.key, this.api});
 
   final LibraryApi? api;
-
-  @override
-  State<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends State<LibraryPage>
+abstract class _LibraryPageState<T extends _LibraryPageInput> extends State<T>
     with SingleTickerProviderStateMixin {
   late final _controller = LibraryController(widget.api ?? LibraryApi());
   late final _tabs = TabController(length: 2, vsync: this);
@@ -63,42 +63,12 @@ class _LibraryPageState extends State<LibraryPage>
     if (mounted) await _controller.reloadLoans();
   }
 
-  void _openBook(String id) {
-    Navigator.of(context).push<void>(
-      AppPageRoute(
-        builder: (context) =>
-            LibraryDetailPage(api: _controller.api, bookId: id),
-      ),
-    );
-  }
+  Widget _bookPage(String id);
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('图书馆'),
-      bottom: TabBar(
-        controller: _tabs,
-        onTap: (_) => FocusScope.of(context).unfocus(),
-        tabs: const [
-          Tab(text: '馆藏查询'),
-          Tab(text: '我的借阅'),
-        ],
-      ),
-    ),
-    backgroundColor: AppPalette.of(context).pageBg,
-    body: SafeArea(
-      top: false,
-      // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
-      bottom: false,
-      child: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, child) => TabBarView(
-          controller: _tabs,
-          children: [_buildCatalogue(context), _buildLoans(context)],
-        ),
-      ),
-    ),
-  );
+  void _openBook(String id) {
+    Navigator.of(context)
+        .push<void>(AppPageRoute(builder: (context) => _bookPage(id)));
+  }
 
   Widget _buildCatalogue(BuildContext context) => Column(
     children: [

@@ -9,6 +9,7 @@ class DesktopStudyRow extends StatelessWidget {
   const DesktopStudyRow({
     super.key,
     required this.title,
+    required this.icon,
     required this.location,
     required this.value,
     required this.bound,
@@ -18,6 +19,7 @@ class DesktopStudyRow extends StatelessWidget {
   });
 
   final String title;
+  final IconData icon;
   final String location;
   final String? value;
   final bool bound;
@@ -51,6 +53,8 @@ class DesktopStudyRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Row(
                 children: [
+                  Icon(icon, size: 18, color: p.labelText),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Text(
                       title,

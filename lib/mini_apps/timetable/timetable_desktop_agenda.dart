@@ -70,11 +70,11 @@ class _TimetableDesktopAgendaState extends State<TimetableDesktopAgenda> {
     return Material(
       color: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(16),
         side: BorderSide(color: p.divider),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -86,7 +86,7 @@ class _TimetableDesktopAgendaState extends State<TimetableDesktopAgenda> {
                         ? '今日课程'
                         : '周${_weekdayCn[date.weekday - 1]}课程',
                     style: TextStyle(
-                      fontSize: 16,
+                      fontSize: 18,
                       fontWeight: FontWeight.w600,
                       color: p.titleText,
                     ),
@@ -189,7 +189,7 @@ class _TimetableDesktopAgendaState extends State<TimetableDesktopAgenda> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    label,
+                    today ? '今天' : label,
                     maxLines: 1,
                     softWrap: false,
                     style: TextStyle(
@@ -283,7 +283,7 @@ class _TimetableDesktopAgendaState extends State<TimetableDesktopAgenda> {
               child: Container(
                 padding: const EdgeInsets.only(left: 12),
                 decoration: BoxDecoration(
-                  border: Border(left: BorderSide(color: accent, width: 3)),
+                  border: Border(left: BorderSide(color: accent, width: 4)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -304,9 +304,11 @@ class _TimetableDesktopAgendaState extends State<TimetableDesktopAgenda> {
             ),
             const SizedBox(width: 8),
             if (active || next)
-              SchedulePill(text: status, color: p.accent)
+              SchedulePill(text: status, color: next ? p.warning : p.accent)
             else
               Text(status, style: caption),
+            const SizedBox(width: 10),
+            Icon(Icons.chevron_right, size: 18, color: p.labelText),
           ],
         ),
       ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import 'innovation_credit_card.dart';
+import 'windows/innovation_credit_card.dart';
 import 'innovation_credit_controller.dart';
 import 'innovation_credit_page.dart';
 
@@ -12,10 +13,12 @@ const innovationCreditManifest = AppManifest(
   color: kInnovationColor,
   icon: Icons.lightbulb_outline,
   entry: _entry,
+  windowsBuilder: _windowsEntry,
   showInHomeGrid: false,
   onPortalBindingChanged: _portalBindingChanged,
   studyCard: StudyCardContribution(
     builder: _studyCard,
+    windowsBuilder: _windowsCard,
     order: 40,
     group: StudyCardGroup.academicSummary,
     onRefresh: _studyRefresh,
@@ -30,3 +33,9 @@ Future<void> _studyRefresh() => InnovationCreditController.instance.refresh();
 
 Future<void> _portalBindingChanged(bool bound) =>
     InnovationCreditController.instance.onPortalBindingChanged(bound);
+
+Widget _windowsCard(BuildContext context) =>
+    const WindowsInnovationCreditCard();
+
+Widget _windowsEntry(BuildContext context) =>
+    const WindowsInnovationCreditPage();

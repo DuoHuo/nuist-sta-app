@@ -4,6 +4,7 @@ import '../../core/app_manifest.dart';
 import '../../core/refresh/silent_refresh.dart';
 import 'timetable_controller.dart';
 import 'timetable_exams_card.dart';
+import 'windows/timetable_exams_card.dart';
 import 'timetable_exams_page.dart';
 
 /// 「考试安排」小程序注册信息（issue #30）。
@@ -12,14 +13,22 @@ import 'timetable_exams_page.dart';
 /// 本小程序只新增展示（卡片 + 全屏列表），不修改课表任何已有实现。
 /// 颜色取考试默认色 [kDefaultExamColor] 同款红，与课表里的考试格一致。
 const examScheduleManifest = AppManifest(
+  windowsTile: (
+    order: 60,
+    icon: Icons.assignment_outlined,
+    color: Color(0xff259dff),
+  ),
   id: 'exam-schedule',
   label: '考试安排',
   color: Color(0xFFC62828),
   glyph: '考',
   entry: _entry,
+  windowsBuilder: _windowsEntry,
   homeCard: _homeCard,
   homeCardContribution: HomeCardContribution(
     builder: _homeCardSized,
+    windowsBuilder: _windowsCard,
+    windowsQuarter: true,
     supportedSizes: {HomeCardSize.compact, HomeCardSize.full},
     defaultSize: HomeCardSize.compact,
     defaultOrder: 20,
@@ -44,3 +53,8 @@ Future<void> _homeRefresh() async {
 
 /// 绑定变更由课表模块统一处理；考试共享其状态，不重复同步或清理。
 Future<void> _portalBindingChanged(bool bound) async {}
+
+Widget _windowsCard(BuildContext context, HomeCardSize size) =>
+    const WindowsTimetableExamsCard();
+
+Widget _windowsEntry(BuildContext context) => const WindowsTimetableExamsPage();

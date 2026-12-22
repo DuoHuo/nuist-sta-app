@@ -474,6 +474,48 @@ void main() {
       );
     });
 
+    test('内置原生入口、首页和学习卡片都有独立的 Windows 构建器', () {
+      for (final app in appRegistry.apps) {
+        if (app.entry != null) {
+          expect(
+            app.pageBuilder(windows: false),
+            same(app.entry),
+            reason: app.id,
+          );
+          expect(app.windowsBuilder, isNotNull, reason: app.id);
+          expect(
+            app.pageBuilder(windows: true),
+            same(app.windowsBuilder),
+            reason: app.id,
+          );
+          expect(app.windowsBuilder, isNot(same(app.entry)), reason: app.id);
+        }
+        if (app.effectiveHomeCard case final home?) {
+          expect(home.windowsBuilder, isNotNull, reason: app.id);
+          expect(
+            home.windowsBuilder,
+            isNot(same(home.builder)),
+            reason: app.id,
+          );
+        }
+        if (app.studyCard case final study?) {
+          expect(study.windowsBuilder, isNotNull, reason: app.id);
+          expect(
+            study.windowsBuilder,
+            isNot(same(study.builder)),
+            reason: app.id,
+          );
+        }
+      }
+      const fallback = AppManifest(
+        id: 'fallback',
+        label: '通用入口',
+        color: Colors.blue,
+        entry: _entry,
+      );
+      expect(fallback.pageBuilder(windows: true), same(fallback.entry));
+    });
+
     test('学习卡片通过 StudyCardGroup 声明语义分组，不依赖硬编码模块 ID', () {
       final groups = {
         for (final app in appRegistry.studyApps) app.id: app.studyCard!.group,

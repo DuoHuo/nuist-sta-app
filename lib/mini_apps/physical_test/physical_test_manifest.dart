@@ -11,6 +11,11 @@ import '../../core/config/campus_config.dart';
 ///
 /// 主机名来自运行时解码的 [CampusHosts]，所以本常量是 `final` 而不是 `const`。
 final physicalTestManifest = AppManifest(
+  windowsTile: (
+    order: 100,
+    icon: Icons.monitor_heart_outlined,
+    color: const Color(0xfff07199),
+  ),
   id: 'physical-test',
   label: '体测成绩',
   color: const Color(0xFF13A8A8),

@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/time_format.dart';
-import 'innovation_credit_card.dart'
-    show kInnovationColor, gradeColor, gradeLabel, statusColor;
 import 'innovation_credit_controller.dart';
+import 'innovation_credit_display.dart'
+    show kInnovationColor, gradeColor, gradeLabel, statusColor;
 import 'innovation_credit_models.dart';
 
-/// 双创学分详情页：状态头（总分 / 成绩评定 / 项数）→ 全部已认定项目列表。
-class InnovationCreditPage extends StatefulWidget {
-  const InnovationCreditPage({super.key, this.controller});
+part 'mobile/innovation_credit_page.dart';
+part 'windows/innovation_credit_page.dart';
+
+abstract class _InnovationCreditPageInput extends StatefulWidget {
+  const _InnovationCreditPageInput({super.key, this.controller});
 
   /// 可注入独立状态；默认与学习页共享双创学分数据。
   final InnovationCreditController? controller;
-
-  @override
-  State<InnovationCreditPage> createState() => _InnovationCreditPageState();
 }
 
-class _InnovationCreditPageState extends State<InnovationCreditPage> {
+abstract class _InnovationCreditPageState<T extends _InnovationCreditPageInput>
+    extends State<T> {
   late final _controller =
       widget.controller ?? InnovationCreditController.instance;
 
@@ -28,45 +29,6 @@ class _InnovationCreditPageState extends State<InnovationCreditPage> {
   void initState() {
     super.initState();
     _controller.ensureStarted();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('双创学分')),
-      body: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          final c = _controller;
-          final credit = c.credit;
-          return CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  12,
-                  16,
-                  credit == null ? 24 : 12,
-                ),
-                sliver: SliverToBoxAdapter(child: _StatusHeader(controller: c)),
-              ),
-              if (credit != null)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    0,
-                    16,
-                    24 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  sliver: _ItemList(items: credit.items),
-                ),
-            ],
-          );
-        },
-      ),
-    );
   }
 }
 

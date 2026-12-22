@@ -2,16 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
-import '../../core/layout/desktop_study_row.dart';
-import '../../core/layout/study_card_density.dart';
-import '../../core/navigation/app_navigation.dart';
-import '../../core/refresh/refresh_feedback.dart';
 import 'score_controller.dart';
+import 'score_display.dart';
 import 'score_models.dart';
 
-const kScoreColor = Color(0xFF7C4DFF);
+export 'score_display.dart';
 
 /// 学习页的成绩查询卡片：展示最近学期概况，点击进入全部成绩。
 class ScoreCard extends StatefulWidget {
@@ -53,17 +52,6 @@ class _ScoreCardState extends State<ScoreCard> {
         final report = c.report;
         final latest = report?.latestTerm;
         final summary = report?.summaryFor(latest);
-        if (StudyCardDensityScope.isCompact(context)) {
-          return DesktopStudyRow(
-            title: '成绩查询',
-            location: '/apps/scores',
-            value: summary == null ? null : '${summary.total} 门',
-            bound: c.portalBound,
-            loading: c.loading,
-            error: c.error,
-            retry: c.refresh,
-          );
-        }
         final Widget body;
         if (!c.portalBound) {
           body = _Placeholder(

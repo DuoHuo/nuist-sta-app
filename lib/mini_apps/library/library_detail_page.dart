@@ -6,23 +6,28 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import 'library_api.dart';
 import 'library_book_info_card.dart';
 import 'library_models.dart';
 import 'library_widgets.dart';
 
-/// 书目和馆藏分别加载，封面可用时补入书目信息。
-class LibraryDetailPage extends StatefulWidget {
-  const LibraryDetailPage({super.key, required this.api, required this.bookId});
+part 'mobile/library_detail_page.dart';
+part 'windows/library_detail_page.dart';
+
+abstract class _LibraryDetailPageInput extends StatefulWidget {
+  const _LibraryDetailPageInput({
+    super.key,
+    required this.api,
+    required this.bookId,
+  });
 
   final LibraryApi api;
   final String bookId;
-
-  @override
-  State<LibraryDetailPage> createState() => _LibraryDetailPageState();
 }
 
-class _LibraryDetailPageState extends State<LibraryDetailPage> {
+abstract class _LibraryDetailPageState<T extends _LibraryDetailPageInput>
+    extends State<T> {
   final _cancelToken = CancelToken();
   late Future<LibraryBookInfo> _info;
   late Future<Uint8List?> _cover;
@@ -86,55 +91,6 @@ class _LibraryDetailPageState extends State<LibraryDetailPage> {
     _copyFeedbackTimer?.cancel();
     _cancelToken.cancel();
     super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final heading = Theme.of(context).textTheme.titleMedium;
-    return Scaffold(
-      appBar: AppBar(title: const Text('馆藏详情')),
-      backgroundColor: palette.pageBg,
-      body: SafeArea(
-        top: false,
-        // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
-        bottom: false,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _buildDetails(heading, palette),
-            if (_isbnCopied case final copied?)
-              Positioned(
-                top: 8,
-                left: 16,
-                right: 16,
-                child: IgnorePointer(
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Material(
-                      color: palette.surface,
-                      elevation: 3,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: palette.divider),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 16),
-                        child: AppSnackBarContent(
-                          tone: copied
-                              ? AppSnackBarTone.success
-                              : AppSnackBarTone.error,
-                          child: Text(copied ? 'ISBN 已复制' : '无法复制 ISBN'),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _buildDetails(TextStyle? heading, AppPalette palette) => ListView(

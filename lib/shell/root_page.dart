@@ -1,49 +1,41 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/app_registry.dart';
 import '../core/colors.dart';
+import '../core/home/home_card_layout_store.dart';
 import '../core/layout/app_pane_layout.dart';
 import '../core/navigation/app_navigation.dart';
 import 'announcement/announcement_controller.dart';
 import 'announcement/announcement_overlay.dart';
 import 'desktop_toolbar.dart';
 import 'update/update_controller.dart';
+import 'windows/windows_board_controller.dart';
 
-/// 按窗口宽度展示一个或两个分支，各导航器始终留在同一个 Stack 槽位。
-class RootPage extends StatefulWidget {
-  const RootPage({
+part 'windows/root_page.dart';
+
+/// 两端共用分支导航器、焦点管理与返回登记，只向各自的壳提供窗口内容。
+abstract class _Shell extends StatefulWidget {
+  const _Shell({
     super.key,
     required this.navigationShell,
-    required this.registry,
     required this.navigation,
     required this.children,
     this.updates,
     this.announcements,
   });
-
   final StatefulNavigationShell navigationShell;
-  final AppRegistry registry;
   final AppNavigationController navigation;
   final List<Widget> children;
-
-  /// 宽屏全局通知入口与首页共用的控制器。
   final UpdateController? updates;
   final AnnouncementController? announcements;
-
-  @override
-  State<RootPage> createState() => _RootPageState();
 }
 
-class _RootPageState extends State<RootPage> {
-  final _lastRects = <int, Rect>{};
-  final _lastBarSpecs = <int, _BranchBarSpec>{};
-
+abstract class _ShellState<T extends _Shell> extends State<T> {
   @override
   void initState() {
     super.initState();
@@ -96,6 +88,83 @@ class _RootPageState extends State<RootPage> {
     super.dispose();
   }
 
+  Widget _pane(
+    int index,
+    Rect rect,
+    Size windowSize, {
+    required bool visible,
+    required bool wide,
+    bool desktopChrome = false,
+    _BranchBarSpec? barSpec,
+  }) => Positioned.fromRect(
+    key: ValueKey('app-pane-$index'),
+    rect: rect,
+    child: AppNavigationScope(
+      navigation: widget.navigation,
+      branch: index,
+      visible: visible,
+      wide: wide,
+      desktopChrome: desktopChrome,
+      child: Offstage(
+        offstage: !visible,
+        child: TickerMode(
+          enabled: visible,
+          child: FocusScope(
+            canRequestFocus: visible,
+            onKeyEvent: (_, event) {
+              widget.navigation.interact(index);
+              return KeyEventResult.ignored;
+            },
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => widget.navigation.interact(index),
+              child: _PaneMediaQuery(
+                rect: rect,
+                windowSize: windowSize,
+                child: ClipRect(
+                  child: NotificationListener<NavigationNotification>(
+                    // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记；
+                    // 可见分支内 PopScope 变化时同步外层返回接管状态。
+                    onNotification: (_) {
+                      if (!visible) return true;
+                      widget.navigation.syncBackRegistration();
+                      return false;
+                    },
+                    child: barSpec == null
+                        ? widget.children[index]
+                        : _BranchRootFrame(
+                            spec: barSpec,
+                            navigation: widget.navigation,
+                            child: widget.children[index],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Android 和 iOS 的底栏与平板双栏导航。
+class RootPage extends _Shell {
+  const RootPage({
+    super.key,
+    required super.navigationShell,
+    required super.navigation,
+    required super.children,
+    super.updates,
+    super.announcements,
+  });
+  @override
+  State<RootPage> createState() => _RootPageState();
+}
+
+class _RootPageState extends _ShellState<RootPage> {
+  final _lastRects = <int, Rect>{};
+  final _lastBarSpecs = <int, _BranchBarSpec>{};
   static const _phoneItems = <_TabItem>[
     _TabItem(Icons.home_outlined, Icons.home, '首页', 0),
     _TabItem(Icons.school_outlined, Icons.school, '学习', 1),
@@ -118,32 +187,20 @@ class _RootPageState extends State<RootPage> {
             final size = constraints.biggest;
             final textScaler = MediaQuery.textScalerOf(context);
             final layout = AppPaneLayout.resolveGeometry(
-              enableDesktop:
-                  !kIsWeb && defaultTargetPlatform == TargetPlatform.windows,
               size: size,
               viewPadding: MediaQuery.viewPaddingOf(context),
               displayFeatures: MediaQuery.displayFeaturesOf(context),
             );
             final navigation = widget.navigation;
-            final desktopChrome = layout.desktopChrome;
-            final current = navigation.updateLayout(
-              wide: layout.wide,
-              desktopChrome: desktopChrome,
-            );
-            final combined =
-                layout.wide &&
-                navigation.isVisible(0) &&
-                navigation.isVisible(1);
-            final toolbarHeight = desktopChrome
-                ? DesktopToolbar.heightOf(context, overview: combined)
-                : 0.0;
+            final current = navigation.updateLayout(wide: layout.wide);
+            final combined = layout.wide && current != 2;
             final selectedBranch = layout.wide
                 ? (current == 2 ? 2 : 0)
                 : current;
-            final region = desktopChrome || combined
-                ? layout.region
-                : current == 2
+            final region = current == 2
                 ? layout.windowRegion
+                : combined
+                ? layout.region
                 : layout.singleRegion;
             final barHeight = math
                 .max(56.0, 30 + textScaler.scale(10))
@@ -156,21 +213,10 @@ class _RootPageState extends State<RootPage> {
                 current: region,
             };
             // 面板背景延伸到系统栏下方，内容避让交给面板内的系统内边距。
-            final effectiveToolbarHeight = desktopChrome
-                ? math.min(toolbarHeight, layout.windowRegion.height)
-                : 0.0;
-            Rect paneRect(Rect rect) => desktopChrome
-                ? Rect.fromLTRB(
-                    rect.left,
-                    math.min(rect.bottom, rect.top + effectiveToolbarHeight),
-                    rect.right,
-                    rect.bottom,
-                  )
-                : layout.toWindowEdges(rect, size);
-            final singleRect = paneRect(region);
+            final singleRect = layout.toWindowEdges(region, size);
             final rects = <int, Rect>{
               for (final entry in safeRects.entries)
-                entry.key: paneRect(entry.value),
+                entry.key: layout.toWindowEdges(entry.value, size),
             };
             _lastRects.addAll(rects);
             // 底栏背景同样延伸到导航栏和两侧系统栏下方，按钮留在安全区内。
@@ -233,57 +279,27 @@ class _RootPageState extends State<RootPage> {
               backgroundColor: palette.pageBg,
               body: Stack(
                 children: [
-                  if (!desktopChrome)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      height: barSlotHeight,
-                      child: barBackground,
-                    ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: barSlotHeight,
+                    child: barBackground,
+                  ),
                   for (var index = 0; index < widget.children.length; index++)
                     _pane(
                       index,
-                      rects[index] ??
-                          (desktopChrome
-                              ? singleRect
-                              : _lastRects[index] ?? singleRect),
+                      rects[index] ?? _lastRects[index] ?? singleRect,
                       size,
                       visible: rects.containsKey(index),
                       wide: layout.wide,
-                      desktopChrome: desktopChrome,
                       barSpec: barSpecFor(
                         index,
                         rects[index] ?? _lastRects[index] ?? singleRect,
                         visible: rects.containsKey(index),
                       ),
                     ),
-                  if (desktopChrome)
-                    Positioned(
-                      left: layout.windowRegion.left,
-                      top: layout.windowRegion.top,
-                      right: size.width - layout.windowRegion.right,
-                      height: effectiveToolbarHeight,
-                      child: ClipRect(
-                        child: OverflowBox(
-                          alignment: Alignment.topCenter,
-                          minHeight: toolbarHeight,
-                          maxHeight: toolbarHeight,
-                          child: DesktopToolbar(
-                            registry: widget.registry,
-                            navigation: navigation,
-                            current: current,
-                            wide: layout.wide,
-                            overview: combined,
-                            updates:
-                                widget.updates ?? UpdateController.instance,
-                            announcements: widget.announcements,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (!desktopChrome &&
-                      combined &&
+                  if (combined &&
                       !(navigation.branchNavigatorKeys[1].currentState
                               ?.canPop() ??
                           false))
@@ -304,10 +320,9 @@ class _RootPageState extends State<RootPage> {
               ),
               // 全局提示只避让仍有底栏可见的面板，详情退场期间沿用详情布局。
               bottomNavigationBar:
-                  !desktopChrome &&
-                      safeRects.keys.any(
-                        (index) => !navigation.hasVisibleDetails(index),
-                      )
+                  safeRects.keys.any(
+                    (index) => !navigation.hasVisibleDetails(index),
+                  )
                   ? SizedBox(height: barSlotHeight)
                   : null,
             );
@@ -319,63 +334,6 @@ class _RootPageState extends State<RootPage> {
       ),
     );
   }
-
-  Widget _pane(
-    int index,
-    Rect rect,
-    Size windowSize, {
-    required bool visible,
-    required bool wide,
-    required bool desktopChrome,
-    required _BranchBarSpec barSpec,
-  }) => Positioned.fromRect(
-    key: ValueKey('app-pane-$index'),
-    rect: rect,
-    child: AppNavigationScope(
-      navigation: widget.navigation,
-      branch: index,
-      visible: visible,
-      wide: wide,
-      desktopChrome: desktopChrome,
-      child: Offstage(
-        offstage: !visible,
-        child: TickerMode(
-          enabled: visible,
-          child: FocusScope(
-            canRequestFocus: visible,
-            onKeyEvent: (_, event) {
-              widget.navigation.interact(index);
-              return KeyEventResult.ignored;
-            },
-            child: Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (_) => widget.navigation.interact(index),
-              child: _PaneMediaQuery(
-                rect: rect,
-                windowSize: windowSize,
-                child: ClipRect(
-                  child: NotificationListener<NavigationNotification>(
-                    // 隐藏分支的返回通知不能改写 Android 当前窗口的返回登记；
-                    // 可见分支内 PopScope 变化时同步外层返回接管状态。
-                    onNotification: (_) {
-                      if (!visible) return true;
-                      widget.navigation.syncBackRegistration();
-                      return false;
-                    },
-                    child: _BranchRootFrame(
-                      spec: barSpec,
-                      navigation: widget.navigation,
-                      child: widget.children[index],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 /// 完整窗口配置的订阅留在面板内，键盘变化不触发根壳几何重算。
@@ -419,9 +377,7 @@ class AppBranchRootPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     resizeToAvoidBottomInset: false,
     body: child,
-    bottomNavigationBar: AppNavigationScope.desktopChromeOf(context)
-        ? null
-        : const _BranchBottomBar(),
+    bottomNavigationBar: const _BranchBottomBar(),
   );
 }
 

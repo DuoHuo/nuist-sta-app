@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_select.dart';
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/time_format.dart';
@@ -11,21 +12,20 @@ import 'pu_hours_metrics.dart';
 import 'pu_models.dart';
 import 'pu_theme.dart';
 
-/// PU 已获活动与实践学时明细。
-class PuHoursPage extends StatefulWidget {
-  const PuHoursPage({super.key, required this.session, this.api});
+part 'mobile/pu_hours_page.dart';
+part 'windows/pu_hours_page.dart';
+
+abstract class _PuHoursPageInput extends StatefulWidget {
+  const _PuHoursPageInput({super.key, required this.session, this.api});
 
   /// 当前账号的查询接口，宿主可注入独立数据源。
   final PuApi? api;
 
   /// 当前已登录的 PU 会话。
   final PuSession session;
-
-  @override
-  State<PuHoursPage> createState() => _PuHoursPageState();
 }
 
-class _PuHoursPageState extends State<PuHoursPage> {
+abstract class _PuHoursPageState<T extends _PuHoursPageInput> extends State<T> {
   late final _api =
       widget.api ?? PuController.instance.client.queries(widget.session);
   (PuHours, List<PuActivity>, List<PuPractice>)? _records;
@@ -108,22 +108,6 @@ class _PuHoursPageState extends State<PuHoursPage> {
       _manualRefreshing = false;
       if (!ok) _error = '刷新失败，请稍后再试';
     });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final records = _records;
-    final summaryOnly = _summaryOnly;
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('PU 学时明细')),
-      body: records != null
-          ? _details(records)
-          : summaryOnly != null
-          ? _summaryWithLoading(summaryOnly)
-          : _loadingOrError(),
-    );
   }
 
   Widget _loadingOrError() {

@@ -2,15 +2,20 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/navigation/app_page.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/navigation/app_page.dart';
+import '../../core/platform_capabilities.dart';
 import 'campus_map_photos.dart';
 import 'campus_map_source.dart';
 import 'campus_map_widgets.dart';
 
+part 'mobile/campus_photo_gallery_page.dart';
+part 'windows/campus_photo_gallery_page.dart';
+
 /// 实拍图片浏览页：先看缩略图网格，点开进入大图左右翻页（百度地图式）。
-class CampusPhotoGalleryPage extends StatefulWidget {
-  const CampusPhotoGalleryPage({
+abstract class _CampusPhotoGalleryPageInput extends StatefulWidget {
+  const _CampusPhotoGalleryPageInput({
     super.key,
     required this.source,
     required this.buildingId,
@@ -24,12 +29,12 @@ class CampusPhotoGalleryPage extends StatefulWidget {
   final String buildingName;
   final List<CampusPhoto> initialPhotos;
   final String Function(String url)? resolveImageUrl;
-
-  @override
-  State<CampusPhotoGalleryPage> createState() => _CampusPhotoGalleryPageState();
 }
 
-class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
+abstract class _CampusPhotoGalleryPageState<
+  T extends _CampusPhotoGalleryPageInput
+>
+    extends State<T> {
   static final _log = AppLog.logger('campus_map.photos');
   MapPalette get colors => MapPalette.of(context);
 
@@ -118,34 +123,19 @@ class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
   void _openViewer(int index) {
     Navigator.of(context).push(
       AppPageRoute<void>(
-        builder: (_) => CampusPhotoViewerPage(
-          photos: _photos,
-          initialIndex: index,
-          buildingName: widget.buildingName,
-          resolveImageUrl: _resolveUrl,
-        ),
+        builder: (_) =>
+            PlatformCapabilities.view(
+              mobile: CampusPhotoViewerPage.new,
+              windows: WindowsCampusPhotoViewerPage.new,
+            )(
+              photos: _photos,
+              initialIndex: index,
+              buildingName: widget.buildingName,
+              resolveImageUrl: _resolveUrl,
+            ),
       ),
     );
   }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: colors.surface,
-    appBar: AppBar(
-      title: Text('${widget.buildingName} · 实拍图片'),
-      backgroundColor: colors.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      actions: [
-        MapIconButton(
-          icon: Icons.refresh_rounded,
-          label: '刷新实拍图片',
-          onPressed: _loading ? null : _load,
-        ),
-      ],
-    ),
-    body: _body(),
-  );
 
   Widget _body() {
     if (_loading) {
@@ -237,8 +227,8 @@ class _CampusPhotoGalleryPageState extends State<CampusPhotoGalleryPage> {
 }
 
 /// 大图浏览：左右翻页 + 双指缩放 + 页码/说明。
-class CampusPhotoViewerPage extends StatefulWidget {
-  const CampusPhotoViewerPage({
+abstract class _CampusPhotoViewerPageInput extends StatefulWidget {
+  const _CampusPhotoViewerPageInput({
     super.key,
     required this.photos,
     required this.buildingName,
@@ -250,12 +240,12 @@ class CampusPhotoViewerPage extends StatefulWidget {
   final String buildingName;
   final int initialIndex;
   final String Function(String url)? resolveImageUrl;
-
-  @override
-  State<CampusPhotoViewerPage> createState() => _CampusPhotoViewerPageState();
 }
 
-class _CampusPhotoViewerPageState extends State<CampusPhotoViewerPage> {
+abstract class _CampusPhotoViewerPageState<
+  T extends _CampusPhotoViewerPageInput
+>
+    extends State<T> {
   late final PageController _controller = PageController(
     initialPage: widget.initialIndex,
   );
@@ -265,70 +255,6 @@ class _CampusPhotoViewerPageState extends State<CampusPhotoViewerPage> {
   void dispose() {
     _controller.dispose();
     super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final current = widget.photos[_index];
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: Text(
-          widget.buildingName,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Center(
-              child: Text(
-                '${_index + 1}/${widget.photos.length}',
-                style: const TextStyle(fontSize: 13, color: Colors.white70),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: PageView.builder(
-              controller: _controller,
-              itemCount: widget.photos.length,
-              onPageChanged: (value) => setState(() => _index = value),
-              itemBuilder: (context, index) => InteractiveViewer(
-                maxScale: 4,
-                child: Center(
-                  child: _PhotoImage(
-                    photo: widget.photos[index],
-                    fit: BoxFit.contain,
-                    resolveImageUrl: widget.resolveImageUrl,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (current.label.isNotEmpty)
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                12,
-                20,
-                MediaQuery.paddingOf(context).bottom + 16,
-              ),
-              child: Text(
-                current.label,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 13),
-              ),
-            ),
-        ],
-      ),
-    );
   }
 }
 
@@ -490,13 +416,17 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
   void _open() {
     Navigator.of(context).push(
       AppPageRoute<void>(
-        builder: (_) => CampusPhotoGalleryPage(
-          source: widget.source,
-          buildingId: widget.buildingId,
-          buildingName: widget.buildingName,
-          initialPhotos: _photos,
-          resolveImageUrl: _resolveUrl,
-        ),
+        builder: (_) =>
+            PlatformCapabilities.view(
+              mobile: CampusPhotoGalleryPage.new,
+              windows: WindowsCampusPhotoGalleryPage.new,
+            )(
+              source: widget.source,
+              buildingId: widget.buildingId,
+              buildingName: widget.buildingName,
+              initialPhotos: _photos,
+              resolveImageUrl: _resolveUrl,
+            ),
       ),
     );
   }

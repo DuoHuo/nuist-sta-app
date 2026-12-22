@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:nuist_sta_app/app.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
+import 'package:nuist_sta_app/core/home/home_card_layout_store.dart';
 import 'package:nuist_sta_app/core/layout/app_pane_layout.dart';
 import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/theme.dart';
@@ -353,6 +354,170 @@ void main() {
     expect(find.text('PU 登录'), findsNothing);
     expect(find.text('NUIST++'), findsOneWidget);
   });
+
+  testWidgets('Windows 双栏整理保留单份公告，拖动尺寸、换栏并在窄窗还原', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 1200);
+    addTearDown(tester.view.reset);
+    final store = HomeCardLayoutStore.windows;
+    store.resetForTest();
+    addTearDown(store.resetForTest);
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+    final edit = find.byKey(const Key('home_edit_cards_button'));
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(find.text('订阅公告'), findsOneWidget);
+    final handle = find.byKey(const ValueKey('resize:home:electricity'));
+    await tester.ensureVisible(handle);
+    await tester.drag(handle, const Offset(-205, 100));
+    await tester.pumpAndSettle();
+    final from = find.byKey(const ValueKey('move:home:bulletin'));
+    final to = find.byKey(const ValueKey('move:home:timetable'));
+    await tester.dragFrom(
+      tester.getCenter(from),
+      tester.getCenter(to) - tester.getCenter(from),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(
+      find.byKey(const Key('windows_pane_divider')),
+      const Offset(-98, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home_edit_fab_save')));
+    await tester.pumpAndSettle();
+    final saved = store.value.windows;
+    final electricity = saved.slots.singleWhere(
+      (s) => s.id == 'home:electricity',
+    );
+    expect(electricity.height, greaterThan(150));
+    expect(electricity.span, 1);
+    expect(
+      saved.slots.singleWhere((s) => s.id == 'home:bulletin').right,
+      isFalse,
+    );
+    expect(saved.split, isNotNull);
+    tester.view.physicalSize = const Size(760, 760);
+    await tester.pumpAndSettle();
+    expect(find.text('订阅公告'), findsOneWidget);
+    tester.view.physicalSize = const Size(1440, 1200);
+    await tester.pumpAndSettle();
+    expect(store.value.windows, saved);
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(handle);
+    await tester.tap(handle);
+    await tester.pump(const Duration(milliseconds: 75));
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home_edit_fab_save')));
+    await tester.pumpAndSettle();
+    expect(
+      store.value.windows.slots
+          .singleWhere((s) => s.id == 'home:electricity')
+          .height,
+      0,
+    );
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Windows 大字号下从顶栏整理、隐藏和恢复服务，窄窗内继续保存', (tester) async {
+    final store = HomeCardLayoutStore.windows;
+    store.resetForTest();
+    addTearDown(store.resetForTest);
+    tester.view.devicePixelRatio = 1.25;
+    tester.view.physicalSize = const Size(1280, 960);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.4;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('整理卡片'));
+    await tester.pumpAndSettle();
+    final hide = find.byTooltip('隐藏服务 空教室');
+    await tester.ensureVisible(hide);
+    await tester.tap(hide);
+    await tester.pumpAndSettle();
+    expect(find.text('空教室'), findsNothing);
+    await tester.tap(find.byKey(const Key('home_edit_fab_add')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('服务 · 空教室'));
+    await tester.pumpAndSettle();
+    expect(find.text('空教室'), findsOneWidget);
+    tester.view.physicalSize = const Size(900, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home_edit_fab_save')));
+    await tester.pumpAndSettle();
+    expect(store.value.hiddenGridIds, isEmpty);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Windows 从两栏详情返回时不露出单栏概览，保留自定义分隔线', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1360, 950);
+    addTearDown(tester.view.reset);
+    final store = HomeCardLayoutStore.windows;
+    store.resetForTest();
+    addTearDown(store.resetForTest);
+    addTearDown(() => AppThemeMode.instance.resetForTest());
+    await tester.pumpWidget(const NuistApp());
+    await tester.pumpAndSettle();
+    final divider = find.byKey(const Key('windows_pane_divider'));
+    await tester.drag(divider, const Offset(-75, 0));
+    await tester.pumpAndSettle();
+    final home = find.text('校园服务');
+    final study = find.text('学业概览');
+    double paneWidth(Finder finder) =>
+        MediaQuery.sizeOf(tester.element(finder)).width;
+    final leftWidth = paneWidth(home);
+    final rightWidth = paneWidth(study);
+
+    Future<void> backToOverview(Finder back) async {
+      expect(divider, findsNothing);
+      await tester.tap(back);
+      // 检查退场中的每一帧，单独等待动画结束会漏掉全宽首页闪现。
+      await tester.pump();
+      for (var frame = 0; frame < 30; frame++) {
+        expect(home, findsOneWidget, reason: '第 $frame 帧缺少首页栏');
+        expect(study, findsOneWidget, reason: '第 $frame 帧缺少学习栏');
+        expect(paneWidth(home), closeTo(leftWidth, 0.01));
+        expect(paneWidth(study), closeTo(rightWidth, 0.01));
+        expect(divider, findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('校园概览'), findsOneWidget);
+      expect(home.hitTestable(), findsOneWidget);
+      expect(study.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.tap(find.text('空教室'));
+    await tester.pumpAndSettle();
+    await backToOverview(find.byType(BackButton));
+
+    await tester.tap(find.byTooltip('切换深色'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('订阅公告'));
+    await tester.pumpAndSettle();
+    await backToOverview(find.byKey(const Key('desktop_toolbar_back')));
+
+    // 从第二级详情先回到考试列表，只有退出列表时才恢复双栏。
+    await tester.tap(find.text('考试安排').first);
+    await tester.pumpAndSettle();
+    final settings = find.byKey(const Key('exams_page_settings_button'));
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(find.text('考试安排设置'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('desktop_toolbar_back')));
+    await tester.pump();
+    expect(divider, findsNothing);
+    await tester.pumpAndSettle();
+    expect(settings.hitTestable(), findsOneWidget);
+    await backToOverview(find.byType(BackButton));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('Windows 桌面切换主题、打开设置并在窗口缩放后返回概览', (tester) async {
     tester.view.devicePixelRatio = 1;

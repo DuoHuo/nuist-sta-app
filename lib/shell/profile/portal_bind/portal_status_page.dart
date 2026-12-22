@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../../core/navigation/app_navigation.dart';
 import '../../../core/app_snack_bar.dart';
 import '../../../core/auth/passkey_bundle.dart';
 import '../../../core/auth/passkey_store.dart';
@@ -9,24 +8,27 @@ import '../../../core/auth/portal_exceptions.dart';
 import '../../../core/auth/portal_session.dart';
 import '../../../core/colors.dart';
 import '../../../core/layout/centered_content.dart';
+import '../../../core/layout/windows_detail.dart';
 import '../../../core/logging/app_log.dart';
+import '../../../core/navigation/app_navigation.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import '../../../mini_apps/student_info/student_info_models.dart';
 import '../../../mini_apps/student_info/student_info_store.dart';
 import 'portal_bind_widgets.dart';
 import 'portal_binding_actions.dart';
 
+part 'mobile/portal_status_page.dart';
+part 'windows/portal_status_page.dart';
+
 /// 「绑定统一门户」的状态页：展示当前绑定的学号与凭据信息，并提供重新绑定、
 /// 解除绑定、导出 / 导入通行密钥入口。debug 构建下多一个「测试登录」按钮，
 /// 用真实流程验证凭据。
-class PortalStatusPage extends StatefulWidget {
-  const PortalStatusPage({super.key});
-
-  @override
-  State<PortalStatusPage> createState() => _PortalStatusPageState();
+abstract class _PortalStatusPageInput extends StatefulWidget {
+  const _PortalStatusPageInput({super.key});
 }
 
-class _PortalStatusPageState extends State<PortalStatusPage> {
+abstract class _PortalStatusPageState<T extends _PortalStatusPageInput>
+    extends State<T> {
   static final _log = AppLog.logger('shell.profile.portal_status');
 
   PasskeyBundle? _bundle;
@@ -235,51 +237,6 @@ class _PortalStatusPageState extends State<PortalStatusPage> {
   };
 
   // ==================== 界面 ====================
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('统一门户')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ValueListenableBuilder<PortalCredentialError?>(
-              valueListenable: PortalSession.instance.credentialError,
-              builder: (context, credentialError, _) {
-                final bundle = _bundle;
-                return CenteredListScope(
-                  builder: (context, side) => ListView(
-                    padding: EdgeInsets.fromLTRB(
-                      side,
-                      12,
-                      side,
-                      24 + MediaQuery.paddingOf(context).bottom,
-                    ),
-                    children: [
-                      _StatusHeader(
-                        bundle: bundle,
-                        // 没绑定就谈不上失效，避免解绑后还挂着红色横幅。
-                        revoked: bundle != null && credentialError != null,
-                        revokedMessage: credentialError?.message,
-                      ),
-                      if (bundle != null) ...[
-                        const SizedBox(height: 12),
-                        _InfoCard(bundle: bundle, user: _user),
-                      ],
-                      const SizedBox(height: 12),
-                      _actions(bundle),
-                      if (kDebugMode) ...[
-                        const SizedBox(height: 12),
-                        _debugSection(bundle),
-                      ],
-                    ],
-                  ),
-                );
-              },
-            ),
-    );
-  }
 
   Widget _actions(PasskeyBundle? bundle) {
     if (bundle == null) {

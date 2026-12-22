@@ -24,6 +24,8 @@ import '../../../core/privacy/privacy_consent_dialog.dart';
 import '../../../core/theme_mode.dart';
 import 'app_icon_controller.dart';
 
+part '../../windows/settings_page.dart';
+
 /// App 级设置页：外观模式、预测性返回、应用图标，以及本地诊断日志的导出、详细模式与清理。
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, this.showAppIconEntry});

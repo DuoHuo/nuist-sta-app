@@ -580,13 +580,16 @@ void main() {
     });
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
-      Widget modelPage({int? level}) => CampusBuildingModelPage(
-        source: modelSource,
-        buildingId: 'OSM-Way862952692',
-        buildingName: '图书馆',
-        model: _buildingModel,
-        initialLevelIndex: level,
-      );
+      Widget modelPage({int? level}) =>
+          (debugDefaultTargetPlatformOverride == TargetPlatform.windows
+          ? WindowsCampusBuildingModelPage.new
+          : CampusBuildingModelPage.new)(
+            source: modelSource,
+            buildingId: 'OSM-Way862952692',
+            buildingName: '图书馆',
+            model: _buildingModel,
+            initialLevelIndex: level,
+          );
 
       final pending = Completer<CampusBuildingModel?>();
       modelSource.load = (_) => pending.future;

@@ -72,9 +72,9 @@ lib/
 
 `AppPaneLayout` 将**平台形态（`desktopChrome`）**与**双栏几何（`wide`）**拆成两个正交维度：
 
-- `desktopChrome` 由桌面平台能力决定（Windows 下始终为 `true`，不随窗口缩窄回落到移动端底栏）；桌面顶栏（`DesktopToolbar`）在双栏时展示「概览 / 我的」，缩窄为单栏时平滑切换为「首页 / 学习 / 我的」，并在详情页展示显式返回按钮。
-- `wide` 按扣除安全区后的逻辑宽度决定：Android 平板与折叠屏从 `656 dp` 起左右分栏（每栏至少 `320 dp`，中间间距 `16 dp`），竖向铰链两侧够宽时分居两侧，展开后的平面折痕不裁剪窗口；桌面端从 `840 dp` 起启用 3:2 左右双栏（确保 1920 屏幕半屏 960 px 保持双栏，窄于 840 dp 时平滑收为桌面单栏），超宽窗口居中并限制在 `1440 dp` 内。
-- 「我的」与设置类窄列表页使用 `CenteredListScope`（`AppContentWidth.narrowMaxWidth = 680`）随容器宽度居中收敛；学习页按 `StudyCardGroup` 分组并通过 `StudyCardDensityScope` 向卡片注入紧凑密度，不硬编码模块 ID。「我的」页及其详情始终占满主内容区。三个分支固定在同一个 `Stack` 里，切换宽窄时只改布局和显隐，不重建路由树，滚动位置和表单输入都会保留。
+- `desktopChrome` 由桌面平台能力决定（Windows 下始终为 `true`，不随窗口缩窄回落到移动端底栏）；桌面顶栏（`DesktopToolbar`）在双栏时展示「概览 / 我的」，缩窄为单栏时平滑切换为「首页 / 学习 / 我的」，并在详情页展示显式返回按钮。Windows 双栏退出首页或学习分支的最后一级详情时，先完成出栈，再于下一帧绘制前结束该分支的退场动画并同步恢复两栏。隐藏的另一栏保持概览尺寸。详情之间的返回和窄窗保留原转场。
+- `wide` 按扣除安全区后的逻辑宽度决定：Android 平板与折叠屏从 `656 dp` 起左右分栏（每栏至少 `320 dp`，中间间距 `16 dp`），竖向铰链两侧够宽时分居两侧，展开后的平面折痕不裁剪窗口；桌面端从 `840 dp` 起启用双栏，1024 dp 以内采用 3:2，随后平滑过渡到 1280 dp 及以上的 1.35:1（确保 1920 屏幕半屏 960 px 保持双栏，窄于 840 dp 时平滑收为桌面单栏），超宽窗口居中并限制在 `1440 dp` 内。
+- 「我的」与设置类窄列表页使用 `CenteredListScope`（`AppContentWidth.narrowMaxWidth = 680`）随容器宽度居中收敛；桌面学习栏按 `StudyCardGroup` 组织独立卡片，移动端学习页保留原有列表。「我的」页及其详情始终占满主内容区。三个分支固定在同一个 `Stack` 里，切换宽窄时只改布局和显隐，不重建路由树，滚动位置和表单输入都会保留。
 
 Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback="true"`）和 `lib/core/theme.dart`（`lib/core/navigation/app_page_transitions.dart` 的 `AppPageTransitionsBuilder`）全局开启，侧滑时当前页跟随手指缩放移动。用户可在「我的 → 设置 → 返回手势」关闭（`lib/core/predictive_back_setting.dart` 的 `AppPredictiveBack`），关闭后仅保留普通短距进出转场、不再跟手，松手按普通系统返回处理，返回拦截与顺序不变；系统层的返回桌面预览由 Manifest 决定，不受此开关影响。同一分组下的「动画速率」（`AppBackAnimationSpeed`）按 Material 3 时长令牌提供优雅 800ms（`extralong2`，默认）、均衡 600ms（`long4`）、快速 400ms（`medium4`），作用于 Android 页面（含系统入口直接打开的页面）的进入、返回与手势收尾，与开关无关。底部半屏弹层（`showAppModalBottomSheet`）统一不接入预测性返回手势，系统返回按标准路径直接收起弹层，并在内部对三指截屏、系统浮层失焦和上层遮挡导致的拖拽中断做触点取消与动画恢复保护。写页面时注意两点：
 
@@ -82,6 +82,31 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 - 需要拦截返回时用 `PopScope`，提前用状态算好 `canPop`（比如有未保存内容、正在写入、网页有历史、地图开着选中面板），条件消失就立刻放开；不要用已废弃的 `WillPopScope`，也不要一直把 `canPop` 设为 `false`。
 
 系统返回会依次交给全局弹层、最近操作栏、另一可见栏，最后才交给系统退出；手势开始后会冻结目标，避免半途切栏或窄屏退场时底栏提前重排。如果改动了路由或返回拦截，测试要从真实入口进页面，覆盖手势跟随、取消、完成和明暗主题；没做真机手势验证要在 PR 里写明。
+
+### 移动端和 Windows 的视图边界
+
+Android、iOS 和 Windows 使用同一 Flutter 工程、入口、路由地址和小程序注册表。构建平台由现有 Flutter 命令决定，CI 与发布工作流沿用原来的路径。
+
+| 直接修改的内容 | 移动端 | Windows |
+|---|---|---|
+| 主导航 | `RootPage`、底部导航 | `WindowsRootPage`、`DesktopToolbar` |
+| 首页和学习页 | `HomePage`、`StudyPage` | `WindowsHomePage`、`WindowsBoardPane` |
+| 我的、设置 | `shell/profile/` | `shell/windows/` |
+| 小程序页面 | 模块下的 `mobile/` | 模块下的 `windows/` |
+| 首页和学习卡片 | 原卡片文件 | 模块下的 `windows/` |
+| 主题 | `core/theme.dart` 的移动端主题 | `core/windows_theme.dart` |
+
+`router.dart` 在入口选择平台视图。窗口宽度只控制当前平台内的排版。Android 平板沿用移动端视图，Windows 窄窗沿用桌面视图。页面所在的 Dart 库维护输入、生命周期、交互逻辑和可复用的小部件，两端的 `part` 文件各自实现页面的 `build`。修改平台专属布局时只编辑对应视图。API、Controller、Store、缓存、网络会话、通用控件和路由参数的修改仍需在两端验证。
+
+### Windows 概览和详情布局
+
+首页与学习页使用同一份注册信息。Windows 选择卡片的 `windowsBuilder`，缺省时回退到 `builder`，其他平台只使用 `builder`。两种视图共用控制器、刷新与登录状态。Windows 双栏共享 `WindowsBoardController`。首次打开时读取原有首页的区块、显隐、宫格顺序，再按注册表补齐学习卡片。没有已保存区块时，日程位于校园服务上方，订阅公告位于右侧学业概览下方。整理和浏览使用同一份卡片列表，每个标识只出现一次。窄窗将左、右栏分别放在首页、学习页签中。
+
+移动端使用 `settings/home_card_layout.json`，桌面端使用 `settings/windows_layout.json`。桌面文件首次不存在时从本机旧布局迁移一次，后续独立读写。两端使用相同的存储实现。`HomeCardLayout` 的可选 `windows` 字段记录分栏比例、卡片顺序、所属栏、隐藏状态、首选列数和最小逻辑高度。未指定比例时沿用响应式分栏，两侧至少保留 320 dp。有竖向铰链时以物理分区为准。拖动分隔条在松手时保存，双击恢复自动比例。整理期间这些操作仅更新草稿，点击保存后与卡片变更一起写入。取消编辑或恢复默认不会修改移动端布局规则。
+
+桌面每栏有四个等宽网格单元，卡片可占一、二或四个单元。实际显示列数由栏内宽度、最小可读宽度和系统字号计算，过窄时自动提升到更宽一档，不覆盖首选列数。高度为内容所需高度和用户偏好中较大者，拖动以 10 dp 为步长。布局直接使用逻辑尺寸，不修改系统 DPI、`MediaQuery` 字号或绘制变换。
+
+支持摘要的原生详情页通过 `WindowsDetail.split` 复用原有组件。Windows 内容宽度达到 960 dp 且 14 dp 字号缩放后不超过 18 dp 时，筛选器或摘要单独在右侧滚动。较窄的窗口和大字号回到单列。已绑定门户的「我的」宽屏页也复用学期和学业摘要。地图、课表和学校网页保留各自的全宽交互。
 
 ## AppManifest 与注册表
 
@@ -96,6 +121,7 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 | `glyph` | `String?` | 否 | 底色上的单字（如「图」），次于 `iconWidget` |
 | `icon` | `IconData?` | 否 | Material 图标，优先级最低 |
 | `entry` | `WidgetBuilder?` | 普通构造二选一 | 原生 Flutter 入口页 |
+| `windowsBuilder` | `WidgetBuilder?` | 原生入口可选 | Windows 独立页面，缺省时回退至 `entry`。H5 使用独立网页容器和 `desktopUrl` |
 | `url` | `String?` | 普通构造二选一 | H5 小程序地址 |
 | `desktopUrl` | `String?` | 否 | 仅对 H5 有效，桌面端（Windows）专用地址；未填时回落到 `url` |
 | `requiresPortal` | `bool` | 否 | 仅对 H5 有效（为 `true` 时 `url` 必填），默认 `false` |
@@ -103,9 +129,11 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 | `showAppBar` | `bool` | 否 | 仅对 H5 有效，是否显示顶栏，默认 `true` |
 | `backNavigatesWebHistory` | `bool` | 否 | 仅对 H5 有效，系统返回是否先回退网页历史，默认 `true` |
 | `showInHomeGrid` | `bool` | 否 | 是否显示在首页宫格，普通构造默认 `true` |
+| `windowsTile` | `({int order, IconData icon, Color color})?` | 否 | Windows 宫格默认顺序、图标和配色；已有用户排序优先 |
+| `homeCardContribution` | `HomeCardContribution?` | 否 | 声明通用及 Windows 构建器、尺寸、显隐、排序与刷新 |
 | `homeCard` | `WidgetBuilder?` | 否 | 首页宫格上方的常驻卡片 |
 | `onHomeRefresh` | `Future<void> Function()?` | 否 | 首页下拉刷新回调 |
-| `studyCard` | `StudyCardContribution?` | `cardOnly` 必填 | 学习页卡片（含 `builder`、升序 `order`、语义分组 `group`、可选 `onRefresh`） |
+| `studyCard` | `StudyCardContribution?` | `cardOnly` 必填 | 学习页卡片（含 `builder`、可选 `windowsBuilder`、升序 `order`、语义分组 `group`、可选 `onRefresh`） |
 | `onPortalBindingChanged` | `void Function(bool bound)?` | 否 | 门户绑定或解绑时的通知回调 |
 
 普通小程序用 `AppManifest(...)`，`entry` 和 `url` 必须恰好填一个；只有学习卡片、没有详情页的模块用 `AppManifest.cardOnly(...)`，不用补占位页。所有模块都在 `lib/mini_apps/registry.dart` 登记，`AppRegistry` 构造时会拦截重复 `id`。

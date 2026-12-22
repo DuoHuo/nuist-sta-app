@@ -5,19 +5,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
-import '../../core/navigation/app_page.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
+import '../../core/navigation/app_page.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_appearance_page.dart';
 import 'timetable_change_log_page.dart';
 import 'timetable_colors.dart';
-import 'timetable_course_cell.dart';
-import 'timetable_copy.dart';
-import 'timetable_day_swap_ui.dart';
 import 'timetable_controller.dart';
+import 'timetable_copy.dart';
+import 'timetable_course_cell.dart';
+import 'timetable_day_swap_ui.dart';
 import 'timetable_models.dart';
+import 'timetable_next_day_reminder_channel.dart';
 import 'timetable_notify_bridge.dart';
 import 'timetable_notify_plan.dart';
 import 'timetable_persistence_feedback.dart';
@@ -25,7 +26,6 @@ import 'timetable_reminder_guide.dart';
 import 'timetable_schedule_event_layout.dart' show SchedulePill;
 import 'timetable_settings_text.dart';
 import 'timetable_settings_widgets.dart';
-import 'timetable_next_day_reminder_channel.dart';
 import 'timetable_store.dart';
 import 'timetable_theme.dart';
 import 'timetable_week_widget_layout.dart';
@@ -34,6 +34,8 @@ export 'timetable_appearance_page.dart'
     show TimetableAppearancePage, TimetablePalettePage;
 export 'timetable_reminder_guide.dart';
 export 'timetable_settings_text.dart';
+
+part 'windows/timetable_settings_page.dart';
 
 /// 上课提醒开关的接入点（给权限/排通知留的位置）。
 ///
