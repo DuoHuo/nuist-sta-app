@@ -28,10 +28,10 @@ abstract final class CampusBusFonts {
       );
       yield const LicenseEntryWithLineBreaks(
         <String>['Noto Serif CJK SC Subset (MtrSerif)'],
-        'Copyright 2014-2021 Adobe (http://www.adobe.com/), '
-        'Copyright 2014-2021 Google LLC.\n'
-        'Subsetted via fontTools for campus bus MTR-style Chinese signage '
-        'in assets/fonts/MtrSerifSubset-Bold.ttf (family: MtrSerif).\n'
+        'Copyright © 2017-2023 Adobe (http://www.adobe.com/).\n'
+        'Derived from Noto Serif CJK SC (Google LLC & Adobe), subsetted via '
+        'fontTools for campus bus MTR-style Chinese signage in '
+        'assets/fonts/MtrSerifSubset-Bold.ttf (family: MtrSerif).\n'
         '\n'
         'This Font Software is licensed under the SIL Open Font License, Version 1.1.\n'
         'This license is copied below, and is also available with a FAQ at:\n'

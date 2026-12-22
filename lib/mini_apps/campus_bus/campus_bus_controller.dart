@@ -48,6 +48,7 @@ class CampusBusController extends ChangeNotifier {
   bool _active = false;
   bool _disposed = false;
   bool _busy = false;
+  bool _manualRefreshing = false;
   bool _failureNotified = false;
   bool _hasLoaded = false;
   int _consecutiveFailures = 0;
@@ -80,8 +81,8 @@ class CampusBusController extends ChangeNotifier {
   /// 是否已至少成功拉取过一次车辆数据。
   bool get hasLoaded => _hasLoaded;
 
-  /// 是否正在执行网络请求。
-  bool get isRefreshing => _busy;
+  /// 是否正在执行由用户主动触发的手动刷新（用于顶部刷新按钮禁用与旋转态）。
+  bool get isRefreshing => _manualRefreshing;
 
   /// 最近一次拉取是否失败。
   bool get hasError => _consecutiveFailures > 0;
@@ -107,6 +108,10 @@ class CampusBusController extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     _consecutiveNoOnlinePolls = 0;
+    if (!active && _manualRefreshing) {
+      _manualRefreshing = false;
+      notifyListeners();
+    }
     if (active) {
       unawaited(_refresh());
     }
@@ -119,6 +124,10 @@ class CampusBusController extends ChangeNotifier {
     _consecutiveNoOnlinePolls = 0;
     _timer?.cancel();
     _timer = null;
+    if (!_manualRefreshing) {
+      _manualRefreshing = true;
+      notifyListeners();
+    }
     if (_busy) {
       _generation++;
       return;
@@ -283,10 +292,16 @@ class CampusBusController extends ChangeNotifier {
       }
     } finally {
       _busy = false;
-      if (!_disposed && _active) {
-        if (generation != _generation) {
-          unawaited(_refresh());
-        } else {
+      if (!_disposed && _active && generation != _generation) {
+        unawaited(_refresh());
+      } else {
+        if (_manualRefreshing) {
+          _manualRefreshing = false;
+          if (!_disposed) {
+            notifyListeners();
+          }
+        }
+        if (!_disposed && _active) {
           _scheduleNextPoll(generation);
         }
       }
@@ -296,6 +311,7 @@ class CampusBusController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _manualRefreshing = false;
     _timer?.cancel();
     _timer = null;
     onFirstFailure = null;

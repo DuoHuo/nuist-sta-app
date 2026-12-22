@@ -2,9 +2,11 @@ import 'dart:async';
 
 // ignore: depend_on_referenced_packages
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_api.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_controller.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_fonts.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_models.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_route_data.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_tracker.dart';
@@ -421,6 +423,85 @@ void main() {
         expect(source.closed, isTrue);
       });
     });
+
+    test('CampusBusController 手动刷新态首尾成对通知且不因后台轮询或快照未变卡死', () {
+      fakeAsync((async) {
+        final source = _FakeBusSource();
+        var notifications = 0;
+        final controller = CampusBusController(
+          source: source,
+          clock: () => timeAt(0),
+        );
+        controller.addListener(() => notifications++);
+
+        // 1. 后台首轮轮询在途时，isRefreshing 保持 false（不会误锁刷新按钮）
+        controller.setActive(true);
+        expect(controller.isRefreshing, isFalse);
+        final bus = makeVehicle('NXD01', stationPoint(0), heading: 180);
+        source.pending.removeLast().complete([bus]);
+        async.flushMicrotasks();
+        expect(controller.isRefreshing, isFalse);
+
+        // 2. 空闲时手动 refreshNow()：先置 true 通知，数据完全未变时 finally 仍置 false 通知
+        final beforeManual = notifications;
+        unawaited(controller.refreshNow());
+        expect(controller.isRefreshing, isTrue);
+        expect(notifications, greaterThan(beforeManual));
+        final whileRefreshing = notifications;
+        source.pending.removeLast().complete([bus]);
+        async.flushMicrotasks();
+        expect(controller.isRefreshing, isFalse);
+        expect(notifications, greaterThan(whileRefreshing));
+
+        // 3. 后台轮询在途时点手动 refreshNow()，衔接新一轮完成后必定复位
+        async.elapse(const Duration(seconds: 3));
+        expect(source.pending, hasLength(1));
+        expect(controller.isRefreshing, isFalse);
+        unawaited(controller.refreshNow());
+        expect(controller.isRefreshing, isTrue);
+        // 旧后台请求返回后，衔接的新手动请求尚未结束，仍保持 true
+        source.pending.removeAt(0).complete([bus]);
+        async.flushMicrotasks();
+        expect(controller.isRefreshing, isTrue);
+        expect(source.pending, hasLength(1));
+        // 新手动请求即便失败也必定复位为 false
+        source.pending.removeAt(0).completeError(StateError('timeout'));
+        async.flushMicrotasks();
+        expect(controller.isRefreshing, isFalse);
+
+        // 4. 手动刷新途中切后台，立即复位 isRefreshing
+        unawaited(controller.refreshNow());
+        expect(controller.isRefreshing, isTrue);
+        controller.setActive(false);
+        expect(controller.isRefreshing, isFalse);
+
+        controller.dispose();
+      });
+    });
+
+    test(
+      'CampusBusFonts.ensureLicensesRegistered 幂等登记 Vegur 与 SIL OFL-1.1 完整声明',
+      () async {
+        CampusBusFonts.ensureLicensesRegistered();
+        CampusBusFonts.ensureLicensesRegistered();
+        final entries = await LicenseRegistry.licenses.toList();
+        final mtrSerifEntries = entries
+            .where(
+              (e) => e.packages.contains('Noto Serif CJK SC Subset (MtrSerif)'),
+            )
+            .toList();
+        final vegurEntries = entries
+            .where((e) => e.packages.contains('Vegur (MtrSans)'))
+            .toList();
+        expect(vegurEntries, hasLength(1));
+        expect(mtrSerifEntries, hasLength(1));
+        final body = mtrSerifEntries.single.paragraphs
+            .map((p) => p.text)
+            .join('\n');
+        expect(body, contains('Copyright © 2017-2023 Adobe'));
+        expect(body, contains('SIL OPEN FONT LICENSE Version 1.1'));
+      },
+    );
   });
 }
 
