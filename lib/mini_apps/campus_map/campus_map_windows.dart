@@ -5,11 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/logging/app_log.dart';
-import '../../core/shuttle/shuttle_stations.dart';
 import '../../core/windows_webview.dart';
 import 'campus_map_canvas.dart';
 import 'campus_map_data.dart';
 import 'campus_map_native.dart';
+import 'shuttle_stations.dart';
 
 /// 仅在 Windows 替换地图画布，搜索、楼层、详情及车辆订阅仍由原生页面管理。
 class CampusMapWindows extends StatefulWidget {

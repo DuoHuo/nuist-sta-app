@@ -2,24 +2,23 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../logging/app_log.dart';
+import '../../core/logging/app_log.dart';
 import 'shuttle_api.dart';
 import 'shuttle_models.dart';
 
-/// 页面持有的当前车辆状态，按页面可见性与前后台生命周期启停。
+/// 页面持有的当前车辆状态，按公共交通图层和前后台生命周期启停。
 ///
 /// 轮询策略：
-/// - 前台活跃时，有在线车辆保持 [activePollInterval]（3 秒）轮询；
+/// - 前台且处于公共交通图层时，有在线车辆保持 [activePollInterval]（3 秒）轮询；
 /// - 连续无在线车辆（空列表或全部离线）按 3s → 10s → 30s 退避，检测到在线车辆或
-///   前后台切回/重开页面时立即恢复 3 秒活跃轮询；
-/// - 车辆快照内容（坐标、朝向、在线状态、车速、定位时间与量化方向）完全未变化且
-///   加载/错误态未切换时跳过 `notifyListeners()`。
+///   前后台切回/重开图层时立即恢复 3 秒活跃轮询；
+/// - 车辆快照内容（坐标、朝向、在线状态与量化方向）完全未变化时跳过 `notifyListeners()`。
 class ShuttleController extends ChangeNotifier {
   ShuttleController(this.source);
 
-  static final _log = AppLog.logger('shuttle.controller');
+  static final _log = AppLog.logger('campus_map.shuttle.controller');
 
-  /// 有在线车辆或刚恢复前台时的活跃轮询间隔。
+  /// 有在线车辆或刚恢复前台/重开图层时的活跃轮询间隔。
   static const Duration activePollInterval = Duration(seconds: 3);
 
   /// 连续无在线车辆（或连续失败）的第一档退避间隔。
@@ -40,7 +39,6 @@ class ShuttleController extends ChangeNotifier {
   int _consecutiveFailures = 0;
   int _consecutiveNoOnlinePolls = 0;
   Stopwatch? _failureWatch;
-  DateTime? _lastUpdatedAt;
   int _generation = 0;
 
   /// 最新成功响应中的完整车辆列表。
@@ -49,21 +47,6 @@ class ShuttleController extends ChangeNotifier {
   /// 当前车辆的四向显示状态。
   Map<String, ShuttleDirection> get directions => _directions;
 
-  /// 当前是否处于活跃轮询态。
-  bool get isActive => _active;
-
-  /// 是否已至少成功加载过一次快照。
-  bool get hasLoaded => _hasLoaded;
-
-  /// 是否正在执行拉取。
-  bool get isRefreshing => _busy;
-
-  /// 最近一次刷新是否失败。
-  bool get hasError => _consecutiveFailures > 0;
-
-  /// 最近一次成功更新的本机时间。
-  DateTime? get lastUpdatedAt => _lastUpdatedAt;
-
   /// 当前计划的下一次轮询间隔，供测试检查退避与恢复状态。
   @visibleForTesting
   Duration get currentPollInterval => _nextPollInterval();
@@ -71,7 +54,7 @@ class ShuttleController extends ChangeNotifier {
   /// 页面首次获取失败时的轻量提示。
   VoidCallback? onFirstFailure;
 
-  /// 进入页面/图层或恢复前台立即刷新并重置退避，停用后停止轮询并忽略尚未返回的响应。
+  /// 进入图层或恢复前台立即刷新并重置退避，停用后停止轮询并忽略尚未返回的响应。
   void setActive(bool active) {
     if (_disposed || _active == active) return;
     _active = active;
@@ -83,19 +66,6 @@ class ShuttleController extends ChangeNotifier {
     if (active) {
       unawaited(_refresh());
     }
-  }
-
-  /// 主动触发一次立即刷新（重置空闲退避）；若当前未活跃则不发起请求。
-  Future<void> refreshNow() async {
-    if (_disposed || !_active) return;
-    _consecutiveNoOnlinePolls = 0;
-    _timer?.cancel();
-    _timer = null;
-    if (_busy) {
-      _generation++;
-      return;
-    }
-    await _refresh();
   }
 
   Duration _nextPollInterval() {
@@ -127,8 +97,6 @@ class ShuttleController extends ChangeNotifier {
       if (a.id != b.id ||
           a.online != b.online ||
           a.heading != b.heading ||
-          a.speedKmh != b.speedKmh ||
-          a.gpsTime != b.gpsTime ||
           a.point.longitude != b.point.longitude ||
           a.point.latitude != b.point.latitude) {
         return false;
@@ -189,11 +157,8 @@ class ShuttleController extends ChangeNotifier {
             : AppLogLevel.debug,
       );
       if (_disposed || !_active || generation != _generation) return;
-      final hadError = _consecutiveFailures > 0;
-      final firstLoad = !_hasLoaded;
       _consecutiveFailures = 0;
       _failureWatch = null;
-      _lastUpdatedAt = DateTime.now();
 
       final hasOnline = result.any((v) => v.online);
       if (hasOnline) {
@@ -213,18 +178,12 @@ class ShuttleController extends ChangeNotifier {
       if (changed) {
         _directions = Map.unmodifiable(nextDirections);
         _vehicles = List.unmodifiable(result);
-      }
-      if (changed || firstLoad || hadError) {
         notifyListeners();
       }
     } catch (_) {
-      final becameError = _consecutiveFailures == 0;
       if (!_disposed && _active && generation == _generation) {
         _consecutiveFailures++;
         _failureWatch ??= Stopwatch()..start();
-        if (becameError) {
-          notifyListeners();
-        }
       }
       if (!_disposed &&
           _active &&

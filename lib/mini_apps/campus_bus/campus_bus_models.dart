@@ -1,34 +1,46 @@
 import 'dart:math' as math;
 
-import '../geo/geo_point.dart';
+/// 小公交模块内部使用的 WGS84 地理坐标。
+class CampusBusGeoPoint {
+  const CampusBusGeoPoint({required this.longitude, required this.latitude});
 
-/// 按地理航向量化的四个车头方向。
-enum ShuttleDirection {
-  north,
-  east,
-  south,
-  west;
+  final double longitude;
+  final double latitude;
 
-  /// 北为零度，顺时针增加。
-  double get degrees => index * 90.0;
+  /// 序列化为经纬度映射。
+  Map<String, dynamic> toJson() => {'lng': longitude, 'lat': latitude};
 
-  /// 初次取最近方向；后续跨过分界五度才切换。
-  static ShuttleDirection fromHeading(
-    double heading, [
-    ShuttleDirection? previous,
-  ]) {
-    final normalized = heading % 360;
-    if (previous != null) {
-      final delta = (normalized - previous.degrees + 540) % 360 - 180;
-      if (delta.abs() < 50) return previous;
-    }
-    return values[((normalized + 45) / 90).floor() % 4];
-  }
+  /// 从经纬度映射反序列化。
+  factory CampusBusGeoPoint.fromJson(Map<String, dynamic> json) =>
+      CampusBusGeoPoint(
+        longitude: (json['lng'] as num).toDouble(),
+        latitude: (json['lat'] as num).toDouble(),
+      );
+
+  /// 坐标是否为合法有限经纬度值。
+  bool get isValid =>
+      longitude.isFinite &&
+      latitude.isFinite &&
+      longitude >= -180 &&
+      longitude <= 180 &&
+      latitude >= -90 &&
+      latitude <= 90;
 }
 
-/// 一辆车当前的服务端状态；在线标志直接来自网页使用的 `ol` 字段。
-class ShuttleVehicle {
-  const ShuttleVehicle({
+/// 两点的近似距离（米）。校园尺度下等距投影足够准确。
+double metersBetweenCampusBusPoints(CampusBusGeoPoint a, CampusBusGeoPoint b) {
+  const metersPerDegree = 111320.0;
+  final dLat = (a.latitude - b.latitude) * metersPerDegree;
+  final dLng =
+      (a.longitude - b.longitude) *
+      metersPerDegree *
+      math.cos(a.latitude * math.pi / 180);
+  return math.sqrt(dLat * dLat + dLng * dLng);
+}
+
+/// 一辆小公交当前的服务端状态；在线标志直接来自网页使用的 `ol` 字段。
+class CampusBusVehicle {
+  const CampusBusVehicle({
     required this.id,
     required this.point,
     required this.heading,
@@ -38,7 +50,7 @@ class ShuttleVehicle {
   });
 
   final String id;
-  final GeoPoint point;
+  final CampusBusGeoPoint point;
   final double heading;
   final bool online;
 
@@ -49,7 +61,7 @@ class ShuttleVehicle {
   final DateTime? gpsTime;
 
   /// 解析网页采用的高德显示坐标并转为 WGS84；无效记录不参与显示。
-  static ShuttleVehicle? parse(Map<String, dynamic> row) {
+  static CampusBusVehicle? parse(Map<String, dynamic> row) {
     double? number(Object? v) =>
         v is num ? v.toDouble() : double.tryParse('$v');
     DateTime? parseTime(Object? v) {
@@ -84,9 +96,9 @@ class ShuttleVehicle {
             rawSpeed <= 1200
         ? rawSpeed / 10.0
         : null;
-    return ShuttleVehicle(
+    return CampusBusVehicle(
       id: id,
-      point: gcjToWgs84(lng, lat),
+      point: campusBusGcjToWgs84(lng, lat),
       heading: heading,
       online: number(row['ol']) == 1,
       speedKmh: speedKmh,
@@ -96,8 +108,8 @@ class ShuttleVehicle {
 }
 
 /// 已标注的双向上车点，坐标为最终 WGS84。
-class ShuttleStation {
-  const ShuttleStation({
+class CampusBusStation {
+  const CampusBusStation({
     required this.id,
     required this.name,
     required this.first,
@@ -106,22 +118,18 @@ class ShuttleStation {
 
   final String id;
   final String name;
-  final GeoPoint first;
-  final GeoPoint second;
+  final CampusBusGeoPoint first;
+  final CampusBusGeoPoint second;
 
-  /// 缩小时使用双向上车点的中点。
-  GeoPoint unifiedPoint() => GeoPoint(
+  /// 取双向上车点的中点作为拓扑投影与站心参考点。
+  CampusBusGeoPoint unifiedPoint() => CampusBusGeoPoint(
     longitude: (first.longitude + second.longitude) / 2,
     latitude: (first.latitude + second.latitude) / 2,
   );
-
-  /// 双向点的实际屏幕距离达到 24 逻辑像素时拆开。
-  List<GeoPoint> displayedPoints(double screenDistance) =>
-      screenDistance >= 24 ? [first, second] : [unifiedPoint()];
 }
 
-/// 与校准工具相同的五次迭代 GCJ-02 逆变换，保留完整精度。
-GeoPoint gcjToWgs84(double longitude, double latitude) {
+/// 五次迭代 GCJ-02 逆变换至 WGS84，保留完整精度。
+CampusBusGeoPoint campusBusGcjToWgs84(double longitude, double latitude) {
   var lng = longitude;
   var lat = latitude;
   for (var i = 0; i < 5; i++) {
@@ -166,5 +174,5 @@ GeoPoint gcjToWgs84(double longitude, double latitude) {
     lng -= lng + deltaLng - longitude;
     lat -= lat + deltaLat - latitude;
   }
-  return GeoPoint(longitude: lng, latitude: lat);
+  return CampusBusGeoPoint(longitude: lng, latitude: lat);
 }

@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
-import '../../core/geo/geo_point.dart';
-import '../../core/shuttle/shuttle_models.dart';
+import 'campus_bus_models.dart';
 import 'campus_bus_route_data.dart';
 import 'campus_bus_tracker_models.dart';
 
@@ -155,7 +154,7 @@ class CampusBusTracker {
     }
   }
 
-  ({double x, double y}) _toLocal(GeoPoint point) {
+  ({double x, double y}) _toLocal(CampusBusGeoPoint point) {
     const metersPerDegree = 111320.0;
     return (
       x:
@@ -167,9 +166,10 @@ class CampusBusTracker {
   }
 
   /// 将任意有效 WGS84 坐标正交投影到普通环线闭环折线上。
-  CampusBusLoopProjection project(GeoPoint point) => _project(point).projection;
+  CampusBusLoopProjection project(CampusBusGeoPoint point) =>
+      _project(point).projection;
 
-  _ProjectionResult _project(GeoPoint point) {
+  _ProjectionResult _project(CampusBusGeoPoint point) {
     if (!point.isValid) {
       final first = _segments.first;
       return _ProjectionResult(
@@ -246,7 +246,7 @@ class CampusBusTracker {
     );
   }
 
-  _PeakProjection? _projectPeak(GeoPoint point) {
+  _PeakProjection? _projectPeak(CampusBusGeoPoint point) {
     if (_peakSegments.isEmpty || !point.isValid) return null;
     final query = _toLocal(point);
     var bestSegment = _peakSegments.first;
@@ -291,11 +291,11 @@ class CampusBusTracker {
 
   /// 输入最新完整车辆快照，返回在线且位于校园线网容差内的车辆，按 ID 稳定排序。
   List<TrackedCampusBus> update(
-    List<ShuttleVehicle> vehicles, {
+    List<CampusBusVehicle> vehicles, {
     DateTime? now,
   }) {
     final timestamp = now ?? DateTime.now();
-    final latestById = <String, ShuttleVehicle>{};
+    final latestById = <String, CampusBusVehicle>{};
     for (final vehicle in vehicles) {
       latestById[vehicle.id] = vehicle;
     }
@@ -643,7 +643,7 @@ class CampusBusTracker {
 
   double _estimateSpeed(
     _VehicleHistory history,
-    ShuttleVehicle vehicle,
+    CampusBusVehicle vehicle,
     _ProjectionResult projected,
     _PeakProjection? peakProjected,
     DateTime now,
@@ -660,7 +660,10 @@ class CampusBusTracker {
       }
       if (elapsedSeconds < 2 || elapsedSeconds > 15) continue;
 
-      final straightDistance = metersBetween(previous.point, vehicle.point);
+      final straightDistance = metersBetweenCampusBusPoints(
+        previous.point,
+        vehicle.point,
+      );
       if (straightDistance < 3 && elapsedSeconds >= 5) {
         history.smoothedEstimatedSpeedKmh = 0;
         return 0;
@@ -1275,7 +1278,7 @@ class _TrackerSample {
 
   final DateTime observedAt;
   final DateTime? gpsTime;
-  final GeoPoint point;
+  final CampusBusGeoPoint point;
   final CampusBusLoopProjection projection;
   final _PeakProjection? peakProjection;
   final double crossTrackMeters;

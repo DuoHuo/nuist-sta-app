@@ -4,9 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import '../../core/geo/geo_point.dart';
-import '../../core/shuttle/shuttle_models.dart';
-import '../../core/shuttle/shuttle_stations.dart';
+import 'campus_map_data.dart';
+import 'shuttle_models.dart';
+import 'shuttle_stations.dart';
 
 /// 车辆与站点的原生地图数据；车辆层由调用方放在站点层上方。
 abstract final class ShuttleMapLayer {

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
-import '../../core/shuttle/shuttle_api.dart';
+import 'campus_bus_api.dart';
 import 'campus_bus_fonts.dart';
 import 'campus_bus_controller.dart';
 import 'campus_bus_route_data.dart';
@@ -21,8 +21,8 @@ import 'campus_bus_tracker_models.dart';
 class CampusBusPage extends StatefulWidget {
   const CampusBusPage({super.key, this.source, this.tracker, this.clock});
 
-  /// 可注入的车辆状态源，默认复用核心层 [ShuttleApi]。
-  final ShuttleSource? source;
+  /// 可注入的车辆状态源，默认使用 [CampusBusApi]。
+  final CampusBusSource? source;
 
   /// 可注入的双线追踪与方向判定引擎，默认使用 [CampusBusTracker]。
   final CampusBusTracker? tracker;

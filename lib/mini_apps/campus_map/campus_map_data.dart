@@ -1,5 +1,4 @@
-export '../../core/geo/geo_point.dart';
-import '../../core/geo/geo_point.dart';
+import 'dart:math';
 
 /// Categories assigned by the campus data service.
 enum PlaceCategory { study, food, sports, services }
@@ -63,6 +62,40 @@ PlaceCategory? buildingTypeCategory(String? type) => switch (type) {
   'commercial' => PlaceCategory.services,
   _ => null,
 };
+
+/// A geographic coordinate in WGS84, independent of the rendering SDK.
+class GeoPoint {
+  const GeoPoint({required this.longitude, required this.latitude});
+
+  final double longitude;
+  final double latitude;
+
+  Map<String, dynamic> toJson() => {'lng': longitude, 'lat': latitude};
+
+  factory GeoPoint.fromJson(Map<String, dynamic> json) => GeoPoint(
+    longitude: (json['lng'] as num).toDouble(),
+    latitude: (json['lat'] as num).toDouble(),
+  );
+
+  bool get isValid =>
+      longitude.isFinite &&
+      latitude.isFinite &&
+      longitude >= -180 &&
+      longitude <= 180 &&
+      latitude >= -90 &&
+      latitude <= 90;
+}
+
+/// 两点的近似距离（米）。校园尺度下等距投影足够准。
+double metersBetween(GeoPoint a, GeoPoint b) {
+  const metersPerDegree = 111320.0;
+  final dLat = (a.latitude - b.latitude) * metersPerDegree;
+  final dLng =
+      (a.longitude - b.longitude) *
+      metersPerDegree *
+      cos(a.latitude * pi / 180);
+  return sqrt(dLat * dLat + dLng * dLng);
+}
 
 /// 步行时间文案：按直线距离、每分钟约 80 米估算，所以带「约」。
 String walkingLabel(double meters) {

@@ -11,15 +11,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:nuist_sta_app/core/config/campus_config.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_api.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_controller.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_models.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_stations.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_canvas.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_data.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_native.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/campus_map_page.dart';
+import 'package:nuist_sta_app/mini_apps/campus_map/shuttle_api.dart';
+import 'package:nuist_sta_app/mini_apps/campus_map/shuttle_controller.dart';
 import 'package:nuist_sta_app/mini_apps/campus_map/shuttle_map_layer.dart';
+import 'package:nuist_sta_app/mini_apps/campus_map/shuttle_models.dart';
+import 'package:nuist_sta_app/mini_apps/campus_map/shuttle_stations.dart';
 
 import 'campus_map_api_test.dart' show FakeAdapter, response;
 import 'campus_map_test.dart' show TestSource;
@@ -304,22 +304,11 @@ void main() {
     });
   });
 
-  test('坐标逆变换匹配校准工具，在线状态只看 ol，并解析车速与时间', () {
-    final v = ShuttleVehicle.parse({
-      ...row('bus-a'),
-      'sp': 165,
-      'gt': '2026-10-20 08:15:30',
-    })!;
+  test('坐标逆变换匹配校准工具，在线状态只看 ol', () {
+    final v = ShuttleVehicle.parse(row('bus-a'))!;
     expect(v.point.longitude, closeTo(118.71900271346217, 1e-9));
     expect(v.point.latitude, closeTo(32.205896754242346, 1e-9));
     expect(v.online, isTrue);
-    expect(v.speedKmh, closeTo(16.5, 1e-9));
-    expect(v.gpsTime, DateTime(2026, 10, 20, 8, 15, 30));
-    expect(ShuttleVehicle.parse({...row('bus-a'), 'sp': -1})!.speedKmh, isNull);
-    expect(
-      ShuttleVehicle.parse({...row('bus-a'), 'sp': 1500})!.speedKmh,
-      isNull,
-    );
     expect(ShuttleVehicle.parse(row('bus-a', online: 0))!.online, isFalse);
     expect(ShuttleVehicle.parse({...row('bus-a'), 'mlng': 'NaN'}), isNull);
   });
@@ -362,21 +351,21 @@ void main() {
   });
 
   test('站点在24逻辑像素拆分，每组只生成一个名称', () {
-    expect(shuttleStations, hasLength(15));
-    expect(shuttleStations.map((s) => s.id).toSet(), hasLength(15));
+    expect(shuttleStations, hasLength(13));
+    expect(shuttleStations.map((s) => s.id).toSet(), hasLength(13));
     expect(
       shuttleStations.map((s) => s.id),
       everyElement(startsWith('nuist-bus-stop-')),
     );
-    final merged = ShuttleMapLayer.stations(List.filled(15, 23.99));
-    final split = ShuttleMapLayer.stations(List.filled(15, 24));
+    final merged = ShuttleMapLayer.stations(List.filled(13, 23.99));
+    final split = ShuttleMapLayer.stations(List.filled(13, 24));
     final mergedFeatures = merged['features'] as List;
     final splitFeatures = split['features'] as List;
-    expect(mergedFeatures, hasLength(15));
-    expect(splitFeatures, hasLength(30));
+    expect(mergedFeatures, hasLength(13));
+    expect(splitFeatures, hasLength(26));
     expect(
       splitFeatures.where((f) => f['properties']['name'] != ''),
-      hasLength(15),
+      hasLength(13),
     );
     final station = shuttleStations.first;
     expect(

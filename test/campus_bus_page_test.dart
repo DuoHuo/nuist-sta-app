@@ -4,22 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/app.dart';
-import 'package:nuist_sta_app/core/geo/geo_point.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_api.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_models.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_stations.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
-import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_api.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_models.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_page.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_stations.dart';
+import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
 
-class _FakeShuttleSource implements ShuttleSource {
-  final pending = <Completer<List<ShuttleVehicle>>>[];
+class _FakeCampusBusSource implements CampusBusSource {
+  final pending = <Completer<List<CampusBusVehicle>>>[];
   bool closed = false;
 
   @override
-  Future<List<ShuttleVehicle>> load() {
-    final completer = Completer<List<ShuttleVehicle>>();
+  Future<List<CampusBusVehicle>> load() {
+    final completer = Completer<List<CampusBusVehicle>>();
     pending.add(completer);
     return completer.future;
   }
@@ -51,22 +50,26 @@ Future<bool> _backGesture(
   return codec.decodeEnvelope(response!) == true;
 }
 
-ShuttleVehicle _sampleVehicle({
+CampusBusVehicle _sampleVehicle({
   required String id,
   required int stationIndex,
   required double heading,
   double speedKmh = 15.0,
   bool online = true,
-}) => ShuttleVehicle(
+}) => CampusBusVehicle(
   id: id,
-  point: shuttleStations[stationIndex].unifiedPoint(),
+  point: campusBusStations[stationIndex].unifiedPoint(),
   heading: heading,
   online: online,
   speedKmh: speedKmh,
   gpsTime: DateTime(2026, 10, 20, 10, 0, 0),
 );
 
-GeoPoint _lerpPoint(GeoPoint a, GeoPoint b, double t) => GeoPoint(
+CampusBusGeoPoint _lerpPoint(
+  CampusBusGeoPoint a,
+  CampusBusGeoPoint b,
+  double t,
+) => CampusBusGeoPoint(
   longitude: a.longitude + (b.longitude - a.longitude) * t,
   latitude: a.latitude + (b.latitude - a.latitude) * t,
 );
@@ -151,7 +154,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final source = _FakeShuttleSource();
+    final source = _FakeCampusBusSource();
     await tester.pumpWidget(
       MaterialApp(
         theme: appLightTheme(),
@@ -178,10 +181,10 @@ void main() {
     expect(find.textContaining('暂无投入运行'), findsOneWidget);
 
     // 3 秒轮询：图书馆在轨行驶、行政楼北 16m 低速进站吸附、中苑老食堂站外排队不叠字、滨江食堂双车同站、离线车过滤
-    final adminNorth = shuttleStations[13].unifiedPoint();
-    final qixiangNorth = shuttleStations[12].unifiedPoint();
-    final oldCanteen = shuttleStations[3].unifiedPoint();
-    final qixiangValley = shuttleStations[2].unifiedPoint();
+    final adminNorth = campusBusStations[13].unifiedPoint();
+    final qixiangNorth = campusBusStations[12].unifiedPoint();
+    final oldCanteen = campusBusStations[3].unifiedPoint();
+    final qixiangValley = campusBusStations[2].unifiedPoint();
 
     await tester.pump(const Duration(seconds: 3));
     source.pending.last.complete([
@@ -191,14 +194,14 @@ void main() {
         heading: 250,
         speedKmh: 16.5,
       ),
-      ShuttleVehicle(
+      CampusBusVehicle(
         id: 'NXD06',
         point: _lerpPoint(adminNorth, qixiangNorth, 0.09),
         heading: 85,
         online: true,
         speedKmh: 8.0,
       ),
-      ShuttleVehicle(
+      CampusBusVehicle(
         id: 'NXD13',
         point: _lerpPoint(oldCanteen, qixiangValley, 0.25),
         heading: 255,

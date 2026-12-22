@@ -1,4 +1,4 @@
-import '../../core/shuttle/shuttle_models.dart';
+import 'campus_bus_models.dart';
 import 'campus_bus_route_data.dart';
 
 /// 车辆坐标投影到普通环线 14 站校园闭环折线后的几何结果。
@@ -98,7 +98,7 @@ class TrackedCampusBus {
   });
 
   /// 原始服务端车辆状态。
-  final ShuttleVehicle vehicle;
+  final CampusBusVehicle vehicle;
 
   /// 环路折线投影结果。
   final CampusBusLoopProjection projection;

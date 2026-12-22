@@ -6,7 +6,7 @@ import 'campus_bus_page.dart';
 /// 「小公交」小程序的注册信息。
 ///
 /// 首页宫格展示港铁荃湾线红底巴士图标，点击进入全屏类港铁 MTR 风格线路拓扑页；
-/// 底层车辆位置与站点坐标复用 `lib/core/shuttle/` 共享层。
+/// 车辆位置轮询、站点坐标与双线追踪均在小程序内部独立实现。
 const campusBusManifest = AppManifest(
   id: 'campus-bus',
   label: '小公交',

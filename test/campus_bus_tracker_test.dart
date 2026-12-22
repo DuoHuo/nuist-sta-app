@@ -1,6 +1,11 @@
+import 'dart:async';
+
+// ignore: depend_on_referenced_packages
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nuist_sta_app/core/geo/geo_point.dart';
-import 'package:nuist_sta_app/core/shuttle/shuttle_models.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_api.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_controller.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_models.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_route_data.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_tracker.dart';
 import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_tracker_models.dart';
@@ -25,7 +30,10 @@ void main() {
       final base = pointOnSegment(2, 0.45);
       final nearEdge = offsetSouth(base, 140);
       final far = offsetSouth(base, 230);
-      final invalid = const GeoPoint(longitude: double.nan, latitude: 0);
+      final invalid = const CampusBusGeoPoint(
+        longitude: double.nan,
+        latitude: 0,
+      );
 
       final tracked = tracker.update([
         makeVehicle('offline', base, online: false),
@@ -307,19 +315,140 @@ void main() {
       expect(tracker.update(const [], now: timeAt(10)), isEmpty);
       tracker.reset();
     });
+
+    test('CampusBusVehicle.parse 解析坐标逆变换、在线态、车速与定位时间', () {
+      final parsed = CampusBusVehicle.parse({
+        'vid': ' NXD08 ',
+        'mlng': 118.7242,
+        'mlat': 32.2036,
+        'hx': '95.5',
+        'ol': 1,
+        'sp': 185,
+        'gt': '2026-06-01 08:05:12',
+      });
+      expect(parsed, isNotNull);
+      expect(parsed!.id, 'NXD08');
+      expect(parsed.online, isTrue);
+      expect(parsed.heading, closeTo(95.5, 1e-6));
+      expect(parsed.speedKmh, closeTo(18.5, 1e-6));
+      expect(parsed.gpsTime, DateTime(2026, 6, 1, 8, 5, 12));
+      expect(parsed.point.isValid, isTrue);
+      expect(parsed.point.longitude, closeTo(118.719, 0.002));
+      expect(parsed.point.latitude, closeTo(32.205, 0.002));
+
+      // 超界车速置 null、非法坐标过滤
+      final overSpeed = CampusBusVehicle.parse({
+        'vid': 'NXD09',
+        'mlng': 118.7242,
+        'mlat': 32.2036,
+        'hx': 0,
+        'ol': 0,
+        'sp': 9999,
+      });
+      expect(overSpeed!.online, isFalse);
+      expect(overSpeed.speedKmh, isNull);
+      expect(
+        CampusBusVehicle.parse({
+          'vid': 'NXD09',
+          'mlng': 0,
+          'mlat': 32.2,
+          'hx': 0,
+          'ol': 1,
+        }),
+        isNull,
+      );
+    });
+
+    test('CampusBusController 独立轮询按 3s->10s->30s 退避并在有车/重开时恢复，快照未变不重复通知', () {
+      fakeAsync((async) {
+        final source = _FakeBusSource();
+        var now = timeAt(0);
+        var notifications = 0;
+        var firstFailures = 0;
+        final controller = CampusBusController(
+          source: source,
+          clock: () => now,
+        );
+        controller.onFirstFailure = () => firstFailures++;
+        controller.addListener(() => notifications++);
+
+        // 首次失败仅触发一次提示
+        controller.setActive(true);
+        source.pending.removeLast().completeError(StateError('offline'));
+        async.flushMicrotasks();
+        expect(firstFailures, 1);
+        expect(controller.hasError, isTrue);
+
+        // 连续 3 次无在线车辆：3s -> 10s -> 30s
+        async.elapse(const Duration(seconds: 3));
+        source.pending.removeLast().complete(const []);
+        async.flushMicrotasks();
+        expect(controller.hasLoaded, isTrue);
+        expect(controller.hasError, isFalse);
+        expect(controller.currentPollInterval, const Duration(seconds: 3));
+
+        async.elapse(const Duration(seconds: 3));
+        source.pending.removeLast().complete(const []);
+        async.flushMicrotasks();
+        expect(controller.currentPollInterval, const Duration(seconds: 10));
+
+        async.elapse(const Duration(seconds: 10));
+        source.pending.removeLast().complete(const []);
+        async.flushMicrotasks();
+        expect(controller.currentPollInterval, const Duration(seconds: 30));
+
+        // 切后台再进前台立即重置回 3s 活跃轮询
+        controller.setActive(false);
+        expect(controller.isActive, isFalse);
+        controller.setActive(true);
+        expect(controller.currentPollInterval, const Duration(seconds: 3));
+
+        // 返回在线车辆保持 3s，随后相同快照跳过重复通知
+        final bus = makeVehicle('NXD01', stationPoint(0), heading: 180);
+        source.pending.removeLast().complete([bus]);
+        async.flushMicrotasks();
+        final afterFirstVehicle = notifications;
+        expect(controller.trackedVehicles, hasLength(1));
+        expect(controller.currentPollInterval, const Duration(seconds: 3));
+
+        now = timeAt(3);
+        async.elapse(const Duration(seconds: 3));
+        source.pending.removeLast().complete([bus]);
+        async.flushMicrotasks();
+        expect(notifications, afterFirstVehicle);
+
+        controller.dispose();
+        expect(source.closed, isTrue);
+      });
+    });
   });
+}
+
+class _FakeBusSource implements CampusBusSource {
+  final pending = <Completer<List<CampusBusVehicle>>>[];
+  bool closed = false;
+
+  @override
+  Future<List<CampusBusVehicle>> load() {
+    final completer = Completer<List<CampusBusVehicle>>();
+    pending.add(completer);
+    return completer.future;
+  }
+
+  @override
+  void close() => closed = true;
 }
 
 DateTime timeAt(int seconds) =>
     DateTime(2026, 6, 1).add(Duration(seconds: seconds));
 
-ShuttleVehicle makeVehicle(
+CampusBusVehicle makeVehicle(
   String id,
-  GeoPoint point, {
+  CampusBusGeoPoint point, {
   double? heading,
   double? speedKmh,
   bool online = true,
-}) => ShuttleVehicle(
+}) => CampusBusVehicle(
   id: id,
   point: point,
   heading: heading ?? 0,
@@ -327,21 +456,22 @@ ShuttleVehicle makeVehicle(
   speedKmh: speedKmh,
 );
 
-GeoPoint stationPoint(int index) =>
+CampusBusGeoPoint stationPoint(int index) =>
     campusBusRegularTopologyStations[index].station.unifiedPoint();
 
-GeoPoint pointOnSegment(int index, double fraction) {
+CampusBusGeoPoint pointOnSegment(int index, double fraction) {
   final start = stationPoint(index);
   final end = stationPoint(
     (index + 1) % campusBusRegularTopologyStations.length,
   );
-  return GeoPoint(
+  return CampusBusGeoPoint(
     longitude: start.longitude + (end.longitude - start.longitude) * fraction,
     latitude: start.latitude + (end.latitude - start.latitude) * fraction,
   );
 }
 
-GeoPoint offsetSouth(GeoPoint point, double meters) => GeoPoint(
-  longitude: point.longitude,
-  latitude: point.latitude - meters / 111320,
-);
+CampusBusGeoPoint offsetSouth(CampusBusGeoPoint point, double meters) =>
+    CampusBusGeoPoint(
+      longitude: point.longitude,
+      latitude: point.latitude - meters / 111320,
+    );

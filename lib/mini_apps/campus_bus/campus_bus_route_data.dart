@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-import '../../core/shuttle/shuttle_models.dart';
-import '../../core/shuttle/shuttle_stations.dart';
+import 'campus_bus_models.dart';
+import 'campus_bus_stations.dart';
 
 /// 拓扑图顶部线路筛选模式。
 enum CampusBusLineFilter {
@@ -341,8 +341,8 @@ class CampusBusTopologyStation {
   /// 在 [campusBusTopologyStations] 中的索引（0..13 为普通环线顺时针序，14 为风云剧场）。
   final int index;
 
-  /// 底层核心站点模型（含 ID、中文名及双向 WGS84 坐标）。
-  final ShuttleStation station;
+  /// 底层站点模型（含 ID、中文名及双向 WGS84 坐标）。
+  final CampusBusStation station;
 
   /// 港铁样式英文站名。
   final String enName;
@@ -395,7 +395,7 @@ campusBusRegularTopologyStations = List.unmodifiable([
 final CampusBusTopologyStation campusBusFengyunTopologyStation =
     CampusBusTopologyStation(
       index: 14,
-      station: shuttleFengyunTheaterStation,
+      station: campusBusFengyunTheaterStation,
       enName: 'Fengyun Theater',
       isRegularStop: false,
       isPeakStop: true,
@@ -432,7 +432,7 @@ CampusBusTopologyStation _regularStop(
   CampusBusTopologySide side,
   int sideOrder,
 ) {
-  final station = shuttleRegularLoopStations[index];
+  final station = campusBusRegularLoopStations[index];
   return CampusBusTopologyStation(
     index: index,
     station: station,

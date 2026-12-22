@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../../core/shuttle/shuttle_models.dart';
 import 'campus_map_data.dart';
 import 'campus_map_native.dart';
 import 'campus_map_windows.dart';
+import 'shuttle_models.dart';
 
 /// A renderer for the unified basemap and backend-owned campus overlays.
 ///
