@@ -13,6 +13,7 @@ import 'core/predictive_back_setting.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
+import 'mini_apps/campus_bus/campus_bus_fonts.dart';
 import 'mini_apps/pu/pu_models.dart';
 import 'mini_apps/pu/pu_store.dart';
 import 'shell/profile/about/native_licenses.dart';
@@ -63,6 +64,7 @@ Future<void> main() async {
     );
   }
   registerNativeLicenses();
+  CampusBusFonts.ensureLicensesRegistered();
   // 配置解码异常会让所有校内地址拼成非法 URL，开发期直接断言拦下。
   assert(kCampusRootDomain.isNotEmpty, '校园根域配置为空');
   // 首帧前并行读入手动选择的明暗与隐私政策选择：

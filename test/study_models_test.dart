@@ -568,8 +568,12 @@ void main() {
         'labor-score',
         'pu',
       ]);
-      expect(appRegistry.homeGridApps, hasLength(11));
-      expect(appRegistry.homeGridApps.map((app) => app.id), contains('pu'));
+      expect(appRegistry.homeGridApps, hasLength(12));
+      expect(
+        appRegistry.homeGridApps.map((app) => app.id),
+        containsAll(['pu', 'campus-bus']),
+      );
+      expect(appRegistry.homeGridApps.last.id, 'campus-bus');
       expect(appRegistry.byId.containsKey('student-info'), isFalse);
       expect(appRegistry.byId.containsKey('academic'), isFalse);
       for (final id in ['scores', 'innovation-credit', 'labor-score', 'pu']) {

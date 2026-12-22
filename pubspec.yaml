@@ -100,6 +100,21 @@ flutter:
     - assets/images/app_icon_alt.png
     - assets/images/app_icon_mascot.png
     - assets/images/app_icon_mascot_color.png
+    # LICENSE
+    - assets/fonts/LICENSE.txt
+
+  # 港铁 MTR 风格开源字体（仅用于小公交拓扑图与站牌；不引入闭源商业字体）。
+  fonts:
+    - family: MtrSans
+      fonts:
+        - asset: assets/fonts/Vegur-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Vegur-Bold.otf
+          weight: 700
+    - family: MtrSerif
+      fonts:
+        - asset: assets/fonts/MtrSerifSubset-Bold.ttf
+          weight: 800
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
