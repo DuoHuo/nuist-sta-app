@@ -527,6 +527,37 @@ void main() {
       });
     }
 
+    test('Windows 省略 X-App-Package 时仍正常读写公告缓存并发送 304 条件头', () async {
+      const winMetadata = ClientMetadata(
+        platform: 'windows',
+        appChannel: 'release',
+        appVersion: '0.4.0',
+        appVersionCode: 4000,
+      );
+      expect(winMetadata.headers.containsKey('X-App-Package'), isFalse);
+      final first = Harness(
+        metadata: winMetadata,
+        respond: () => AnnouncementFetchResult(
+          notModified: false,
+          items: [a('win-notice')],
+          etag: '"win-v1"',
+        ),
+      );
+      await first.controller.ensureStarted();
+      expect(first.cache, isNotNull);
+      expect(first.cache!.matches(winMetadata.cacheKey), isTrue);
+      expect(first.controller.visible.single.id, 'win-notice');
+
+      final second = Harness(
+        cache: first.cache,
+        metadata: winMetadata,
+        respond: () => const AnnouncementFetchResult(notModified: true),
+      );
+      await second.controller.ensureStarted();
+      expect(second.calls.single, ('"win-v1"', null));
+      expect(second.controller.visible.single.id, 'win-notice');
+    });
+
     test('无缓存收到 304 时补一次无条件请求并使用新响应', () async {
       var count = 0;
       final h = Harness(

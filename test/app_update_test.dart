@@ -26,7 +26,7 @@ const current = ClientMetadata(
   appChannel: 'release',
   appVersion: '0.2.8',
   appVersionCode: 2800,
-  androidSdk: 36,
+  osBuild: 36,
 );
 
 UpdateRelease release({
@@ -518,7 +518,7 @@ void main() {
         appPackage: 'dev.duohuo.nuist_sta_app.debug',
         appChannel: 'dev',
         appVersionCode: 2800,
-        androidSdk: 36,
+        osBuild: 36,
       ),
       const ClientMetadata(platform: 'android'),
     ]) {

@@ -335,8 +335,8 @@ internal object AppUpdateStore {
 
     private fun cleanHeaders(source: Map<*, *>): Map<String, String> {
         val allowed = setOf("X-Client-Metadata-Version", "X-Client-Platform", "X-App-Package", "X-App-Channel",
-            "X-App-Version", "X-App-Version-Code", "X-Client-ID", "X-Client-ID-Type", "X-Android-Version",
-            "X-Android-SDK", "X-ROM-Name", "X-ROM-Version")
+            "X-App-Version", "X-App-Version-Code", "X-Client-ID", "X-Client-ID-Type", "X-OS-Version", "X-OS-Build",
+            "X-Android-Version", "X-Android-SDK", "X-ROM-Name", "X-ROM-Version")
         return source.entries.mapNotNull { (key, value) ->
             if (key is String && key in allowed && value is String && value.length in 1..255 &&
                 value.all { it.code in 0x21..0x7e }) key to value else null

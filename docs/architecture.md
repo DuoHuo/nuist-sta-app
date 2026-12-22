@@ -176,15 +176,15 @@ Debug 包首次启动时，可切换的业务默认使用固定的 HTTPS 调试�
 
 应用公告、应用更新（`kUpdateEndpoint`）、贡献者名单和课表 WakeUp 分享通过 `lib/core/network/owned_api_client.dart` 的 `createOwnedApiDio()` 访问 `api_endpoints.dart` 配置的 HTTPS 端点，不复用门户 Cookie。
 
-首次启动会由 `PrivacyConsent`（`lib/core/privacy/privacy_consent.dart`）弹出隐私政策同意框，设置页里支持撤回（带 10 秒倒计时）和重新同意；`PRIVACY.md` 收集范围变动时递增 `kPrivacyPolicyVersion` 重新询问。不同选择下发往社团自有服务的请求头如下：
+首次启动会由 `PrivacyConsent`（`lib/core/privacy/privacy_consent.dart`）弹出隐私政策同意框，设置页里支持撤回（带 10 秒倒计时）和重新同意；`PRIVACY.md` 收集范围变动时递增 `kPrivacyPolicyVersion` 重新询问（v1→v2 仅扩展 Windows 端采集范围，Android 端跳过本次提示并静默升至 v2）。协议版本为 `X-Client-Metadata-Version: 2`，不同选择下发往社团自有服务的请求头如下：
 
-| 用户选择 | `X-Client-ID` | Android 版本 / SDK | 厂商系统 |
+| 用户选择 | `X-Client-ID` / `X-Client-ID-Type` | 系统版本 / 构建号（`X-OS-Version` / `X-OS-Build`） | 厂商系统（仅 Android） |
 |---|---|---|---|
-| 同意 | SSAID 派生的 `ssaid_sha256_v1` | 真实值 | 真实值（含鸿蒙 ANCO 兼容层识别） |
-| 拒绝 | 本地随机 UUID（`random_uuid_v1`） | `anonymous`（不发 SDK） | `anonymous` |
+| 同意 | Android 为 SSAID 派生的 `ssaid_sha256_v1`；Windows 为注册表 `MachineGuid` 派生的 `machine_guid_sha256_v1` | 真实值（Android 为系统版本与 SDK；Windows 为系统版本与 NT Build） | 真实值（含鸿蒙 ANCO 兼容层识别） |
+| 拒绝 | 本地随机 UUID（`random_uuid_v1`） | `anonymous`（不发 `X-OS-Build`） | `anonymous` |
 | 未选择 | 不发送 | 不发送 | 不发送 |
 
-应用版本、包名和渠道（`APP_CHANNEL`，本地默认为 `dev`）在三种状态下都会发送，用于公告按 `versionCode` 筛选。具体说明见 [隐私说明](../PRIVACY.md)。
+应用版本、渠道（`APP_CHANNEL`，本地默认为 `dev`）以及 Android 包名（Windows 不发送 `X-App-Package`）在三种状态下都会发送，用于公告按 `versionCode` 筛选；仅在同意后才调用原生通道采集设备标识与系统信息。具体说明见 [隐私说明](../PRIVACY.md)。
 
 ## 校园 VPN 与连接池
 

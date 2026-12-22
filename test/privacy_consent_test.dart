@@ -44,14 +44,42 @@ void main() {
       expect(third.value, PrivacyDecision.declined);
     });
 
-    test('旧版本或损坏记录均按未选择处理', () async {
-      File('${tmp.path}/privacy_consent').writeAsStringSync(
-        '{"version":${kPrivacyPolicyVersion - 1},"decision":"accepted"}',
-      );
+    test('旧版本或损坏记录按未选择处理；Android 跳过本次 v1→v2 提示并静默升至 v2', () async {
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      File('${tmp.path}/privacy_consent')
+          .writeAsStringSync('{"version":0,"decision":"accepted"}');
       final outdated = store();
       await outdated.load();
       expect(outdated.value, PrivacyDecision.undecided);
 
+      // v1 记录在 Windows 端失效，重新提示。
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      File('${tmp.path}/privacy_consent')
+          .writeAsStringSync('{"version":1,"decision":"accepted"}');
+      final windowsConsent = store();
+      await windowsConsent.load();
+      expect(windowsConsent.value, PrivacyDecision.undecided);
+
+      // v1 记录在 Android 端跳过本次提示，保留既有选择并静默升级落盘为 v2。
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      File('${tmp.path}/privacy_consent')
+          .writeAsStringSync('{"version":1,"decision":"accepted"}');
+      final androidConsent = store();
+      await androidConsent.load();
+      expect(androidConsent.value, PrivacyDecision.accepted);
+      expect(
+        File('${tmp.path}/privacy_consent').readAsStringSync(),
+        '{"version":$kPrivacyPolicyVersion,"decision":"accepted"}',
+      );
+
+      File('${tmp.path}/privacy_consent')
+          .writeAsStringSync('{"version":1,"decision":"declined"}');
+      final androidDeclined = store();
+      await androidDeclined.load();
+      expect(androidDeclined.value, PrivacyDecision.declined);
+
+      debugDefaultTargetPlatformOverride = null;
       File('${tmp.path}/privacy_consent').writeAsStringSync('not json');
       final corrupt = store();
       await corrupt.load();

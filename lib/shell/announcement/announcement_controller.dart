@@ -72,10 +72,14 @@ class AnnouncementController extends ChangeNotifier {
     final headers = metadata.headers;
     if (!const [
       'X-Client-Platform',
-      'X-App-Package',
       'X-App-Channel',
       'X-App-Version-Code',
     ].every(headers.containsKey)) {
+      return null;
+    }
+    // Windows 桌面端不上报 X-App-Package，其它平台仍要求具备包名后再启用公告缓存。
+    if (headers['X-Client-Platform'] != 'windows' &&
+        !headers.containsKey('X-App-Package')) {
       return null;
     }
     return metadata.cacheKey;

@@ -47,8 +47,8 @@ const _metadata = ClientMetadata(
   appVersion: '0.2.8+test',
   appVersionCode: 2800,
   clientId: 'abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd',
-  androidVersion: '16',
-  androidSdk: 36,
+  osVersion: '16',
+  osBuild: 36,
   romName: 'OriginOS',
   romVersion: '5',
 );
@@ -205,7 +205,7 @@ void main() {
     )..httpClientAdapter = adapter;
     addTearDown(() => dio.close(force: true));
     await dio.get<Object?>(kAnnouncementEndpoint);
-    expect(adapter.requests.single.headers['X-Client-Metadata-Version'], '1');
+    expect(adapter.requests.single.headers['X-Client-Metadata-Version'], '2');
     expect(adapter.requests.single.headers.containsKey('X-Client-ID'), isFalse);
     expect(jsonEncode(records), isNot(contains(_metadata.clientId!)));
     expect(jsonEncode(records), isNot(contains('private-header')));

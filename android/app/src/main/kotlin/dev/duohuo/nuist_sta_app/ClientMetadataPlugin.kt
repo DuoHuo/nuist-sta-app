@@ -60,8 +60,8 @@ class ClientMetadataPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 // 不可用时省略，不能生成虚假的设备标识，也不记录原始值。
             }
             try {
-                result["androidVersion"] = Build.VERSION.RELEASE
-                result["androidSdk"] = Build.VERSION.SDK_INT
+                result["osVersion"] = Build.VERSION.RELEASE
+                result["osBuild"] = Build.VERSION.SDK_INT
             } catch (_: Exception) {
                 // 各来源单独降级，系统信息不可用不影响包信息。
             }

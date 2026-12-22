@@ -60,6 +60,7 @@ class DiagnosticRedactor {
     'csrf',
     'xsrf',
     'ssaid',
+    'machineguid',
     'deviceid',
     'androidid',
     'xclientid',

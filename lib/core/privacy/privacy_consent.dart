@@ -10,9 +10,9 @@ import '../logging/app_log.dart';
 
 /// 当前隐私政策的版本号。
 ///
-/// `PRIVACY.md` 的收集范围、用途或接收方变化时递增，已有的同意记录随之失效，
+/// `PRIVACY.md` 的收集范围、用途或接收方变化时递增，已有的选择记录随之失效，
 /// 应用会重新询问一次。
-const int kPrivacyPolicyVersion = 1;
+const int kPrivacyPolicyVersion = 2;
 
 /// 用户对隐私政策的选择。
 enum PrivacyDecision {
@@ -54,6 +54,9 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
   Future<void>? _loading;
   Future<String>? _anonymousId;
 
+  static bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   static Future<Directory?> _supportDirectory() async {
     try {
       final base = await AppDirectories.applicationSupport();
@@ -94,12 +97,33 @@ class PrivacyConsent extends ValueNotifier<PrivacyDecision> {
     if (file == null) return;
     try {
       final json = jsonDecode(await file.readAsString());
-      if (json is! Map || json['version'] != kPrivacyPolicyVersion) return;
-      value = switch (json['decision']) {
+      if (json is! Map) return;
+      final storedVersion = json['version'];
+      final decision = switch (json['decision']) {
         'accepted' => PrivacyDecision.accepted,
         'declined' => PrivacyDecision.declined,
-        _ => PrivacyDecision.undecided,
+        _ => null,
       };
+      if (storedVersion is! int || decision == null) return;
+      // v1 -> v2 仅新增 Windows 端采集范围，Android 端跳过本次重新提示并静默升至 v2。
+      final effectiveVersion = storedVersion == 1 && _isAndroid
+          ? 2
+          : storedVersion;
+      if (effectiveVersion != kPrivacyPolicyVersion) return;
+      value = decision;
+      if (effectiveVersion != storedVersion) {
+        try {
+          await _write(
+            file,
+            jsonEncode({
+              'version': kPrivacyPolicyVersion,
+              'decision': decision.name,
+            }),
+          );
+        } catch (error, stackTrace) {
+          _log.warning('migrate_failed', error: error, stackTrace: stackTrace);
+        }
+      }
     } on PathNotFoundException {
       // 尚未记录过隐私选择，保持未选择。
     } catch (error, stackTrace) {
