@@ -184,7 +184,7 @@ void main() {
           visible: true,
           wide: true,
           desktopChrome: true,
-          child: const PuPage(),
+          child: const WindowsPuPage(),
         ),
       ),
     );

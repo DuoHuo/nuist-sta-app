@@ -12,28 +12,21 @@ import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/network/campus_web_vpn.dart';
 import '../../core/network/web_diagnostics.dart';
-import '../../core/platform_capabilities.dart';
 import '../../core/ui/system_bars.dart';
 import '../../core/windows_webview.dart';
 
-/// H5 小程序的通用承载页：顶栏显示小程序名，正文按原样加载对应入口地址。
-///
-/// [AppManifest.showAppBar] 为 false 时不显示顶栏，只保留顶部加载进度条。
-///
-/// 壳不感知具体网页；H5 小程序只需在注册表登记一条带 url 的
-/// [AppManifest]，点击宫格即进入本页。声明了
-/// [AppManifest.requiresPortal] 的小程序，会在加载前先把门户会话准备好；
-/// 声明了 [AppManifest.useCampusVpn] 的小程序，会先让 WebView 经校园 VPN 出网。
-class MiniWebViewPage extends StatefulWidget {
-  const MiniWebViewPage({super.key, required this.manifest});
+part 'mobile/mini_web_view_page.dart';
+part 'windows/mini_web_view_page.dart';
+
+abstract class _MiniWebViewPageInput extends StatefulWidget {
+  const _MiniWebViewPageInput({super.key, required this.manifest});
 
   final AppManifest manifest;
-
-  @override
-  State<MiniWebViewPage> createState() => _MiniWebViewPageState();
 }
 
-class _MiniWebViewPageState extends State<MiniWebViewPage> {
+abstract class _MiniWebViewPageState<T extends _MiniWebViewPageInput>
+    extends State<T> {
+  String get _webUrl;
   static final _log = AppLog.logger('web_mini_app.page');
 
   late final WebViewController _controller;
@@ -121,7 +114,7 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
     }
     if (!mounted) return;
     final manifest = widget.manifest;
-    final url = manifest.resolveUrl(desktop: PlatformCapabilities.isDesktop)!;
+    final url = _webUrl;
     final showPreparing = manifest.requiresPortal || manifest.useCampusVpn;
     if (showPreparing) {
       setState(() {
@@ -178,87 +171,6 @@ class _MiniWebViewPageState extends State<MiniWebViewPage> {
     unawaited(_vpn.release());
     _diagnostics.dispose();
     super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // 只管容器层（顶栏、进度条、错误页）；所有网页按原样呈现，不注入样式或反色。
-    final body = switch ((_error, _preparing)) {
-      (final PortalException error, _) => _PortalErrorView(
-        error: error,
-        onRetry: _start,
-      ),
-      (_, true) => const Center(child: CircularProgressIndicator()),
-      _ => WebViewWidget(controller: _controller),
-    };
-    return PopScope(
-      // 关闭网页历史回退时不拦截返回，直接退出小程序。
-      canPop:
-          !widget.manifest.backNavigatesWebHistory ||
-          _error != null ||
-          _preparing ||
-          !_canGoBack,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _onBack();
-      },
-      child: widget.manifest.showAppBar
-          ? Scaffold(
-              appBar: AppBar(
-                title: Text(widget.manifest.label),
-                actions: [
-                  if (PlatformCapabilities.isDesktop &&
-                      !_preparing &&
-                      _error == null) ...[
-                    IconButton(
-                      tooltip: '后退',
-                      onPressed: _canGoBack ? _controller.goBack : null,
-                      icon: const Icon(Icons.arrow_back),
-                    ),
-                    IconButton(
-                      tooltip: '前进',
-                      onPressed: () async {
-                        if (await _controller.canGoForward()) {
-                          await _controller.goForward();
-                        }
-                      },
-                      icon: const Icon(Icons.arrow_forward),
-                    ),
-                    IconButton(
-                      tooltip: '刷新',
-                      onPressed: _controller.reload,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  ],
-                ],
-                bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(2),
-                  child: _progressBar(context),
-                ),
-              ),
-              body: body,
-            )
-          // 没有 AppBar 代管系统栏，自己按主题设置状态栏图标明暗。
-          : AnnotatedRegion<SystemUiOverlayStyle>(
-              value: AppSystemBars.of(context),
-              child: Scaffold(
-                body: SafeArea(
-                  bottom: false,
-                  // 进度条叠在网页上方，加载结束时不会让网页跳动。
-                  child: Stack(
-                    children: [
-                      Positioned.fill(child: body),
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: _progressBar(context),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-    );
   }
 
   /// 加载完成后隐藏；value 传 null 会变成无限循环的不确定进度动画。

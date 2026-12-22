@@ -55,29 +55,18 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final desktopChrome = AppNavigationScope.desktopChromeOf(context);
+
     return Scaffold(
-      appBar: desktopChrome ? null : AppBar(title: const Text('我的')),
+      appBar: AppBar(title: const Text('我的')),
       body: CenteredListScope(
         builder: (context, side) => ListView(
           padding: EdgeInsets.fromLTRB(
             side,
-            desktopChrome ? 24 : 8,
+            8,
             side,
             16 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            if (desktopChrome) ...[
-              Text(
-                '我的',
-                style: TextStyle(
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                  color: palette.titleText,
-                ),
-              ),
-              const SizedBox(height: 14),
-            ],
             // 凭据被门户拒绝过的话，表头要能看出来，否则用户只会觉得
             // 「明明绑了，功能却用不了」。
             ValueListenableBuilder<PortalCredentialError?>(

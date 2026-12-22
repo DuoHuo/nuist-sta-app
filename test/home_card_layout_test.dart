@@ -3,11 +3,16 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
+import 'package:nuist_sta_app/core/app_directories.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/colors.dart';
+import 'package:nuist_sta_app/core/navigation/app_navigation.dart';
 import 'package:nuist_sta_app/core/home/home_card_layout_store.dart';
+import 'package:nuist_sta_app/core/home/windows_layout.dart';
+import 'package:nuist_sta_app/shell/windows/windows_board_controller.dart';
 import 'package:nuist_sta_app/shell/home/home_edit_widgets.dart';
 import 'package:nuist_sta_app/shell/home/home_page.dart';
+import 'package:nuist_sta_app/shell/windows/home_page.dart';
 
 AppManifest _cardApp({
   required String id,
@@ -17,6 +22,7 @@ AppManifest _cardApp({
     HomeCardSize.compact,
     HomeCardSize.full,
   },
+  WindowsCardPosition position = WindowsCardPosition.normal,
   int defaultOrder = 100,
   bool defaultVisible = true,
   bool showInHomeGrid = false,
@@ -42,6 +48,10 @@ AppManifest _cardApp({
           ),
         ),
       ),
+      windowsPosition: position,
+      windowsBuilder: position == WindowsCardPosition.normal
+          ? null
+          : (_, size) => Text('桌面 $id'),
       supportedSizes: supportedSizes,
       defaultSize: defaultSize,
       defaultOrder: defaultOrder,
@@ -51,6 +61,169 @@ AppManifest _cardApp({
 }
 
 void main() {
+  test('Windows 迁移一次旧布局，后续保存不覆盖移动端配置', () async {
+    final dir = await Directory.systemTemp.createTemp('nuist_board_');
+    final windows = HomeCardLayoutStore.windows;
+    final mobile = HomeCardLayoutStore.instance;
+    windows.resetForTest();
+    mobile.resetForTest();
+    AppDirectories.overrideForTesting(applicationSupport: () async => dir);
+    addTearDown(() async {
+      windows.resetForTest();
+      mobile.resetForTest();
+      AppDirectories.resetForTesting();
+      await dir.delete(recursive: true);
+    });
+    const legacy = HomeCardLayout(
+      gridOrder: ['first', 'last'],
+      windows: WindowsLayout(split: 0.59),
+    );
+    await mobile.save(legacy);
+    await windows.load();
+    expect(windows.value, legacy);
+    await windows.save(
+      legacy.copyWith(windows: const WindowsLayout(split: 0.67)),
+    );
+    mobile.resetForTest();
+    await mobile.load();
+    expect(mobile.value, legacy);
+    await mobile.save(const HomeCardLayout(gridOrder: ['last', 'first']));
+    windows.resetForTest();
+    await windows.load();
+    expect(windows.value.windows.split, 0.67);
+    expect(windows.value.gridOrder, ['first', 'last']);
+  });
+
+  test('Windows 保存独立尺寸、跨栏顺序与分栏比例，缩窄重排不污染存储', () {
+    const a = (id: 'a', right: false, span: 1, height: 150, hidden: false);
+    const b = (id: 'b', right: true, span: 0, height: 0, hidden: false);
+    const initial = WindowsLayout(slots: [a, b], split: 0.62);
+    final changed = initial
+        .move('a', right: true, target: 'b')
+        .change('b', height: 230, hidden: true);
+    final stored = HomeCardLayout(windows: changed);
+    final decoded = HomeCardLayout.fromJson(stored.toJson());
+    expect(decoded, stored);
+    expect(decoded.windows.slots.first.right, isTrue);
+    expect(decoded.windows.slots.first.height, 150);
+    expect(decoded.windows.slots.last.hidden, isTrue);
+    expect(WindowsLayout.fitSpan(a.span, 800, 166), 1);
+    expect(WindowsLayout.fitSpan(a.span, 480, 166), 2);
+    expect(WindowsLayout.fitSpan(a.span, 320, 166), 4);
+    expect(decoded.windows.slots.first.span, 1);
+    expect(
+      WindowsLayout.fromJson({
+        'slots': [
+          {'id': 'a', 'height': -10, 'span': 7},
+          {'id': 'a'},
+        ],
+      }).slots.single.height,
+      0,
+    );
+  });
+  test('Windows 编辑放弃后还原所有草稿，保存后再次打开可恢复默认', () {
+    final store = HomeCardLayoutStore(fileProvider: () async => null);
+    final board = WindowsBoardController(store);
+    addTearDown(board.dispose);
+    final apps = AppRegistry([
+      _cardApp(id: 'one', label: '课程', showInHomeGrid: true),
+    ]);
+    board.begin(apps);
+    board.changeGrid(id: 'one', visible: false);
+    board.previewSplit(0.65);
+    board.endSplit();
+    board.finish(save: false);
+    expect(store.value, const HomeCardLayout());
+    expect(board.split.value, isNull);
+    board.begin(apps);
+    board.update(board.current.windows.change('home:one', height: 300));
+    board.finish(save: true);
+    expect(
+      store.value.windows.slots.singleWhere((s) => s.id == 'home:one').height,
+      300,
+    );
+    board.begin(apps);
+    board.reset(apps);
+    board.finish(save: true);
+    expect(
+      store.value.windows.slots.singleWhere((s) => s.id == 'home:one').height,
+      0,
+    );
+  });
+
+  testWidgets('Windows 使用日程专属入口并保留没有桌面视图的卡片操作', (tester) async {
+    final navigation = AppNavigationController();
+    addTearDown(navigation.dispose);
+    var opened = false;
+    final registry = AppRegistry([
+      _cardApp(id: 'agenda', label: '日程', position: WindowsCardPosition.agenda),
+      _cardApp(id: 'legacy', label: '通用', onCardTap: () => opened = true),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppNavigationScope(
+          navigation: navigation,
+          branch: 0,
+          visible: true,
+          wide: false,
+          desktopChrome: true,
+          child: WindowsHomePage(
+            registry: registry,
+            cardLayoutStore: HomeCardLayoutStore(
+              fileProvider: () async => null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('桌面 agenda'), findsOneWidget);
+    await tester.ensureVisible(find.text('legacy:full'));
+    await tester.tap(find.text('legacy:full'));
+    expect(opened, isTrue);
+  });
+
+  test('Windows 双栏分配公告后缩窄仍可访问，用户隐藏及自定义顺序优先', () {
+    final modules = [
+      _cardApp(
+        id: 'notice',
+        label: '公告',
+        position: WindowsCardPosition.sidebar,
+      ),
+      _cardApp(id: 'other', label: '其他'),
+      _cardApp(id: 'agenda', label: '日程', position: WindowsCardPosition.agenda),
+    ];
+    const saved = HomeCardLayout();
+    final wide = saved.windowsOverview(modules, wide: true);
+    expect(saved.windowsSidebar(modules).map((a) => a.id), ['notice']);
+    expect(wide.sections.whereType<HomeFullCardSection>().map((s) => s.appId), [
+      'agenda',
+      'other',
+    ]);
+    expect(
+      saved
+          .windowsOverview(modules, wide: false)
+          .sections
+          .whereType<HomeFullCardSection>()
+          .map((s) => s.appId),
+      ['agenda', 'notice', 'other'],
+    );
+    final custom = HomeCardLayout.defaultFor(modules);
+    expect(custom.windowsOverview(modules, wide: true), custom);
+    expect(custom.windowsSidebar(modules), isEmpty);
+    final hidden = custom.copyWith(
+      sections: wide.sections,
+      hiddenCards: [
+        const HiddenHomeCard(id: 'notice', preferredSize: HomeCardSize.full),
+      ],
+    );
+    expect(hidden.windowsSidebar(modules), isEmpty);
+    expect(
+      hidden.windowsOverview(modules, wide: true).hiddenCards,
+      hidden.hiddenCards,
+    );
+  });
+
   final apps = [
     _cardApp(
       id: 'bulletin',

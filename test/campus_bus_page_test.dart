@@ -75,6 +75,29 @@ CampusBusGeoPoint _lerpPoint(
 );
 
 void main() {
+  testWidgets('Windows 小公交缩窄后保留竖版选择且不重复加载', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1080, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final source = _FakeCampusBusSource();
+    await tester.pumpWidget(
+      MaterialApp(home: WindowsCampusBusPage(source: source)),
+    );
+    source.pending.single.complete([]);
+    await tester.pump();
+    final toggle = find.byKey(const ValueKey('campus-bus-orientation-toggle'));
+    await tester.tap(toggle);
+    await tester.pump();
+    await tester.binding.setSurfaceSize(const Size(360, 700));
+    await tester.pump();
+    expect(find.text('横版'), findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(find.text('竖版'), findsOneWidget);
+    expect(source.pending, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(source.closed, isTrue);
+  });
+
   setUpAll(() async {
     await PuController.instance.ensureStarted();
   });

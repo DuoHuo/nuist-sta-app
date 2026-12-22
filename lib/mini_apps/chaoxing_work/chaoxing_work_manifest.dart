@@ -8,6 +8,11 @@ import '../../core/app_manifest.dart';
 /// 用户首次在网页里登录后，登录态由 WebView 自行保存。
 /// 网页按原样呈现，不注入任何样式或脚本。
 const chaoxingWorkManifest = AppManifest(
+  windowsTile: (
+    order: 90,
+    icon: Icons.article_outlined,
+    color: Color(0xff259dff),
+  ),
   id: 'chaoxing-work',
   label: '学习通作业',
   color: Color(0xFF2F54EB),

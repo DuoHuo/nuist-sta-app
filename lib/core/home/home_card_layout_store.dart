@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../app_directories.dart';
 import '../app_manifest.dart';
 import '../logging/app_log.dart';
+import 'windows_layout.dart';
 
 /// 半宽卡片行的左右槽位。
 enum HalfSlotSide { left, right }
@@ -207,6 +208,7 @@ class HiddenHomeCard {
 @immutable
 class HomeCardLayout {
   const HomeCardLayout({
+    this.windows = const WindowsLayout(),
     this.sections = const [],
     this.hiddenCards = const [],
     this.weatherHidden = false,
@@ -214,6 +216,8 @@ class HomeCardLayout {
     this.hiddenGridIds = const {},
   });
 
+  /// 桌面专属草稿与其他设置保持一次落盘。旧版文件可以缺省。
+  final WindowsLayout windows;
   static const int currentVersion = 3;
 
   /// 按用户展示顺序排列的首页渲染区块（包含天气、卡片行与恰好一个 [HomeGridSection]）。
@@ -423,6 +427,7 @@ class HomeCardLayout {
     ];
 
     return HomeCardLayout(
+      windows: windows,
       sections: List.unmodifiable(nextSections),
       hiddenCards: List.unmodifiable(nextHidden),
       weatherHidden: nextWeatherHidden,
@@ -627,6 +632,7 @@ class HomeCardLayout {
 
   Map<String, Object?> toJson() => {
     'version': currentVersion,
+    if (windows != const WindowsLayout()) 'windows': windows.toJson(),
     'sections': [for (final section in sections) section.toJson()],
     'hiddenCards': [for (final item in hiddenCards) item.toJson()],
     'weatherHidden': weatherHidden,
@@ -678,6 +684,7 @@ class HomeCardLayout {
         }
       }
       return HomeCardLayout(
+        windows: WindowsLayout.fromJson(decoded['windows']),
         sections: List.unmodifiable(sections),
         hiddenCards: List.unmodifiable(hidden),
         weatherHidden: parsedWeatherHidden,
@@ -761,12 +768,14 @@ class HomeCardLayout {
   }
 
   HomeCardLayout copyWith({
+    WindowsLayout? windows,
     List<HomeSection>? sections,
     List<HiddenHomeCard>? hiddenCards,
     bool? weatherHidden,
     List<String>? gridOrder,
     Set<String>? hiddenGridIds,
   }) => HomeCardLayout(
+    windows: windows ?? this.windows,
     sections: sections ?? this.sections,
     hiddenCards: hiddenCards ?? this.hiddenCards,
     weatherHidden: weatherHidden ?? this.weatherHidden,
@@ -778,6 +787,7 @@ class HomeCardLayout {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is HomeCardLayout &&
+          other.windows == windows &&
           listEquals(other.sections, sections) &&
           listEquals(other.hiddenCards, hiddenCards) &&
           other.weatherHidden == weatherHidden &&
@@ -786,6 +796,7 @@ class HomeCardLayout {
 
   @override
   int get hashCode => Object.hash(
+    windows,
     Object.hashAll(sections),
     Object.hashAll(hiddenCards),
     weatherHidden,
@@ -856,6 +867,31 @@ class HomeCardLayoutStore extends ValueNotifier<HomeCardLayout> {
        super(initialLayout);
 
   static final instance = HomeCardLayoutStore();
+
+  /// Windows 单独写入桌面布局。升级时只读取旧配置，原文件保留给旧版。
+  static final windows = HomeCardLayoutStore(fileProvider: _windowsFile);
+
+  static Future<File?> _windowsFile() async {
+    final legacy = await _defaultFile();
+    if (legacy == null) return null;
+    final target = File.fromUri(legacy.uri.resolve('windows_layout.json'));
+    try {
+      if (!await target.exists() && await legacy.exists()) {
+        final previous = HomeCardLayout.fromJsonString(
+          await legacy.readAsString(),
+        );
+        await _write(target, jsonEncode(previous.toJson()));
+      }
+    } catch (error, stackTrace) {
+      _log.warning(
+        'windows_layout.migration_failed',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+    return target;
+  }
+
   static final _log = AppLog.logger('core.home_card_layout');
 
   static const _fileName = 'home_card_layout.json';
@@ -1275,5 +1311,66 @@ class HomeCardLayoutStore extends ValueNotifier<HomeCardLayout> {
     _loading = null;
     _writeChain = Future<void>.value();
     value = layout;
+  }
+}
+
+/// 未保存布局时才使用桌面分区。编辑或保存后仍以原有区块为准。
+extension WindowsHomeLayout on HomeCardLayout {
+  /// 只有默认整行卡片可以移入宽屏右栏，半宽组合始终保持完整。
+  Iterable<AppManifest> windowsSidebar(Iterable<AppManifest> apps) sync* {
+    if (sections.isNotEmpty || hiddenCards.isNotEmpty) return;
+    for (final app in apps) {
+      final card = app.effectiveHomeCard;
+      if (card != null &&
+          card.windowsPosition == WindowsCardPosition.sidebar &&
+          card.windowsBuilder != null &&
+          card.defaultVisible &&
+          card.resolveSize(card.defaultSize) == HomeCardSize.full) {
+        yield app;
+      }
+    }
+  }
+
+  /// 课程优先，校园服务紧随其后。只调整显示顺序，不写入用户设置。
+  HomeCardLayout windowsOverview(List<AppManifest> apps, {required bool wide}) {
+    final layout = reconcile(apps);
+    if (sections.isNotEmpty || hiddenCards.isNotEmpty) return layout;
+    final sidebar = wide
+        ? windowsSidebar(apps).map((app) => app.id).toSet()
+        : <String>{};
+    final agenda = {
+      for (final app in apps)
+        if (app.effectiveHomeCard?.windowsPosition ==
+            WindowsCardPosition.agenda)
+          app.id,
+    };
+    final leading = <HomeSection>[];
+    final trailing = <HomeSection>[];
+    for (final section in layout.sections) {
+      if (section is HomeGridSection) continue;
+      if (section is HomeFullCardSection && sidebar.contains(section.appId)) {
+        continue;
+      }
+      if (section is HomeWeatherSection ||
+          (section is HomeFullCardSection && agenda.contains(section.appId))) {
+        leading.add(section);
+      } else {
+        trailing.add(section);
+      }
+    }
+    final order = {
+      for (final app in apps) app.id: app.windowsTile?.order ?? 1000,
+    };
+    final grid = layout.gridOrder.indexed.toList()
+      ..sort((a, b) {
+        final byOrder = order[a.$2]!.compareTo(order[b.$2]!);
+        return byOrder != 0 ? byOrder : a.$1.compareTo(b.$1);
+      });
+    return layout.copyWith(
+      gridOrder: gridOrder.isEmpty
+          ? [for (final item in grid) item.$2]
+          : layout.gridOrder,
+      sections: [...leading, const HomeGridSection(), ...trailing],
+    );
   }
 }

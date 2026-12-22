@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_api.dart';
 import 'timetable_color_picker.dart';
@@ -14,6 +16,9 @@ import 'timetable_schedule_event.dart';
 import 'timetable_schedule_event_layout.dart';
 import 'timetable_theme.dart';
 
+part 'mobile/timetable_entry_add_pages.dart';
+part 'windows/timetable_entry_add_pages.dart';
+
 /// 打开独立「添加课程」页面。
 Future<Course?> showAddCoursePage(
   BuildContext context, {
@@ -22,7 +27,10 @@ Future<Course?> showAddCoursePage(
   return Navigator.of(context).push<Course>(
     AppPageRoute(
       fullscreenDialog: Theme.of(context).platform != TargetPlatform.android,
-      builder: (_) => TimetableAddCoursePage(controller: controller),
+      builder: (_) => PlatformCapabilities.view(
+        mobile: TimetableAddCoursePage.new,
+        windows: WindowsTimetableAddCoursePage.new,
+      )(controller: controller),
     ),
   );
 }
@@ -39,13 +47,17 @@ Future<ScheduleEvent?> showAddExamPage(
   return Navigator.of(context).push<ScheduleEvent>(
     AppPageRoute(
       fullscreenDialog: Theme.of(context).platform != TargetPlatform.android,
-      builder: (_) => TimetableAddExamPage(
-        controller: controller,
-        initialDate: initialDate,
-        pageTitle: pageTitle,
-        initialTitle: initialTitle,
-        initialCourseCode: initialCourseCode,
-      ),
+      builder: (_) =>
+          PlatformCapabilities.view(
+            mobile: TimetableAddExamPage.new,
+            windows: WindowsTimetableAddExamPage.new,
+          )(
+            controller: controller,
+            initialDate: initialDate,
+            pageTitle: pageTitle,
+            initialTitle: initialTitle,
+            initialCourseCode: initialCourseCode,
+          ),
     ),
   );
 }
@@ -59,25 +71,25 @@ Future<ScheduleEvent?> showAddSchedulePage(
   return Navigator.of(context).push<ScheduleEvent>(
     AppPageRoute(
       fullscreenDialog: Theme.of(context).platform != TargetPlatform.android,
-      builder: (_) => TimetableAddSchedulePage(
-        controller: controller,
-        initialDate: initialDate,
-      ),
+      builder: (_) => PlatformCapabilities.view(
+        mobile: TimetableAddSchedulePage.new,
+        windows: WindowsTimetableAddSchedulePage.new,
+      )(controller: controller, initialDate: initialDate),
     ),
   );
 }
 
 /// 独立页面 1：添加课程（支持多时段卡片滑动、直接选周次与实验/体育类型）。
-class TimetableAddCoursePage extends StatefulWidget {
-  const TimetableAddCoursePage({super.key, required this.controller});
+abstract class _TimetableAddCoursePageInput extends StatefulWidget {
+  const _TimetableAddCoursePageInput({super.key, required this.controller});
 
   final TimetableController controller;
-
-  @override
-  State<TimetableAddCoursePage> createState() => _TimetableAddCoursePageState();
 }
 
-class _TimetableAddCoursePageState extends State<TimetableAddCoursePage> {
+abstract class _TimetableAddCoursePageState<
+  T extends _TimetableAddCoursePageInput
+>
+    extends State<T> {
   final _formKey = GlobalKey<FormState>();
   final _nameFocus = FocusNode();
   final _teacherFocus = FocusNode();
@@ -336,191 +348,11 @@ class _TimetableAddCoursePageState extends State<TimetableAddCoursePage> {
       if (mounted) setState(() => _saving = false);
     }
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = TimetableTheme.colorsOf(context);
-    final previewName = _name.text.trim();
-    final matchedExisting = findExistingCourseByName(
-      widget.controller.courses,
-      previewName,
-    );
-    final swatch = _userArgb == null
-        ? TimetableTheme.resolveCoursePair(
-            courseColorIndexForName(previewName.isEmpty ? '课程' : previewName),
-            widget.controller.activePalette,
-            dark: colors.isDark,
-          ).bg
-        : TimetableTheme.userCoursePair(
-            Color(_userArgb!),
-            dark: colors.isDark,
-          ).bg;
-
-    return PopScope<Object?>(
-      canPop: _allowPop || (!_dirty && !_saving && !_pickingColor),
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _requestClose();
-      },
-      child: Scaffold(
-        backgroundColor: colors.pageBg,
-        resizeToAvoidBottomInset: !_pickingColor,
-        appBar: AppBar(
-          backgroundColor: colors.pageBg,
-          foregroundColor: colors.titleText,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          leading: IconButton(
-            key: const Key('add_course_close'),
-            icon: const Icon(Icons.close),
-            tooltip: '关闭',
-            onPressed: _saving ? null : _requestClose,
-          ),
-          title: const Text('添加课程'),
-          actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: TextButton(
-                key: const Key('add_course_save'),
-                onPressed: _saving ? null : _save,
-                child: const Text(
-                  '保存',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ],
-        ),
-        body: SafeArea(
-          top: false,
-          // 内容画到导航栏下方，列表末尾留白里补上导航栏高度。
-          bottom: false,
-          child: Form(
-            key: _formKey,
-            child: ListView(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                8,
-                16,
-                28 + MediaQuery.paddingOf(context).bottom,
-              ),
-              children: [
-                TimetableFormSectionCard(
-                  children: [
-                    TimetableFormTextField(
-                      fieldKey: const Key('add_course_name'),
-                      label: '课程名称',
-                      controller: _name,
-                      focusNode: _nameFocus,
-                      nextFocus: _teacherFocus,
-                      enabled: !_saving,
-                      hint: '例如：高等数学',
-                      autovalidateMode: _triedSave
-                          ? AutovalidateMode.onUserInteraction
-                          : AutovalidateMode.disabled,
-                      validator: (v) =>
-                          v == null || v.trim().isEmpty ? '请填写课程名称' : null,
-                    ),
-                    if (matchedExisting != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 6),
-                        child: Text(
-                          '课表中已有「${matchedExisting.name}」，保存后将合并其上课安排',
-                          key: const Key('add_course_merge_hint'),
-                          style: TextStyle(color: colors.accent, fontSize: 12),
-                        ),
-                      ),
-                    TimetableFormTextField(
-                      fieldKey: const Key('add_course_teacher'),
-                      label: '任课教师',
-                      controller: _teacher,
-                      focusNode: _teacherFocus,
-                      nextFocus: _noteFocus,
-                      enabled: !_saving,
-                      hint: '选填',
-                    ),
-                    TimetableFormTapRow(
-                      key: const Key('add_course_color'),
-                      label: '课程颜色',
-                      value: _userArgb == null ? '自动配色' : '自选颜色',
-                      leading: Container(
-                        width: 20,
-                        height: 20,
-                        decoration: BoxDecoration(
-                          color: swatch,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: colors.divider.withValues(alpha: 0.7),
-                          ),
-                        ),
-                      ),
-                      onTap: _saving ? null : _pickColor,
-                    ),
-                    TimetableFormTextField(
-                      fieldKey: const Key('add_course_note'),
-                      label: '备注',
-                      controller: _globalNote,
-                      focusNode: _noteFocus,
-                      enabled: !_saving,
-                      hint: '选填，如考核方式、教材、网盘链接…',
-                      minLines: 1,
-                      maxLines: 3,
-                      textInputAction: TextInputAction.done,
-                      divider: false,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Row(
-                    children: [
-                      Text(
-                        '上课安排',
-                        style: TextStyle(
-                          color: colors.titleText,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${_slots.length} 个时段',
-                        style: TextStyle(color: colors.hint, fontSize: 13),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '点卡片编辑详情',
-                        style: TextStyle(color: colors.hint, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                CourseSlotHorizontalStrip(
-                  slots: _slots,
-                  periods: widget.controller.periods,
-                  slotKeyPrefix: 'add_course_slot_',
-                  addButtonKey: const Key('add_course_add_slot'),
-                  onTapSlot: _saving ? null : _editSlot,
-                  onDeleteSlot: _slots.length > 1 && !_saving
-                      ? (i) => setState(() {
-                          _slots = [..._slots]..removeAt(i);
-                        })
-                      : null,
-                  onAddSlot: _saving ? null : _addSlot,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 独立页面 2：添加考试。
-class TimetableAddExamPage extends StatelessWidget {
-  const TimetableAddExamPage({
+abstract class _TimetableAddExamPageInput extends StatelessWidget {
+  const _TimetableAddExamPageInput({
     super.key,
     required this.controller,
     this.initialDate,
@@ -534,28 +366,11 @@ class TimetableAddExamPage extends StatelessWidget {
   final String? pageTitle;
   final String? initialTitle;
   final String? initialCourseCode;
-
-  @override
-  Widget build(BuildContext context) => _StandaloneEventAddScaffold(
-    controller: controller,
-    kind: ScheduleKind.exam,
-    pageTitle: pageTitle ?? '添加考试',
-    nameLabel: '考试名称',
-    nameHint: '例如：高等数学期末考试',
-    locationLabel: '考场地点',
-    locationHint: '例如：明德楼 S301',
-    noteHint: '选填，如座位号、准考证要求…',
-    showCourseCode: true,
-    showCourseQuickPick: (initialTitle ?? '').trim().isEmpty,
-    initialDate: initialDate,
-    initialTitle: initialTitle,
-    initialCourseCode: initialCourseCode,
-  );
 }
 
 /// 独立页面 3：添加日程。
-class TimetableAddSchedulePage extends StatelessWidget {
-  const TimetableAddSchedulePage({
+abstract class _TimetableAddSchedulePageInput extends StatelessWidget {
+  const _TimetableAddSchedulePageInput({
     super.key,
     required this.controller,
     this.initialDate,
@@ -563,20 +378,6 @@ class TimetableAddSchedulePage extends StatelessWidget {
 
   final TimetableController controller;
   final DateTime? initialDate;
-
-  @override
-  Widget build(BuildContext context) => _StandaloneEventAddScaffold(
-    controller: controller,
-    kind: ScheduleKind.other,
-    pageTitle: '添加日程',
-    nameLabel: '日程名称',
-    nameHint: '例如：班会、讲座',
-    locationLabel: '地点',
-    locationHint: '选填',
-    noteHint: '选填',
-    showCourseCode: false,
-    initialDate: initialDate,
-  );
 }
 
 class _StandaloneEventAddScaffold extends StatefulWidget {

@@ -1,12 +1,12 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/navigation/app_navigation.dart';
 import 'bulletin_controller.dart';
+import 'bulletin_feed_lifecycle.dart';
 import 'bulletin_models.dart';
 
 /// 将公告发布日期压缩为半宽卡片用的短日期（如 `2026-10-19` → `10-19`）。
@@ -44,66 +44,11 @@ class BulletinHomeCard extends StatefulWidget {
 }
 
 class _BulletinHomeCardState extends State<BulletinHomeCard>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, BulletinFeedLifecycle<BulletinHomeCard> {
   late final _controller = widget.controller ?? BulletinController.instance;
-  Timer? _refreshTimer;
-  bool _isForeground = true;
-
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_controller.ensureStarted());
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    _isForeground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
-    if (_isForeground) _startRefreshTimer();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.resumed:
-        final wasForeground = _isForeground;
-        _isForeground = true;
-        _startRefreshTimer();
-        if (!wasForeground) _refreshIfEnabled();
-      case AppLifecycleState.paused:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.detached:
-        _isForeground = false;
-        _stopRefreshTimer();
-      case AppLifecycleState.inactive:
-        _isForeground = false;
-    }
-  }
-
-  void _startRefreshTimer() {
-    _refreshTimer ??= Timer.periodic(
-      BulletinController.automaticRefreshInterval,
-      (_) => _refreshIfEnabled(),
-    );
-  }
-
-  void _stopRefreshTimer() {
-    _refreshTimer?.cancel();
-    _refreshTimer = null;
-  }
-
-  void _refreshIfEnabled() {
-    if (_isForeground && _controller.subscription.enabled) {
-      unawaited(_controller.refreshFeed(automatic: true));
-    }
-  }
-
+  BulletinController get feedController => _controller;
   void _openBulletin() => AppNavigation.push(context, '/apps/bulletin');
-
-  @override
-  void dispose() {
-    _stopRefreshTimer();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);

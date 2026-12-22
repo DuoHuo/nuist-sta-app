@@ -2,18 +2,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import 'core/platform_capabilities.dart';
 import 'core/app_manifest.dart';
 import 'core/app_registry.dart';
 import 'core/debug/debug_environment.dart';
+import 'core/home/home_card_layout_store.dart';
 import 'core/navigation/app_navigation.dart';
 import 'core/navigation/app_page.dart';
+import 'core/platform_capabilities.dart';
 import 'mini_apps/campus_map/campus_place_detail_page.dart';
 import 'mini_apps/registry.dart';
-import 'mini_apps/timetable/timetable_page.dart';
 import 'mini_apps/timetable/timetable_exam_settings_page.dart';
-import 'mini_apps/timetable/timetable_schedule_event.dart';
+import 'mini_apps/timetable/timetable_launch.dart';
 import 'mini_apps/web/mini_web_view_page.dart';
+import 'shell/announcement/announcement_controller.dart';
+import 'shell/announcement/announcement_overlay.dart';
 import 'shell/home/home_page.dart';
 import 'shell/privacy/privacy_policy_page.dart';
 import 'shell/profile/about/about_page.dart';
@@ -28,28 +30,13 @@ import 'shell/profile/settings/app_icon_page.dart';
 import 'shell/profile/settings/debug_environment_page.dart';
 import 'shell/profile/settings/settings_page.dart';
 import 'shell/root_page.dart';
-import 'shell/announcement/announcement_controller.dart';
-import 'shell/announcement/announcement_overlay.dart';
-import 'shell/update/update_controller.dart';
 import 'shell/study/study_page.dart';
+import 'shell/update/update_controller.dart';
+import 'shell/windows/home_page.dart';
+import 'shell/windows/profile_page.dart';
+import 'shell/windows/windows_board.dart';
 
-/// 系统通知和桌面小组件进入课表时直接显示内容，返回仍沿用 Material 手势。
-const timetableDirectLaunch = 'timetableDirectLaunch';
-
-/// 需要复用当前课表页并重新聚焦（如重复点击明日课表通知）时携带的启动标记。
-class TimetableLaunchExtra {
-  const TimetableLaunchExtra({this.focusToken});
-
-  final int? focusToken;
-}
-
-/// 桌面周组件的热启动操作可以按相同地址重复触发。
-class TimetableWidgetLaunchRequest extends TimetableLaunchExtra {
-  TimetableWidgetLaunchRequest({super.focusToken});
-}
-
-bool isTimetableDirectLaunch(Object? extra) =>
-    extra == timetableDirectLaunch || extra is TimetableLaunchExtra;
+export 'mini_apps/timetable/timetable_launch.dart';
 
 /// 创建一次固定的三分支路由树；宽窄变化仅由壳改变导航器的布局。
 ///
@@ -64,6 +51,7 @@ GoRouter buildRouter({
 }) {
   final panes = navigation ?? AppNavigationController();
   final apps = registry ?? appRegistry;
+  final windows = PlatformCapabilities.isDesktop;
   List<GoRoute> details(String prefix, {bool public = false}) => _detailRoutes(
     prefix: prefix,
     public: public,
@@ -86,14 +74,22 @@ GoRouter buildRouter({
       StatefulShellRoute(
         notifyRootObserver: false,
         navigatorContainerBuilder: (context, navigationShell, children) =>
-            RootPage(
-              registry: apps,
-              navigationShell: navigationShell,
-              navigation: panes,
-              updates: updateController,
-              announcements: announcementController,
-              children: children,
-            ),
+            windows
+            ? WindowsRootPage(
+                registry: apps,
+                navigationShell: navigationShell,
+                navigation: panes,
+                updates: updateController,
+                announcements: announcementController,
+                children: children,
+              )
+            : RootPage(
+                navigationShell: navigationShell,
+                navigation: panes,
+                updates: updateController,
+                announcements: announcementController,
+                children: children,
+              ),
         pageBuilder: (context, state, navigationShell) => AppPage<void>(
           key: state.pageKey,
           navigation: panes,
@@ -116,13 +112,19 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  child: AppBranchRootPage(
-                    child: HomePage(
-                      updates: updateController,
-                      announcements: announcementController,
-                      registry: apps,
-                    ),
-                  ),
+                  child: windows
+                      ? WindowsHomePage(
+                          registry: apps,
+                          updates: updateController,
+                          announcements: announcementController,
+                        )
+                      : AppBranchRootPage(
+                          child: HomePage(
+                            updates: updateController,
+                            announcements: announcementController,
+                            registry: apps,
+                          ),
+                        ),
                 ),
                 routes: details('home/'),
               ),
@@ -138,7 +140,15 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  child: AppBranchRootPage(child: StudyPage(registry: apps)),
+                  child: windows
+                      ? Scaffold(
+                          body: WindowsBoardPane(
+                            registry: apps,
+                            store: HomeCardLayoutStore.windows,
+                            right: true,
+                          ),
+                        )
+                      : AppBranchRootPage(child: StudyPage(registry: apps)),
                 ),
                 routes: details(''),
               ),
@@ -153,7 +163,9 @@ GoRouter buildRouter({
                 pageBuilder: (_, state) => AppPage<void>(
                   key: state.pageKey,
                   navigation: panes,
-                  child: const AppBranchRootPage(child: ProfilePage()),
+                  child: windows
+                      ? WindowsProfilePage(registry: apps)
+                      : const AppBranchRootPage(child: ProfilePage()),
                 ),
                 routes: details(''),
               ),
@@ -176,6 +188,7 @@ List<GoRoute> _detailRoutes({
   required AppRegistry registry,
   UpdateController? updateController,
 }) {
+  final windows = PlatformCapabilities.isDesktop;
   AppPage<void> page(GoRouterState state, Widget child) =>
       AppPage<void>(key: state.pageKey, navigation: navigation, child: child);
   String? redirect(BuildContext context, GoRouterState state) =>
@@ -194,24 +207,11 @@ List<GoRoute> _detailRoutes({
           return page(state, _RealServiceNotice(manifest.label));
         }
         final launchExtra = state.extra;
-        final focusToken = launchExtra is TimetableLaunchExtra
-            ? launchExtra.focusToken
-            : null;
         final child = manifest.isWeb
-            ? MiniWebViewPage(manifest: manifest)
-            : id == 'timetable'
-            ? TimetablePage(
-                focusTomorrow: state.uri.queryParameters['focus'] == 'tomorrow',
-                focusTomorrowToken: focusToken,
-                focusNextWeek: state.uri.queryParameters['week'] == 'next',
-                openWidgetSettings:
-                    state.uri.queryParameters['open'] == 'widgetSettings',
-                widgetLaunchRequest: launchExtra is TimetableWidgetLaunchRequest
-                    ? launchExtra
-                    : null,
-                focusEvent: launchExtra is ScheduleEvent ? launchExtra : null,
-              )
-            : manifest.entry!(context);
+            ? windows
+                  ? WindowsMiniWebViewPage(manifest: manifest)
+                  : MiniWebViewPage(manifest: manifest)
+            : Builder(builder: manifest.pageBuilder(windows: windows)!);
         return AppPage<void>(
           key: state.pageKey,
           navigation: navigation,
@@ -226,7 +226,9 @@ List<GoRoute> _detailRoutes({
           pageBuilder: (_, state) => page(
             state,
             state.pathParameters['appId'] == 'exam-schedule'
-                ? const TimetableExamSettingsPage()
+                ? windows
+                      ? const WindowsTimetableExamSettingsPage()
+                      : const TimetableExamSettingsPage()
                 : const _RouteNotFoundPage(),
           ),
         ),
@@ -239,25 +241,45 @@ List<GoRoute> _detailRoutes({
         state,
         DebugEnvironment.enabled
             ? const _RealServiceNotice('校园地图')
+            : windows
+            ? WindowsCampusPlaceDetailPage(
+                placeId: state.pathParameters['placeId']!,
+              )
             : CampusPlaceDetailPage(placeId: state.pathParameters['placeId']!),
       ),
     ),
     GoRoute(
       path: '${prefix}portal-bind',
       redirect: redirect,
-      pageBuilder: (_, state) => page(state, const PortalStatusPage()),
+      pageBuilder: (_, state) => page(
+        state,
+        windows ? const WindowsPortalStatusPage() : const PortalStatusPage(),
+      ),
       routes: [
         GoRoute(
           path: 'register',
-          pageBuilder: (_, state) => page(state, const PortalBindPage()),
+          pageBuilder: (_, state) => page(
+            state,
+            windows ? const WindowsPortalBindPage() : const PortalBindPage(),
+          ),
         ),
         GoRoute(
           path: 'export',
-          pageBuilder: (_, state) => page(state, const PortalExportPage()),
+          pageBuilder: (_, state) => page(
+            state,
+            windows
+                ? const WindowsPortalExportPage()
+                : const PortalExportPage(),
+          ),
         ),
         GoRoute(
           path: 'import',
-          pageBuilder: (_, state) => page(state, const PortalImportPage()),
+          pageBuilder: (_, state) => page(
+            state,
+            windows
+                ? const WindowsPortalImportPage()
+                : const PortalImportPage(),
+          ),
           routes: [
             GoRoute(
               path: 'scan',
@@ -275,34 +297,52 @@ List<GoRoute> _detailRoutes({
     GoRoute(
       path: '${prefix}about',
       redirect: redirect,
-      pageBuilder: (_, state) =>
-          page(state, AboutPage(updates: updateController)),
+      pageBuilder: (_, state) => page(
+        state,
+        windows
+            ? WindowsAboutPage(updates: updateController)
+            : AboutPage(updates: updateController),
+      ),
     ),
     GoRoute(
       path: '${prefix}privacy',
       redirect: redirect,
-      pageBuilder: (_, state) => page(state, const PrivacyPolicyPage()),
+      pageBuilder: (_, state) => page(
+        state,
+        windows ? const WindowsPrivacyPolicyPage() : const PrivacyPolicyPage(),
+      ),
     ),
     GoRoute(
       path: '${prefix}licenses',
       redirect: redirect,
-      pageBuilder: (_, state) => page(state, const LicensesPage()),
+      pageBuilder: (_, state) => page(
+        state,
+        windows ? const WindowsLicensesPage() : const LicensesPage(),
+      ),
     ),
     GoRoute(
       path: '${prefix}settings',
       redirect: redirect,
-      pageBuilder: (_, state) => page(state, const SettingsPage()),
+      pageBuilder: (_, state) => page(
+        state,
+        windows ? const WindowsSettingsPage() : const SettingsPage(),
+      ),
       routes: [
         if (kDebugMode)
           GoRoute(
             path: 'debug',
-            pageBuilder: (_, state) =>
-                page(state, const DebugEnvironmentPage()),
+            pageBuilder: (_, state) => page(
+              state,
+              windows
+                  ? const WindowsDebugEnvironmentPage()
+                  : const DebugEnvironmentPage(),
+            ),
           ),
-        GoRoute(
-          path: 'app-icon',
-          pageBuilder: (_, state) => page(state, const AppIconPage()),
-        ),
+        if (!windows)
+          GoRoute(
+            path: 'app-icon',
+            pageBuilder: (_, state) => page(state, const AppIconPage()),
+          ),
       ],
     ),
   ];

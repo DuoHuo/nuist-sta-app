@@ -13,6 +13,9 @@ const campusBusManifest = AppManifest(
   color: Color(0xFFE2231A),
   icon: Icons.directions_bus_rounded,
   entry: _campusBusEntry,
+  windowsBuilder: _windowsBusEntry,
 );
 
 Widget _campusBusEntry(BuildContext context) => const CampusBusPage();
+
+Widget _windowsBusEntry(BuildContext context) => const WindowsCampusBusPage();

@@ -6,17 +6,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-import '../../core/navigation/app_page.dart';
-import '../../core/app_snack_bar.dart';
 import '../../core/app_select.dart';
+import '../../core/app_snack_bar.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/logging/diagnostic_error.dart';
+import '../../core/navigation/app_page.dart';
 import '../../core/network/web_diagnostics.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/windows_webview.dart';
 import 'campus_building_model.dart';
 import 'campus_map_api.dart';
 import 'campus_map_source.dart';
 import 'campus_map_widgets.dart';
+
+part 'mobile/campus_building_model_page.dart';
+part 'windows/campus_building_model_page.dart';
 
 /// Kept in both building details and indoor mode, independent of navigation.
 class CampusBuildingModelEntry extends StatefulWidget {
@@ -97,13 +101,17 @@ class _CampusBuildingModelEntryState extends State<CampusBuildingModelEntry> {
   void _open() {
     Navigator.of(context).push(
       AppPageRoute<void>(
-        builder: (_) => CampusBuildingModelPage(
-          source: widget.source!,
-          buildingId: widget.buildingId,
-          buildingName: widget.buildingName,
-          model: _model!,
-          initialLevelIndex: widget.levelIndex,
-        ),
+        builder: (_) =>
+            PlatformCapabilities.view(
+              mobile: CampusBuildingModelPage.new,
+              windows: WindowsCampusBuildingModelPage.new,
+            )(
+              source: widget.source!,
+              buildingId: widget.buildingId,
+              buildingName: widget.buildingName,
+              model: _model!,
+              initialLevelIndex: widget.levelIndex,
+            ),
       ),
     );
   }
@@ -147,8 +155,8 @@ class _CampusBuildingModelEntryState extends State<CampusBuildingModelEntry> {
   );
 }
 
-class CampusBuildingModelPage extends StatefulWidget {
-  const CampusBuildingModelPage({
+abstract class _CampusBuildingModelPageInput extends StatefulWidget {
+  const _CampusBuildingModelPageInput({
     super.key,
     required this.source,
     required this.buildingId,
@@ -161,13 +169,12 @@ class CampusBuildingModelPage extends StatefulWidget {
   final String buildingId, buildingName;
   final CampusBuildingModel model;
   final int? initialLevelIndex;
-
-  @override
-  State<CampusBuildingModelPage> createState() =>
-      _CampusBuildingModelPageState();
 }
 
-class _CampusBuildingModelPageState extends State<CampusBuildingModelPage> {
+abstract class _CampusBuildingModelPageState<
+  T extends _CampusBuildingModelPageInput
+>
+    extends State<T> {
   MapPalette get colors => MapPalette.of(context);
 
   int? _levelIndex;
@@ -181,84 +188,6 @@ class _CampusBuildingModelPageState extends State<CampusBuildingModelPage> {
     )) {
       _levelIndex = widget.initialLevelIndex;
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final uri = widget.source.buildingModelViewerUri(
-      widget.buildingId,
-      levelIndex: _levelIndex,
-    );
-    final proxy = widget.source is CampusMapResourceProxySource
-        ? widget.source as CampusMapResourceProxySource
-        : null;
-    final supported =
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.windows);
-    return Scaffold(
-      backgroundColor: colors.surface,
-      appBar: AppBar(
-        title: Text('${widget.buildingName} · 三维模型'),
-        actions: [
-          IconButton(
-            tooltip: '重新加载模型',
-            onPressed: () => setState(() => _attempt++),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: AppSelectField<int>(
-                key: const Key('building_model_scope'),
-                label: '查看范围',
-                showLabel: true,
-                value: _levelIndex ?? _wholeBuilding,
-                options: [
-                  const AppSelectOption(value: _wholeBuilding, label: '完整模型'),
-                  for (final floor in widget.model.floors)
-                    AppSelectOption(
-                      value: floor.levelIndex,
-                      label: floor.displayName,
-                    ),
-                ],
-                onChanged: (value) => setState(() {
-                  _levelIndex = value == _wholeBuilding ? null : value;
-                }),
-              ),
-            ),
-            Expanded(
-              child: supported
-                  ? _ModelWebView(
-                      key: ValueKey('$uri#$_attempt'),
-                      uri: uri,
-                      resolveLoadUri: proxy == null
-                          ? null
-                          : (canonical) async {
-                              final origin = await proxy.ensureResourceProxy();
-                              return proxy.rewriteResourceUri(
-                                canonical,
-                                proxyOrigin: origin,
-                              );
-                            },
-                      onRetry: () => setState(() => _attempt++),
-                    )
-                  : _ViewerMessage(
-                      title: '当前平台暂不支持内嵌三维查看',
-                      message: '可在 Android 或 iOS 应用中查看，也可复制下方链接到浏览器打开。',
-                      uri: uri,
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   static const _wholeBuilding = -2147483648;

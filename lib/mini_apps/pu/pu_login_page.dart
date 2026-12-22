@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/network/campus_web_vpn.dart';
@@ -17,15 +18,14 @@ import 'pu_models.dart';
 import 'pu_theme.dart';
 import 'pu_web_client.dart';
 
-/// 用户在 PU 官方网页完成验证后，自动返回当前账号。
-class PuLoginPage extends StatefulWidget {
-  const PuLoginPage({super.key});
+part 'mobile/pu_login_page.dart';
+part 'windows/pu_login_page.dart';
 
-  @override
-  State<PuLoginPage> createState() => _PuLoginPageState();
+abstract class _PuLoginPageInput extends StatefulWidget {
+  const _PuLoginPageInput({super.key});
 }
 
-class _PuLoginPageState extends State<PuLoginPage> {
+abstract class _PuLoginPageState<T extends _PuLoginPageInput> extends State<T> {
   static final _log = AppLog.logger('pu.login');
   static const origin = 'https://class.pocketuni.net';
   static const _nuistSchoolId = '223825283317760';
@@ -215,61 +215,6 @@ class _PuLoginPageState extends State<PuLoginPage> {
       if (mounted) setState(() => checking = false);
     }
   }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    final accent = puAccent(palette);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('PU 官方登录')),
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              if (checking)
-                LinearProgressIndicator(
-                  minHeight: 2,
-                  color: accent,
-                  backgroundColor: palette.divider.withValues(alpha: 0.4),
-                ),
-              if (message.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                  child: AppNoticeBanner(
-                    icon: isError
-                        ? Icons.error_outline_rounded
-                        : Icons.info_outline_rounded,
-                    iconColor: isError ? palette.danger : accent,
-                    text: message,
-                    elevation: 0,
-                    borderColor: palette.divider,
-                    onTap: () async => _handleUrl(await web.currentUrl()),
-                    onClose: () => setState(() {
-                      message = '';
-                      isError = false;
-                    }),
-                  ),
-                ),
-              Expanded(child: WebViewWidget(controller: web)),
-            ],
-          ),
-          if (_loadFailed)
-            Positioned.fill(
-              child: ColoredBox(
-                color: palette.pageBg,
-                child: Center(
-                  child: TextButton(
-                    onPressed: _open,
-                    child: const Text('PU 登录页未能正常显示，点击重新加载'),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 /// 打开官方登录页并保存已验证的 PU 会话。
@@ -288,7 +233,11 @@ Future<bool> openPuLogin(BuildContext context, {bool showNotice = true}) async {
   }
   final result = await Navigator.of(context)
       .push<({PuSession session, PuHours hours})>(
-        AppPageRoute(builder: (_) => const PuLoginPage()),
+        AppPageRoute(
+          builder: (_) => PlatformCapabilities.isDesktop
+              ? const WindowsPuLoginPage()
+              : const PuLoginPage(),
+        ),
       );
   if (result == null) return false;
   PuController.instance.hours.value = result.hours;

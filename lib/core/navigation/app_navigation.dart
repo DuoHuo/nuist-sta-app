@@ -9,7 +9,10 @@ import 'app_page.dart';
 class AppNavigationController extends ChangeNotifier {
   AppNavigationController() {
     _rootObserver = _PaneObserver(this);
-    _branchObservers = List.generate(3, (_) => _PaneObserver(this));
+    _branchObservers = List.generate(
+      3,
+      (index) => _PaneObserver(this, overviewBranch: index < 2),
+    );
   }
 
   /// 全局提示使用的导航器。
@@ -34,6 +37,7 @@ class AppNavigationController extends ChangeNotifier {
   int _activeIndex = 0;
   int _focusedIndex = 0;
   bool? _wide;
+  bool _desktopWide = false;
   bool _returnHomeAfterDetail = false;
   List<int> _visible = [0];
   NavigatorState? _gestureNavigator;
@@ -184,6 +188,7 @@ class AppNavigationController extends ChangeNotifier {
 
   /// 更新布局，返回窄屏需要显示的分支；只变矩形，不替换导航器。
   int updateLayout({required bool wide, bool desktopChrome = false}) {
+    _desktopWide = wide && desktopChrome;
     var index = _activeIndex;
     if (_gestureNavigator != null) {
       final target = branchNavigatorKeys.indexWhere(
@@ -291,6 +296,20 @@ class AppNavigationController extends ChangeNotifier {
     return branchNavigatorKeys[index].currentState?.maybePop() ?? false;
   }
 
+  // 桌面最后一层详情退出时，先让 Navigator 完成出栈，再在下一次绘制前
+  // 同步两栏。等 route.completed 再通知会先绘制一个占满窗口的分支根页。
+  void _restoreDesktopOverview(_PaneObserver branch) {
+    scheduleMicrotask(() {
+      if (_disposed || !_desktopWide || branch.hasDetails) return;
+      branch.finishExitingAnimations();
+      branch._exitingDetails.removeWhere(
+        (route) => route.animation?.isDismissed ?? true,
+      );
+      _lastCanHandleBack = canHandleBack;
+      notifyListeners();
+    });
+  }
+
   void _notifyLater() {
     if (_disposed || _notificationScheduled) return;
     _notificationScheduled = true;
@@ -315,11 +334,13 @@ class AppNavigationController extends ChangeNotifier {
 }
 
 class _PaneObserver extends NavigatorObserver {
-  _PaneObserver(this.owner);
+  _PaneObserver(this.owner, {this.overviewBranch = false});
+
+  final bool overviewBranch;
 
   final AppNavigationController owner;
   final _routes = <Route<dynamic>>[];
-  final _exitingDetails = <Route<dynamic>>{};
+  final _exitingDetails = <PageRoute<dynamic>>{};
 
   bool get hasDetails => _routes.skip(1).any((route) => route is PageRoute);
 
@@ -363,6 +384,13 @@ class _PaneObserver extends NavigatorObserver {
           }
         }),
       );
+    }
+    if (route is PageRoute &&
+        owner._desktopWide &&
+        !hasDetails &&
+        overviewBranch) {
+      owner._restoreDesktopOverview(this);
+      return;
     }
     owner._notifyLater();
   }
@@ -543,6 +571,8 @@ abstract final class AppNavigation {
       '/portal-bind',
       '/settings',
       '/about',
+      '/privacy',
+      '/licenses',
     ].any((prefix) => path.startsWith(prefix))) {
       return location;
     }

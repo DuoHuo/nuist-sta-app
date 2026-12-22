@@ -80,6 +80,7 @@ class AppPaneLayout {
     required EdgeInsets viewPadding,
     required List<DisplayFeature> displayFeatures,
     bool enableDesktop = false,
+    double? desktopSplit,
   }) {
     final padding = viewPadding;
     final windowRegion = Rect.fromLTRB(
@@ -181,7 +182,15 @@ class AppPaneLayout {
       );
     }
     final available = region.width - gutter;
-    final width = available * (desktopChrome ? 0.6 : 0.5);
+    // 半屏保留课程栏的可读宽度，随着窗口放大为学业指标和公告留出更多空间。
+    final expansion = ((region.width - 1024) / 256).clamp(0.0, 1.0);
+    final ratio = 1.5 - 0.15 * expansion;
+    final preferred = desktopSplit ?? ratio / (1 + ratio);
+    final width = desktopChrome
+        ? (available * preferred)
+              .clamp(minPaneWidth, available - minPaneWidth)
+              .toDouble()
+        : available * 0.5;
     return AppPaneLayout(
       desktopChrome: desktopChrome,
       region: region,

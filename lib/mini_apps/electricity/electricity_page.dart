@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/refresh_feedback.dart';
@@ -12,18 +13,18 @@ import 'electricity_models.dart';
 import 'electricity_stats_section.dart';
 import 'room_picker_panel.dart';
 
-/// 电费详情页：状态头 → 更换宿舍（原地展开三级下拉）→ 历史图表 → 周期 KPI → 历史明细表。
-class ElectricityPage extends StatefulWidget {
-  const ElectricityPage({super.key, this.controller});
+part 'mobile/electricity_page.dart';
+part 'windows/electricity_page.dart';
+
+abstract class _ElectricityPageInput extends StatefulWidget {
+  const _ElectricityPageInput({super.key, this.controller});
 
   /// 宿主或测试可注入独立状态，默认与首页电费卡片共用全局实例。
   final ElectricityController? controller;
-
-  @override
-  State<ElectricityPage> createState() => _ElectricityPageState();
 }
 
-class _ElectricityPageState extends State<ElectricityPage> {
+abstract class _ElectricityPageState<T extends _ElectricityPageInput>
+    extends State<T> {
   late ElectricityController _controller;
 
   bool _pickerOpen = false;
@@ -48,7 +49,7 @@ class _ElectricityPageState extends State<ElectricityPage> {
   }
 
   @override
-  void didUpdateWidget(covariant ElectricityPage oldWidget) {
+  void didUpdateWidget(covariant T oldWidget) {
     super.didUpdateWidget(oldWidget);
     final next = widget.controller ?? ElectricityController.instance;
     if (!identical(next, _controller)) {
@@ -189,135 +190,6 @@ class _ElectricityPageState extends State<ElectricityPage> {
         : DateTime(date.year, date.month, date.day);
     if (_selectedDate == normalized) return;
     setState(() => _selectedDate = normalized);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('宿舍电费')),
-      body: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          final c = _controller;
-          return PullToRefresh(
-            enabled: c.portalBound && c.room != null,
-            onRefresh: _handleRefresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                16,
-                12,
-                16,
-                24 + MediaQuery.paddingOf(context).bottom,
-              ),
-              children: [
-                _StatusHeader(controller: c, onRefresh: _handleRefresh),
-                const SizedBox(height: 12),
-                _Card(
-                  child: Column(
-                    children: [
-                      _ActionRow(
-                        icon: Icons.home_outlined,
-                        label: c.room == null ? '绑定宿舍' : '更换宿舍',
-                        hint: '从区域、楼栋、房间列表中选择',
-                        expanded: _pickerOpen,
-                        onTap: () => setState(() => _pickerOpen = !_pickerOpen),
-                      ),
-                      _Expandable(
-                        expanded: _pickerOpen,
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(left: 16),
-                              child: Divider(
-                                height: 1,
-                                color: palette.rowDivider,
-                              ),
-                            ),
-                            RoomPickerPanel(
-                              // 换 key 让每次展开都重新拉列表、重新预选。
-                              key: ValueKey(_pickerOpen),
-                              initial: c.room,
-                              onSave: _saveRoom,
-                              onCancel: () =>
-                                  setState(() => _pickerOpen = false),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (c.room != null) ...[
-                  const SizedBox(height: 12),
-                  if (!_historyLoaded)
-                    const _Card(
-                      child: SizedBox(
-                        height: 168,
-                        child: Center(
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    Builder(
-                      builder: (context) {
-                        final analysis = analyzeElectricityHistory(
-                          _readings,
-                          range: _range,
-                          periodOffset: _periodOffset,
-                        );
-                        final effectiveSelected = analysis
-                            .rowForDate(_selectedDate)
-                            ?.date;
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            _Card(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  12,
-                                  16,
-                                  14,
-                                ),
-                                child: ElectricityHistoryChart(
-                                  analysis: analysis,
-                                  mode: _chartMode,
-                                  onModeChanged: _onModeChanged,
-                                  onRangeChanged: _onRangeChanged,
-                                  onPrevPeriod: _onPrevPeriod,
-                                  onNextPeriod: _onNextPeriod,
-                                  selectedDate: effectiveSelected,
-                                  onSelectDate: _onSelectDate,
-                                ),
-                              ),
-                            ),
-                            if (analysis.summary.totalHistoryCount > 0) ...[
-                              const SizedBox(height: 12),
-                              ElectricityStatsSection(
-                                analysis: analysis,
-                                selectedDate: effectiveSelected,
-                                onSelectDate: _onSelectDate,
-                              ),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
-                ],
-              ],
-            ),
-          );
-        },
-      ),
-    );
   }
 }
 

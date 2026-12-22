@@ -2,9 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/app_registry.dart';
-import '../../core/colors.dart';
-import '../../core/layout/study_card_density.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../mini_apps/registry.dart';
@@ -28,71 +25,7 @@ class StudyPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final all = registry ?? appRegistry;
-    final apps = all.studyApps;
-    if (AppNavigationScope.desktopChromeOf(context)) {
-      final p = AppPalette.of(context);
-      final wide = AppNavigationScope.wideOf(context);
-      final headerApps = [
-        for (final app in apps)
-          if (app.studyCard!.group == StudyCardGroup.header) app,
-      ];
-      final summaryApps = [
-        for (final app in apps)
-          if (app.studyCard!.group == StudyCardGroup.academicSummary) app,
-      ];
-      final standardApps = [
-        for (final app in apps)
-          if (app.studyCard!.group == StudyCardGroup.standard) app,
-      ];
-      Widget card(AppManifest app) => DeferredWhileHidden(
-        key: ValueKey(app.id),
-        delay: Duration(milliseconds: 2000 + apps.indexOf(app) * 200),
-        builder: app.studyCard!.builder,
-      );
-      return Scaffold(
-        body: ListView(
-          padding: EdgeInsets.fromLTRB(wide ? 0 : 24, wide ? 0 : 14, 24, 24),
-          children: [
-            if (headerApps.isNotEmpty)
-              StudyCardDensityScope(
-                compact: true,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (index, app) in headerApps.indexed) ...[
-                      if (index > 0) const SizedBox(height: 14),
-                      card(app),
-                    ],
-                  ],
-                ),
-              ),
-            if (summaryApps.isNotEmpty) ...[
-              if (headerApps.isNotEmpty) const SizedBox(height: 14),
-              Material(
-                color: p.surface,
-                clipBehavior: Clip.antiAlias,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
-                  side: BorderSide(color: p.divider),
-                ),
-                child: StudyCardDensityScope(
-                  compact: true,
-                  child: Column(
-                    children: [for (final app in summaryApps) card(app)],
-                  ),
-                ),
-              ),
-            ],
-            for (final (index, app) in standardApps.indexed) ...[
-              if (index > 0 || headerApps.isNotEmpty || summaryApps.isNotEmpty)
-                const SizedBox(height: 14),
-              card(app),
-            ],
-          ],
-        ),
-      );
-    }
+    final apps = (registry ?? appRegistry).studyApps;
     return Scaffold(
       appBar: AppBar(title: const Text('学习')),
       body: PullToRefresh.batch(

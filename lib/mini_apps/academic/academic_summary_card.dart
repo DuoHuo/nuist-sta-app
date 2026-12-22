@@ -2,11 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/refresh/refresh_feedback.dart';
+import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
-import '../../core/layout/study_card_density.dart';
-import '../../core/navigation/app_navigation.dart';
-import '../../core/refresh/refresh_feedback.dart';
 import 'academic_controller.dart';
 import 'academic_models.dart';
 
@@ -25,7 +24,6 @@ class AcademicSummaryCard extends StatefulWidget {
 }
 
 class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
-  bool _expanded = false;
   late final _controller = widget.controller ?? AcademicController.instance;
   bool _cacheLoadRequested = false;
   bool _startRequested = false;
@@ -47,7 +45,6 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final compact = StudyCardDensityScope.isCompact(context);
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
@@ -69,19 +66,6 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
             onTap: () => refreshWithFeedback(context, c.refresh),
             isError: !c.loading && error != null,
           );
-        } else if (compact && !_expanded) {
-          body = Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: AdaptiveCardGrid(
-              maxColumns: 3,
-              minItemWidth: MediaQuery.textScalerOf(context).scale(78),
-              children: [
-                _Metric(label: '平均绩点', value: summary.averageGradePoint),
-                _Metric(label: '已修学分', value: summary.earnedCredits),
-                _Metric(label: '班级排名', value: summary.classRank),
-              ],
-            ),
-          );
         } else {
           body = AcademicSummaryBody(summary: summary);
         }
@@ -97,10 +81,8 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
             children: [
               Row(
                 children: [
-                  if (!compact) ...[
-                    Icon(Icons.school, size: 18, color: palette.accent),
-                    const SizedBox(width: 4),
-                  ],
+                  Icon(Icons.school, size: 18, color: palette.accent),
+                  const SizedBox(width: 4),
                   Text(
                     '学业概览',
                     style: TextStyle(
@@ -110,11 +92,6 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
                     ),
                   ),
                   const Spacer(),
-                  if (compact && c.portalBound && summary != null)
-                    TextButton(
-                      onPressed: () => setState(() => _expanded = !_expanded),
-                      child: Text(_expanded ? '收起' : '全部指标'),
-                    ),
                   // 学习页不再显示刷新时间与刷新按钮（作者意见：全部删去）。
                   const SizedBox(height: 32),
                 ],

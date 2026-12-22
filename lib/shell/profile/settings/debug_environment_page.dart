@@ -10,7 +10,11 @@ import '../../../core/colors.dart';
 import '../../../core/debug/debug_environment.dart';
 import '../../../core/debug/debug_server_client.dart';
 import '../../../core/debug/debug_tools.dart';
+import '../../../core/layout/windows_detail.dart';
 import '../../../mini_apps/timetable/timetable_notify_bridge.dart';
+
+part 'mobile/debug_environment_page.dart';
+part 'windows/debug_environment_page.dart';
 
 const _modes = {DebugMode.real: '真实环境', DebugMode.server: '调试服务器'};
 const _scenarios = {
@@ -22,14 +26,12 @@ const _scenarios = {
 };
 
 /// 仅通过 Debug 路由打开。编辑中的数据不会改变当前引擎的服务或缓存。
-class DebugEnvironmentPage extends StatefulWidget {
-  const DebugEnvironmentPage({super.key});
-
-  @override
-  State<DebugEnvironmentPage> createState() => _DebugEnvironmentPageState();
+abstract class _DebugEnvironmentPageInput extends StatefulWidget {
+  const _DebugEnvironmentPageInput({super.key});
 }
 
-class _DebugEnvironmentPageState extends State<DebugEnvironmentPage> {
+abstract class _DebugEnvironmentPageState<W extends _DebugEnvironmentPageInput>
+    extends State<W> {
   DebugSettings _draft = DebugEnvironment.settings;
   final _user = TextEditingController();
   final _password = TextEditingController();
@@ -471,62 +473,4 @@ class _DebugEnvironmentPageState extends State<DebugEnvironmentPage> {
       ],
     ),
   ]);
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('调试环境')),
-      body: AbsorbPointer(
-        absorbing: _busy,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          children: [
-            _note(
-              '当前环境 · ${DebugEnvironment.mixed
-                  ? '混合环境'
-                  : DebugEnvironment.enabled
-                  ? '调试服务器'
-                  : '真实环境'}',
-            ),
-            if (DebugEnvironment.startupError case final message?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(message, style: TextStyle(color: palette.danger)),
-              ),
-            _environment(),
-            if (_remote && _connected) ...[
-              _account(),
-              if (_admin) _simulation(),
-            ],
-            if (defaultTargetPlatform == TargetPlatform.android)
-              _notifications(),
-          ],
-        ),
-      ),
-      bottomNavigationBar: Material(
-        color: palette.surface,
-        child: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: FilledButton(
-            onPressed: _busy || (_dirty && !_admin) ? null : _apply,
-            child: Text(
-              _busy
-                  ? '处理中…'
-                  : _dirty
-                  ? '保存到服务器并重启'
-                  : _draft.mixed
-                  ? '应用混合环境并重启'
-                  : _remote
-                  ? '使用调试服务器并重启'
-                  : '使用真实环境并重启',
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

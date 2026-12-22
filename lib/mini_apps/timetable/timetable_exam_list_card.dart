@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'timetable_controller.dart';
 import 'timetable_exam_detail_sheet.dart';
 import 'timetable_exam_parser.dart';
-import 'timetable_exams_card.dart';
+import 'timetable_exam_summary.dart';
 import 'timetable_models.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_schedule_event_layout.dart';

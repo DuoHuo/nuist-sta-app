@@ -4,7 +4,7 @@ import '../../core/app_manifest.dart';
 import '../../core/navigation/app_navigation.dart';
 import 'timetable_controller.dart';
 import 'timetable_course_color.dart';
-import 'timetable_desktop_agenda.dart';
+
 import 'timetable_models.dart';
 import 'timetable_schedule_event_layout.dart';
 import 'timetable_schedule_home_row.dart';
@@ -111,27 +111,6 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
       builder: (context, _, _) {
         final colors = TimetableTheme.colorsOf(context);
         final snapshot = _controller.todayViewSnapshot(now: widget.now?.call());
-        if (AppNavigationScope.desktopChromeOf(context) && !compact) {
-          final agendaMinWidth =
-              360 * (textScaler.scale(14) / 14).clamp(1.0, double.infinity);
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth >= agendaMinWidth) {
-                return ValueListenableBuilder(
-                  valueListenable: _controller.appearanceListenable,
-                  builder: (context, appearance, _) => TimetableDesktopAgenda(
-                    snapshot: snapshot,
-                    controller: _controller,
-                    mondayFirst: appearance.weekStartsOnMonday,
-                    open: _openTimetable,
-                    login: _openLogin,
-                  ),
-                );
-              }
-              return _buildStandardCard(context, snapshot, colors);
-            },
-          );
-        }
         final now = snapshot.computedAt;
         final week = snapshot.actualWeek;
         final weekday = _weekdayCn[now.weekday - 1];

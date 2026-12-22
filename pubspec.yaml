@@ -89,13 +89,16 @@ flutter:
     - assets/map_layers/
     # 内置底图样式：服务器样式的打包副本，取不到服务器样式时兜底（外观一致）。
     - assets/map/campus_style.json
-    - assets/map/windows/
+    - path: assets/map/windows/
+      platforms: [windows]
     # 隐私政策页直接渲染仓库根目录的这份文件，不另存副本。
     - PRIVACY.md
     - assets/js/portal_passkey.js
     # 端上调试控制台，只在 debug 构建注入页面（见 PortalBindPage._injectVConsole）。
     - assets/js/vconsole.min.js
     # 默认图标由 flutter_launcher_icons 生成；其他内置图标另有对应的 Android 资源。
+    - path: assets/images/windows_semester.png
+      platforms: [windows]
     - assets/images/app_icon.png
     - assets/images/app_icon_alt.png
     - assets/images/app_icon_mascot.png

@@ -40,6 +40,7 @@ void main() {
     final large = layout(2200);
     expect(large.desktopChrome, isTrue);
     expect(large.wide, isTrue);
+    expect(large.home!.width / large.study!.width, closeTo(1.35, 0.001));
     expect(large.region.center, large.windowRegion.center);
     expect(large.region.width, AppPaneLayout.desktopMaxWidth);
     expect(large.study!.right, closeTo(large.region.right, 0.001));

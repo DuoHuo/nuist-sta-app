@@ -155,7 +155,24 @@ void main() {
     expect(find.byKey(const Key('course_detail_title')), findsNothing);
     await tester.tap(find.text('查看课表'));
     await tester.pumpAndSettle();
-    expect(find.byType(TimetablePage), findsOneWidget);
+    expect(find.byType(WindowsTimetablePage), findsOneWidget);
+    await tester.tap(find.byKey(const Key('timetable_settings_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('课表设置'), findsOneWidget);
+    expect(find.byKey(const Key('tt_settings_widget_entry')), findsNothing);
+    tester.view.physicalSize = const Size(1360, 820);
+    await tester.tap(find.byKey(const Key('tt_settings_appearance_entry')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('tt_appearance_preview_pager')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(WindowsTimetablePage), findsOneWidget);
+
     expect(navigation.isVisible(1), isFalse);
     await tester.tap(find.byTooltip('下一周'));
     await tester.pumpAndSettle();

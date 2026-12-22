@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/colors.dart';
-import '../../core/navigation/app_navigation.dart';
 
 /// 首页宫格里的一个小程序入口卡片。
 class AppGridItem extends StatelessWidget {
@@ -27,53 +26,6 @@ class AppGridItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    if (AppNavigationScope.desktopChromeOf(context)) {
-      final color = app.color ?? palette.accent;
-      final simple = app.iconWidget == null && app.glyph == null;
-      return InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(8),
-        hoverColor: palette.accent.withValues(alpha: 0.08),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
-          child: Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: simple ? color.withValues(alpha: 0.12) : color,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: simple
-                    ? Icon(
-                        app.icon,
-                        size: 19,
-                        color: Color.lerp(color, palette.titleText, 0.22),
-                      )
-                    : SizedBox.square(
-                        dimension: 20,
-                        child: FittedBox(
-                          child: AppGridIconBox.buildIcon(app, 24),
-                        ),
-                      ),
-              ),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  app.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, color: palette.titleText),
-                ),
-              ),
-              if (iconBadge != null) ...[const SizedBox(width: 4), iconBadge!],
-            ],
-          ),
-        ),
-      );
-    }
     // 图标四周预留 7dp 透明槽位（上/左/右），让右上角 20×20 圆形角标外露约 1/3、
     // 内嵌约 2/3（与卡片右上角删除按钮位置一致），且整个角标完全落在 Stack 命中区域内。
     final iconBox = Stack(

@@ -1,9 +1,10 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app_snack_bar.dart';
 import 'colors.dart';
 import 'navigation/app_page_transitions.dart';
+import 'platform_capabilities.dart';
+import 'windows_theme.dart';
 
 /// 浅色主题。[predictiveBack]、[transitionDuration] 见 [_buildTheme]。
 ThemeData appLightTheme({
@@ -36,16 +37,11 @@ ThemeData _buildTheme(
   required bool predictiveBack,
   required Duration transitionDuration,
 }) {
+  if (PlatformCapabilities.isDesktop) return buildWindowsTheme(brightness);
   final palette = AppPalette.forBrightness(brightness);
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
-    // Windows 保留 Segoe UI 显示英文和数字，优先用简体中文字体补齐汉字，
-    // 避免同一个词回退到不同字重的日文和繁体中文字体。
-    fontFamilyFallback:
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
-        ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC']
-        : null,
     // Android 普通进出小幅平移并淡入淡出；预测性返回
     // 拖动时缩小预览，松手后从预览状态滑出。关闭时保留同款普通进出转场。
     // 明暗主题共用配置，其余平台沿用 Flutter 默认转场。

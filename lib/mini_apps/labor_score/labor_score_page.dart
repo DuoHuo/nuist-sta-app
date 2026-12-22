@@ -1,62 +1,29 @@
 import 'package:flutter/material.dart';
 
-import '../../core/refresh/refresh_feedback.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/refresh/refresh_feedback.dart';
 import '../../core/time_format.dart';
-import 'labor_score_card.dart' show kLaborColor;
 import 'labor_score_controller.dart';
+import 'labor_score_display.dart' show kLaborColor;
 import 'labor_score_models.dart';
 
-/// 劳动积分详情页：状态头（官方核算总分 / 确认 / 归档）→ 积分构成 →
-/// 各分项页面的实时统计（与核算结果对照）。
-class LaborScorePage extends StatefulWidget {
-  const LaborScorePage({super.key});
+part 'mobile/labor_score_page.dart';
+part 'windows/labor_score_page.dart';
 
-  @override
-  State<LaborScorePage> createState() => _LaborScorePageState();
+abstract class _LaborScorePageInput extends StatefulWidget {
+  const _LaborScorePageInput({super.key});
 }
 
-class _LaborScorePageState extends State<LaborScorePage> {
+abstract class _LaborScorePageState<T extends _LaborScorePageInput>
+    extends State<T> {
   final _controller = LaborScoreController.instance;
 
   @override
   void initState() {
     super.initState();
     _controller.ensureStarted();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = AppPalette.of(context);
-    return Scaffold(
-      backgroundColor: palette.pageBg,
-      appBar: AppBar(title: const Text('劳动积分')),
-      body: ListenableBuilder(
-        listenable: _controller,
-        builder: (context, _) {
-          final c = _controller;
-          final score = c.score;
-          return ListView(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              12,
-              16,
-              24 + MediaQuery.paddingOf(context).bottom,
-            ),
-            children: [
-              _StatusHeader(controller: c),
-              if (score != null) ...[
-                const SizedBox(height: 12),
-                _Breakdown(result: score.official),
-                const SizedBox(height: 12),
-                _LiveStats(score: score),
-              ],
-            ],
-          );
-        },
-      ),
-    );
   }
 }
 

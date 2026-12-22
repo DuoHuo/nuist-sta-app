@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
 import '../../core/colors.dart';
+import '../../core/layout/windows_detail.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_controller.dart';
 import 'timetable_exam_list_card.dart';
@@ -12,6 +13,8 @@ import 'timetable_models.dart';
 import 'timetable_persistence_feedback.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_settings_text.dart';
+
+part 'windows/timetable_exam_settings_page.dart';
 
 /// 考试安排的独立显示设置页，顶部预览直接使用考试列表卡片。
 class TimetableExamSettingsPage extends StatelessWidget {

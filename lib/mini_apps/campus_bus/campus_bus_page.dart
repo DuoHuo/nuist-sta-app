@@ -13,29 +13,47 @@ import 'campus_bus_topology_view.dart';
 import 'campus_bus_tracker.dart';
 import 'campus_bus_tracker_models.dart';
 
+part 'windows/campus_bus_page.dart';
+
+abstract class _BusInput extends StatefulWidget {
+  const _BusInput({super.key, this.source, this.tracker, this.clock});
+
+  final CampusBusSource? source;
+  final CampusBusTracker? tracker;
+  final DateTime Function()? clock;
+}
+
 /// 「小公交」小程序主页面。
 ///
 /// 采用极简 Ink & Stone 视觉层次（映射 [AppPalette] 明暗双色）：
 /// 无边框圆形顶栏按钮、极简文字筛选行、单层圆角纯色拓扑版面与原生底部弹层，
 /// 并完整保留 Android 预测性返回手势交互。
-class CampusBusPage extends StatefulWidget {
-  const CampusBusPage({super.key, this.source, this.tracker, this.clock});
-
-  /// 可注入的车辆状态源，默认使用 [CampusBusApi]。
-  final CampusBusSource? source;
-
-  /// 可注入的双线追踪与方向判定引擎，默认使用 [CampusBusTracker]。
-  final CampusBusTracker? tracker;
-
-  /// 可注入的时钟，供测试验证高峰时段行为。
-  final DateTime Function()? clock;
+class CampusBusPage extends _BusInput {
+  const CampusBusPage({super.key, super.source, super.tracker, super.clock});
 
   @override
-  State<CampusBusPage> createState() => _CampusBusPageState();
+  State<CampusBusPage> createState() => _MobileBusState();
 }
 
-class _CampusBusPageState extends State<CampusBusPage>
+class _MobileBusState extends _BusState<CampusBusPage> {
+  @override
+  Widget _layout(Widget header, Widget filters, List<Widget> content) {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        10,
+        16,
+        20 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [header, const SizedBox(height: 6), filters, ...content],
+    );
+  }
+}
+
+abstract class _BusState<T extends _BusInput> extends State<T>
     with WidgetsBindingObserver {
+  Widget _layout(Widget header, Widget filters, List<Widget> content);
+
   late final CampusBusController _controller;
   bool _routeActive = true;
   CampusBusTopologyOrientation _orientation =
@@ -131,7 +149,6 @@ class _CampusBusPageState extends State<CampusBusPage>
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final mtr = CampusBusMtrPalette.of(context);
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: palette.pageBg,
@@ -141,29 +158,27 @@ class _CampusBusPageState extends State<CampusBusPage>
           listenable: _controller,
           builder: (context, _) {
             final c = _controller;
-            return ListView(
-              padding: EdgeInsets.fromLTRB(16, 10, 16, 20 + bottomInset),
-              children: [
-                _InkStoneHeader(
-                  controller: c,
-                  palette: palette,
-                  onBack: () => Navigator.of(context).maybePop(),
-                  onRefresh: () => unawaited(c.refreshNow()),
-                ),
-                const SizedBox(height: 6),
-                _LineFilterRow(
-                  current: c.filter,
-                  orientation: _orientation,
-                  palette: palette,
-                  mtr: mtr,
-                  onChanged: c.setFilter,
-                  onToggleOrientation: () => setState(() {
-                    _orientation =
-                        _orientation == CampusBusTopologyOrientation.horizontal
-                        ? CampusBusTopologyOrientation.vertical
-                        : CampusBusTopologyOrientation.horizontal;
-                  }),
-                ),
+            return _layout(
+              _InkStoneHeader(
+                controller: c,
+                palette: palette,
+                onBack: () => Navigator.of(context).maybePop(),
+                onRefresh: () => unawaited(c.refreshNow()),
+              ),
+              _LineFilterRow(
+                current: c.filter,
+                orientation: _orientation,
+                palette: palette,
+                mtr: mtr,
+                onChanged: c.setFilter,
+                onToggleOrientation: () => setState(() {
+                  _orientation =
+                      _orientation == CampusBusTopologyOrientation.horizontal
+                      ? CampusBusTopologyOrientation.vertical
+                      : CampusBusTopologyOrientation.horizontal;
+                }),
+              ),
+              [
                 if (c.hasError) ...[
                   const SizedBox(height: 8),
                   _ErrorRetryBar(

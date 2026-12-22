@@ -2,16 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../core/colors.dart';
-import '../../core/layout/desktop_study_row.dart';
-import '../../core/layout/study_card_density.dart';
-import '../../core/navigation/app_navigation.dart';
 import '../../core/refresh/refresh_feedback.dart';
+import '../../core/navigation/app_navigation.dart';
+import '../../core/colors.dart';
 import 'innovation_credit_controller.dart';
+import 'innovation_credit_display.dart';
 import 'innovation_credit_models.dart';
 
-/// 双创小程序自己的配色：标题图标用琥珀色。
-const kInnovationColor = Color(0xFFFFB400);
+export 'innovation_credit_display.dart';
 
 /// 学习页的「双创学分」卡片：总分 + 成绩评定，下面最多列 3 条已认定项目，
 /// 整卡可点进详情页看全部。
@@ -55,21 +53,6 @@ class _InnovationCreditCardState extends State<InnovationCreditCard> {
       builder: (context, _) {
         final c = _controller;
         final credit = c.credit;
-        if (StudyCardDensityScope.isCompact(context)) {
-          return DesktopStudyRow(
-            title: '双创学分',
-            location: '/apps/innovation-credit',
-            value: credit == null
-                ? null
-                : credit.total.isEmpty
-                ? '查看详情'
-                : '${credit.total} 学分',
-            bound: c.portalBound,
-            loading: c.loading,
-            error: c.error,
-            retry: c.refresh,
-          );
-        }
         final error = c.error;
 
         final Widget body;
@@ -237,33 +220,6 @@ class _CreditBody extends StatelessWidget {
     );
   }
 }
-
-/// 成绩评定的展示文案：平台原话「不及格」对还在攒分的学生太刺眼，改成
-/// 中性的「未达标」；其余照页面原文显示。
-String gradeLabel(InnovationCredit credit) => switch (credit.gradeKind) {
-  InnovationStatusKind.rejected => '未达标',
-  _ => credit.grade,
-};
-
-/// 成绩评定用的颜色：合格绿、未达标灰（只是还没攒够，不是出了什么错）。
-///
-/// [palette] 由调用方从 `AppPalette.of(context)` 取，保证深色下跟随提亮。
-Color gradeColor(InnovationStatusKind? kind, AppPalette palette) =>
-    switch (kind) {
-      InnovationStatusKind.approved => palette.success,
-      InnovationStatusKind.rejected => palette.hint,
-      _ => palette.labelText,
-    };
-
-/// 条目状态用的颜色：通过绿、审核中橙、驳回红。
-///
-/// [palette] 由调用方从 `AppPalette.of(context)` 取，保证深色下跟随提亮。
-Color statusColor(InnovationStatusKind kind, AppPalette palette) =>
-    switch (kind) {
-      InnovationStatusKind.approved => palette.success,
-      InnovationStatusKind.pending => palette.warning,
-      InnovationStatusKind.rejected => palette.danger,
-    };
 
 class _Tag extends StatelessWidget {
   const _Tag({required this.text, required this.color});

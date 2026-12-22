@@ -21,6 +21,7 @@ class AppManifest {
     this.icon,
     this.iconWidget,
     this.entry,
+    this.windowsBuilder,
     this.url,
     this.desktopUrl,
     this.requiresPortal = false,
@@ -32,12 +33,14 @@ class AppManifest {
     this.homeCardContribution,
     this.onHomeRefresh,
     this.showInHomeGrid = true,
+    this.windowsTile,
     this.studyCard,
     this.onPortalBindingChanged,
   }) : assert(
          (entry == null) != (url == null),
          '$id 必须且只能提供 entry（原生）或 url（H5）之一',
        ),
+       assert(windowsBuilder == null || entry != null, "Windows 原生入口需要提供通用入口"),
        assert(
          desktopUrl == null || url != null,
          '$id 的 desktopUrl 只对 H5 小程序有意义',
@@ -65,11 +68,13 @@ class AppManifest {
     required this.label,
     required StudyCardContribution this.studyCard,
     this.onPortalBindingChanged,
-  }) : color = null,
+  }) : windowsTile = null,
+       color = null,
        glyph = null,
        icon = null,
        iconWidget = null,
        entry = null,
+       windowsBuilder = null,
        url = null,
        desktopUrl = null,
        requiresPortal = false,
@@ -107,6 +112,13 @@ class AppManifest {
 
   /// 原生小程序的入口页面。
   final WidgetBuilder? entry;
+
+  /// 原生小程序的 Windows 页面。未适配的第三方模块仍可使用通用入口。
+  final WidgetBuilder? windowsBuilder;
+
+  /// 路由只在进入页面时选择视图；改变窗口宽度不切换平台。
+  WidgetBuilder? pageBuilder({required bool windows}) =>
+      windows ? windowsBuilder ?? entry : entry;
 
   /// H5 小程序的地址。
   final String? url;
@@ -168,6 +180,9 @@ class AppManifest {
 
   /// 是否在首页宫格展示入口；不影响首页卡片或全屏路由。
   final bool showInHomeGrid;
+
+  /// 桌面服务宫格的默认位置及线性图标；手动排序后仅使用图标和配色。
+  final ({int order, IconData icon, Color color})? windowsTile;
 
   /// 可选：学习页常驻卡片及其排序、刷新行为。
   final StudyCardContribution? studyCard;
@@ -241,12 +256,16 @@ class StudyCardContribution {
   const StudyCardContribution({
     required this.builder,
     required this.order,
+    this.windowsBuilder,
     this.group = StudyCardGroup.standard,
     this.onRefresh,
   });
 
   /// 构建卡片；数据启动、状态展示和点击行为由卡片自身负责。
   final WidgetBuilder builder;
+
+  /// Windows 专属视图，未提供时沿用通用卡片。
+  final WidgetBuilder? windowsBuilder;
 
   /// 学习页展示顺序，独立于首页宫格顺序。
   final int order;
@@ -270,10 +289,16 @@ enum HomeCardSize {
   full,
 }
 
+/// Windows 未整理首页时的卡片分区。
+enum WindowsCardPosition { agenda, normal, sidebar }
+
 /// 小程序贡献的首页卡片，统一声明尺寸能力、默认顺序、显隐与刷新行为。
 class HomeCardContribution {
   const HomeCardContribution({
     required this.builder,
+    this.windowsBuilder,
+    this.windowsPosition = WindowsCardPosition.normal,
+    this.windowsQuarter = false,
     this.supportedSizes = const {HomeCardSize.full},
     this.defaultSize = HomeCardSize.full,
     this.defaultOrder = 100,
@@ -283,6 +308,15 @@ class HomeCardContribution {
 
   /// 构建指定尺寸的首页卡片。
   final Widget Function(BuildContext context, HomeCardSize size) builder;
+
+  /// Windows 卡片和通用卡片共享尺寸、显隐与刷新配置。
+  final Widget Function(BuildContext, HomeCardSize)? windowsBuilder;
+
+  /// 仅影响默认桌面布局，用户保存的顺序优先。
+  final WindowsCardPosition windowsPosition;
+
+  /// 卡片内容能在窄列中自然换行时允许四分之一宽度。
+  final bool windowsQuarter;
 
   /// 该卡片支持的尺寸集合。
   final Set<HomeCardSize> supportedSizes;

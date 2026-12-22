@@ -10,6 +10,10 @@ abstract final class PlatformCapabilities {
   static bool get isDesktop => _windows;
 
   static bool get cameraScan => !_windows;
+
+  /// 嵌套详情使用相同的参数调用平台构造函数，只创建选中平台的视图。
+  static T view<T>({required T mobile, required T windows}) =>
+      _windows ? windows : mobile;
 }
 
 /// 保留原导航栈和返回入口，避免创建没有平台实现的原生视图。

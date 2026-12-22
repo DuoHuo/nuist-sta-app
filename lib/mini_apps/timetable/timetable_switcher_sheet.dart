@@ -7,6 +7,7 @@ import 'package:flutter_miuix/miuix.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/platform_capabilities.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
@@ -594,7 +595,10 @@ class _TimetableSwitcherContentState extends State<TimetableSwitcherContent> {
                 widget.onClosePanel?.call();
                 await nav.push(
                   AppPageRoute<void>(
-                    builder: (_) => TimetableImportPage(controller: controller),
+                    builder: (_) => PlatformCapabilities.view(
+                      mobile: TimetableImportPage.new,
+                      windows: WindowsTimetableImportPage.new,
+                    )(controller: controller),
                   ),
                 );
               },
@@ -716,7 +720,10 @@ class _ScheduleItemTile extends StatelessWidget {
     onClosePanel?.call();
     await nav.push(
       AppPageRoute<void>(
-        builder: (_) => TimetableExportPage(controller: targetController),
+        builder: (_) => PlatformCapabilities.view(
+          mobile: TimetableExportPage.new,
+          windows: WindowsTimetableExportPage.new,
+        )(controller: targetController),
       ),
     );
   }

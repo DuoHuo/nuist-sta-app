@@ -19,6 +19,7 @@ import '../announcement/announcement_controller.dart';
 import '../announcement/announcement_overlay.dart';
 import '../deferred_while_hidden.dart';
 import '../update/update_controller.dart';
+import '../open_grid_app.dart';
 import 'app_grid_item.dart';
 import 'home_drag_coordinator.dart';
 import 'home_edit_motion.dart';
@@ -320,27 +321,6 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  /// 进入小程序；声明了 [AppManifest.entryNotice] 时先弹确认，点「继续」才进入。
-  Future<void> _openApp(BuildContext context, AppManifest app) async {
-    if (_editing) return;
-    if (app.entryNotice case final notice?) {
-      final shouldShow = await notice.shouldShow?.call() ?? true;
-      if (!context.mounted) return;
-      if (shouldShow) {
-        final proceed = await showMiuixConfirmDialog(
-          context,
-          title: notice.title,
-          message: notice.message,
-          confirmLabel: '继续',
-          useRootNavigator: true,
-        );
-        if (!proceed || !context.mounted) return;
-      }
-    }
-    if (!context.mounted) return;
-    AppNavigation.push(context, '/apps/${app.id}');
-  }
-
   Widget _wrapEditableCardSurface(AppPalette palette, Widget child) {
     final body = IgnorePointer(ignoring: _editing, child: child);
     if (!_editing) return body;
@@ -540,7 +520,9 @@ class _HomePageState extends State<HomePage>
       key: Key('home_grid_item_${app.id}'),
       app: app,
       enabled: !_editing,
-      onTap: () => _openApp(context, app),
+      onTap: () {
+        if (!_editing) openGridApp(context, app);
+      },
       iconBadge: _editing
           ? HomeGridDeleteBadge(
               appId: app.id,
@@ -621,11 +603,8 @@ class _HomePageState extends State<HomePage>
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final desktopChrome = AppNavigationScope.desktopChromeOf(context);
             final labelSize = MediaQuery.textScalerOf(context).scale(12);
-            final minCellWidth = desktopChrome
-                ? math.max(120.0, 56 + labelSize * 5)
-                : math.max(46.0, labelSize * 3);
+            final minCellWidth = math.max(46.0, labelSize * 3);
             final columns = (constraints.maxWidth / minCellWidth).floor().clamp(
               1,
               4,
@@ -751,7 +730,6 @@ class _HomePageState extends State<HomePage>
     required WeatherController weatherController,
     required Map<String, AppManifest> cardById,
     required bool hasHiddenCompactCards,
-    required bool weatherInToolbar,
     required AppPalette palette,
     required int Function() nextDelayIndex,
     required Set<String> targetKeys,
@@ -760,9 +738,7 @@ class _HomePageState extends State<HomePage>
     Widget content;
     switch (section) {
       case HomeWeatherSection():
-        // 非编辑态下，若桌面双栏顶栏已展示天气或无新鲜实况数据，不重复占位。
-        if (!_editing &&
-            (weatherInToolbar || !weatherController.isRealtimeFresh)) {
+        if (!_editing && !weatherController.isRealtimeFresh) {
           return null;
         }
         content = _buildWeatherSection(
@@ -870,8 +846,6 @@ class _HomePageState extends State<HomePage>
     final updateController = widget.updates ?? UpdateController.instance;
     final weatherController = widget.weather ?? WeatherController.instance;
     final wide = AppNavigationScope.wideOf(context);
-    final desktopChrome = AppNavigationScope.desktopChromeOf(context);
-    final weatherInToolbar = desktopChrome && wide;
     final homeCardApps = [
       for (final app in registry.apps)
         if (app.hasHomeCard) app,
@@ -891,64 +865,59 @@ class _HomePageState extends State<HomePage>
         }
       },
       child: Scaffold(
-        appBar: desktopChrome && !_editing
-            ? null
-            : AppBar(
-                leading: _editing
-                    ? IconButton(
-                        key: const Key('home_edit_cancel_button'),
-                        icon: const Icon(Icons.close_rounded),
-                        tooltip: '退出整理',
-                        onPressed: _requestExitEditMode,
-                      )
-                    : null,
-                title: Text(_editing ? '整理首页' : kAppName),
-                actions: [
-                  if (_editing && _draftStore != null)
-                    ListenableBuilder(
-                      listenable: _draftStore!,
-                      builder: (context, _) {
-                        final reconciled = _draftStore!.value.reconcile(
-                          registry.apps,
-                        );
-                        final isDefault =
-                            reconciled ==
-                            HomeCardLayout.defaultFor(registry.apps);
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: TextButton(
-                            key: const Key('home_edit_reset_default'),
-                            onPressed: isDefault
-                                ? null
-                                : () => _runWithFlip(
-                                    () => _draftStore?.resetToDefault(
-                                      registry.apps,
-                                    ),
-                                  ),
-                            style: TextButton.styleFrom(
-                              foregroundColor: palette.accent,
-                              disabledForegroundColor: palette.hint.withValues(
-                                alpha: 0.55,
-                              ),
+        appBar: AppBar(
+          leading: _editing
+              ? IconButton(
+                  key: const Key('home_edit_cancel_button'),
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: '退出整理',
+                  onPressed: _requestExitEditMode,
+                )
+              : null,
+          title: Text(_editing ? '整理首页' : kAppName),
+          actions: [
+            if (_editing && _draftStore != null)
+              ListenableBuilder(
+                listenable: _draftStore!,
+                builder: (context, _) {
+                  final reconciled = _draftStore!.value.reconcile(
+                    registry.apps,
+                  );
+                  final isDefault =
+                      reconciled == HomeCardLayout.defaultFor(registry.apps);
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: TextButton(
+                      key: const Key('home_edit_reset_default'),
+                      onPressed: isDefault
+                          ? null
+                          : () => _runWithFlip(
+                              () => _draftStore?.resetToDefault(registry.apps),
                             ),
-                            child: const Text(
-                              '恢复默认',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    )
-                  else if (!_editing && !wide)
-                    AnnouncementBell(
-                      updates: updateController,
-                      controller: widget.announcements,
+                      style: TextButton.styleFrom(
+                        foregroundColor: palette.accent,
+                        disabledForegroundColor: palette.hint.withValues(
+                          alpha: 0.55,
+                        ),
+                      ),
+                      child: const Text(
+                        '恢复默认',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ),
-                ],
+                  );
+                },
+              )
+            else if (!_editing && !wide)
+              AnnouncementBell(
+                updates: updateController,
+                controller: widget.announcements,
               ),
+          ],
+        ),
         body: ListenableBuilder(
           listenable: weatherController,
           builder: (context, child) => AnnouncementOverlay(
@@ -993,7 +962,6 @@ class _HomePageState extends State<HomePage>
                   weatherController: weatherController,
                   cardById: cardById,
                   hasHiddenCompactCards: hasHiddenCompactCards,
-                  weatherInToolbar: weatherInToolbar,
                   palette: palette,
                   nextDelayIndex: () => delayIndex++,
                   targetKeys: targetKeys,
@@ -1007,16 +975,13 @@ class _HomePageState extends State<HomePage>
               // 切换编辑态时不重挂载滚动容器，彻底保持当前滚动位置。
               // 每个区块自带 top/right 各 12dp 悬浮槽位（同时构成精确 12dp 间距），
               // 因此外层只需扣除该槽位即可得到视觉一致的标准边距。
-              final leftPadding = desktopChrome ? 24.0 : 16.0;
-              final rightPadding =
-                  (desktopChrome && !wide ? 24.0 : 16.0) - kHomeEditBadgeBleed;
               final scrollView = SingleChildScrollView(
                 controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  leftPadding,
+                  16,
                   2,
-                  rightPadding,
+                  16 - kHomeEditBadgeBleed,
                   (_editing ? 96 : 16) + MediaQuery.paddingOf(context).bottom,
                 ),
                 child: Column(

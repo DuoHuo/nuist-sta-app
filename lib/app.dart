@@ -1,6 +1,3 @@
-import 'core/schedule/pu_calendar.dart';
-import 'mini_apps/pu/pu_controller.dart' show fetchPuUpcomingEntries;
-
 import 'dart:async';
 import 'dart:io' show Platform;
 
@@ -15,19 +12,22 @@ import 'core/auth/portal_cookie_store.dart';
 import 'core/auth/student_academic_info.dart';
 import 'core/debug/debug_environment.dart';
 import 'core/logging/app_log.dart';
+import 'core/navigation/app_navigation.dart';
+import 'core/navigation/app_page.dart';
 import 'core/network/campus_network_probe.dart';
 import 'core/network/vpn_gateway.dart';
 import 'core/network/vpn_http_adapter.dart' show CampusNetworkDetector;
-import 'core/navigation/app_page.dart';
+import 'core/platform_capabilities.dart';
+import 'core/predictive_back_setting.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/privacy/privacy_consent_dialog.dart';
-import 'core/navigation/app_navigation.dart';
+import 'core/schedule/pu_calendar.dart';
 import 'core/schedule/weekly_classes.dart';
-import 'core/predictive_back_setting.dart';
 import 'core/theme.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
 import 'core/weather/weather_setting.dart';
+import 'mini_apps/pu/pu_controller.dart' show fetchPuUpcomingEntries;
 import 'mini_apps/student_info/student_info_academic_source.dart';
 import 'mini_apps/timetable/timetable_change_alert.dart';
 import 'mini_apps/timetable/timetable_controller.dart';
@@ -181,10 +181,14 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     AppPredictiveBack.instance.load();
     AppBackAnimationSpeed.instance.load();
     AppHomeWeatherBanner.instance.load();
-    PrivacyConsent.openPolicy = (context) => Navigator.of(
-      context,
-      rootNavigator: true,
-    ).push(AppPageRoute<void>(builder: (_) => const PrivacyPolicyPage()));
+    PrivacyConsent.openPolicy = (context) =>
+        Navigator.of(context, rootNavigator: true).push(
+          AppPageRoute<void>(
+            builder: (_) => PlatformCapabilities.isDesktop
+                ? const WindowsPrivacyPolicyPage()
+                : const PrivacyPolicyPage(),
+          ),
+        );
     final deferUpdates =
         _askConsent && _consent.value == PrivacyDecision.undecided;
     if (deferUpdates) {
