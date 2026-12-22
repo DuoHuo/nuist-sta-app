@@ -101,7 +101,7 @@ flutter:
     - assets/images/app_icon_mascot.png
     - assets/images/app_icon_mascot_color.png
     # LICENSE
-    - assets/fonts/LICENSE
+    - assets/fonts/LICENSE.txt
 
   # 港铁 MTR 风格开源字体（仅用于小公交拓扑图与站牌；不引入闭源商业字体）。
   fonts:

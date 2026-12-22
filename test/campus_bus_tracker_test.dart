@@ -482,22 +482,20 @@ void main() {
     test(
       'CampusBusFonts.ensureLicensesRegistered 幂等登记 Vegur 与 SIL OFL-1.1 完整声明',
       () async {
+        TestWidgetsFlutterBinding.ensureInitialized();
         CampusBusFonts.ensureLicensesRegistered();
         CampusBusFonts.ensureLicensesRegistered();
         final entries = await LicenseRegistry.licenses.toList();
-        final mtrSerifEntries = entries
+        final fontEntries = entries
             .where(
-              (e) => e.packages.contains('Noto Serif CJK SC Subset (MtrSerif)'),
+              (e) => e.packages.contains(CampusBusFonts.licensePackageName),
             )
             .toList();
-        final vegurEntries = entries
-            .where((e) => e.packages.contains('Vegur (MtrSans)'))
-            .toList();
-        expect(vegurEntries, hasLength(1));
-        expect(mtrSerifEntries, hasLength(1));
-        final body = mtrSerifEntries.single.paragraphs
+        expect(fontEntries, hasLength(1));
+        final body = fontEntries.single.paragraphs
             .map((p) => p.text)
             .join('\n');
+        expect(body, contains('Vegur font family'));
         expect(body, contains('Copyright © 2017-2023 Adobe'));
         expect(body, contains('SIL OPEN FONT LICENSE Version 1.1'));
       },
