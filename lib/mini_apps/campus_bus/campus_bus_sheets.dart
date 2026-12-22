@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
 import '../../core/ui/app_bottom_sheet.dart';
-import 'shuttle_fonts.dart';
-import 'shuttle_route_data.dart';
-import 'shuttle_tracker_models.dart';
+import 'campus_bus_fonts.dart';
+import 'campus_bus_route_data.dart';
+import 'campus_bus_tracker_models.dart';
 
 const double _kSheetTopRadius = 20;
 const double _kSheetMaxHeightRatio = 0.78;
@@ -12,15 +12,15 @@ const int _kVehicleTimelineLimit = 6;
 const int _kStationArrivalLimit = 3;
 
 /// 展示单辆小公交的实时详情底部弹层（车速、运行线路、内外环方向、预测到站时间）。
-Future<void> showShuttleVehicleSheet({
+Future<void> showCampusBusVehicleSheet({
   required BuildContext context,
   required Listenable listenable,
-  required TrackedShuttle? Function() readVehicle,
+  required TrackedCampusBus? Function() readVehicle,
   required String vehicleId,
 }) {
-  return _presentShuttleSheet(
+  return _presentCampusBusSheet(
     context,
-    (_) => _ShuttleVehicleSheet(
+    (_) => _CampusBusVehicleSheet(
       listenable: listenable,
       readVehicle: readVehicle,
       vehicleId: vehicleId,
@@ -29,15 +29,15 @@ Future<void> showShuttleVehicleSheet({
 }
 
 /// 展示站点分方向到站预测底部弹层（内环蓝 / 外环黄最近班车 ETA）。
-Future<void> showShuttleStationSheet({
+Future<void> showCampusBusStationSheet({
   required BuildContext context,
   required Listenable listenable,
-  required StationArrivalSummary Function() readSummary,
-  ValueChanged<TrackedShuttle>? onSelectVehicle,
+  required CampusBusStationArrivalSummary Function() readSummary,
+  ValueChanged<TrackedCampusBus>? onSelectVehicle,
 }) {
-  return _presentShuttleSheet(
+  return _presentCampusBusSheet(
     context,
-    (_) => _ShuttleStationSheet(
+    (_) => _CampusBusStationSheet(
       listenable: listenable,
       readSummary: readSummary,
       onSelectVehicle: onSelectVehicle,
@@ -46,7 +46,10 @@ Future<void> showShuttleStationSheet({
 }
 
 /// 统一的小公交底部弹层弹出入口。
-Future<void> _presentShuttleSheet(BuildContext context, WidgetBuilder builder) {
+Future<void> _presentCampusBusSheet(
+  BuildContext context,
+  WidgetBuilder builder,
+) {
   final palette = AppPalette.of(context);
   return showAppModalBottomSheet<void>(
     context: context,
@@ -65,11 +68,11 @@ Future<void> _presentShuttleSheet(BuildContext context, WidgetBuilder builder) {
 }
 
 /// 在浅色底上压深高明度方向色（如外环黄），保证文字可读对比度。
-Color _readableRingTextColor({
-  required ShuttleLoopDirection direction,
+Color _readableDirectionTextColor({
+  required CampusBusLoopDirection direction,
   required AppPalette palette,
-  required ShuttleMtrPalette mtr,
-}) => mtr.ringInkFor(direction);
+  required CampusBusMtrPalette mtr,
+}) => mtr.directionInkFor(direction);
 
 /// 在浅色底上适当压深语义色文本，兼顾深浅色主题对比度。
 Color _readableSemanticTextColor({
@@ -85,15 +88,15 @@ Color _cardBackgroundColor(AppPalette palette) => palette.pageBg;
 
 // ==================== 车辆实时详情弹层 ====================
 
-class _ShuttleVehicleSheet extends StatelessWidget {
-  const _ShuttleVehicleSheet({
+class _CampusBusVehicleSheet extends StatelessWidget {
+  const _CampusBusVehicleSheet({
     required this.listenable,
     required this.readVehicle,
     required this.vehicleId,
   });
 
   final Listenable listenable;
-  final TrackedShuttle? Function() readVehicle;
+  final TrackedCampusBus? Function() readVehicle;
   final String vehicleId;
 
   @override
@@ -128,7 +131,7 @@ class _VehicleOfflineView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final mtr = ShuttleMtrPalette.of(context);
+    final mtr = CampusBusMtrPalette.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -147,7 +150,7 @@ class _VehicleOfflineView extends StatelessWidget {
                 vehicleId,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: ShuttleFonts.numeric(
+                style: CampusBusFonts.numeric(
                   color: palette.titleText,
                   fontSize: 22,
                 ),
@@ -199,14 +202,14 @@ class _VehicleOfflineView extends StatelessWidget {
 class _VehicleOnlineView extends StatelessWidget {
   const _VehicleOnlineView({required this.vehicle});
 
-  final TrackedShuttle vehicle;
+  final TrackedCampusBus vehicle;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final mtr = ShuttleMtrPalette.of(context);
-    final ringColor = mtr.ringColorFor(vehicle.direction);
-    final ringTextColor = _readableRingTextColor(
+    final mtr = CampusBusMtrPalette.of(context);
+    final ringColor = mtr.directionColorFor(vehicle.direction);
+    final ringTextColor = _readableDirectionTextColor(
       direction: vehicle.direction,
       palette: palette,
       mtr: mtr,
@@ -217,7 +220,7 @@ class _VehicleOnlineView extends StatelessWidget {
     final nextEta = upcoming.isEmpty ? null : upcoming.first;
     final followingEtas = upcoming.length > 1
         ? upcoming.sublist(1)
-        : const <ShuttleStationEta>[];
+        : const <CampusBusStationEta>[];
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -238,7 +241,7 @@ class _VehicleOnlineView extends StatelessWidget {
                 vehicle.id,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: ShuttleFonts.numeric(
+                style: CampusBusFonts.numeric(
                   color: palette.titleText,
                   fontSize: 22,
                 ),
@@ -273,7 +276,7 @@ class _VehicleOnlineView extends StatelessWidget {
         ),
 
         // 线路辅助推断透明提示
-        if (vehicle.lineKind != ShuttleLineKind.regular) ...[
+        if (vehicle.lineKind != CampusBusLineKind.regular) ...[
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -444,7 +447,7 @@ class _VehicleOnlineView extends StatelessWidget {
 class _VehicleSpeedCard extends StatelessWidget {
   const _VehicleSpeedCard({required this.vehicle});
 
-  final TrackedShuttle vehicle;
+  final TrackedCampusBus vehicle;
 
   @override
   Widget build(BuildContext context) {
@@ -478,7 +481,7 @@ class _VehicleSpeedCard extends StatelessWidget {
               children: [
                 Text(
                   vehicle.speedKmh.toStringAsFixed(1),
-                  style: ShuttleFonts.numeric(
+                  style: CampusBusFonts.numeric(
                     color: palette.titleText,
                     fontSize: 28,
                   ),
@@ -486,7 +489,7 @@ class _VehicleSpeedCard extends StatelessWidget {
                 const SizedBox(width: 4),
                 Text(
                   'km/h',
-                  style: ShuttleFonts.enStation(
+                  style: CampusBusFonts.enStation(
                     color: palette.labelText,
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -512,7 +515,7 @@ class _VehicleLineCard extends StatelessWidget {
     required this.ringTextColor,
   });
 
-  final TrackedShuttle vehicle;
+  final TrackedCampusBus vehicle;
   final Color ringColor;
   final Color ringTextColor;
 
@@ -587,14 +590,14 @@ class _NextStationBanner extends StatelessWidget {
     required this.ringTextColor,
   });
 
-  final ShuttleStationEta eta;
+  final CampusBusStationEta eta;
   final Color ringColor;
   final Color ringTextColor;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final mtr = ShuttleMtrPalette.of(context);
+    final mtr = CampusBusMtrPalette.of(context);
     final tintBg = ringColor.withValues(alpha: palette.isDark ? 0.14 : 0.08);
     final borderColor = ringColor.withValues(
       alpha: palette.isDark ? 0.36 : 0.28,
@@ -628,7 +631,7 @@ class _NextStationBanner extends StatelessWidget {
                                   : '下一站 · NEXT STATION',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: ShuttleFonts.badge(
+                              style: CampusBusFonts.badge(
                                 color: ringTextColor,
                                 fontSize: 10.5,
                               ),
@@ -657,7 +660,7 @@ class _NextStationBanner extends StatelessWidget {
                                   eta.station.zhName,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: ShuttleFonts.zhStation(
+                                  style: CampusBusFonts.zhStation(
                                     color: mtr.mtrPrimaryText,
                                     fontSize: 17.5,
                                   ),
@@ -667,7 +670,7 @@ class _NextStationBanner extends StatelessWidget {
                                   eta.station.enName,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: ShuttleFonts.enStation(
+                                  style: CampusBusFonts.enStation(
                                     color: mtr.mtrSecondaryText,
                                     fontSize: 11,
                                   ),
@@ -716,13 +719,13 @@ class _UpcomingStationsTimeline extends StatelessWidget {
     required this.ringColor,
   });
 
-  final List<ShuttleStationEta> etas;
+  final List<CampusBusStationEta> etas;
   final Color ringColor;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final mtr = ShuttleMtrPalette.of(context);
+    final mtr = CampusBusMtrPalette.of(context);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -758,9 +761,9 @@ class _TimelineStationRow extends StatelessWidget {
     required this.isLast,
   });
 
-  final ShuttleStationEta eta;
+  final CampusBusStationEta eta;
   final Color ringColor;
-  final ShuttleMtrPalette mtr;
+  final CampusBusMtrPalette mtr;
   final AppPalette palette;
   final bool isFirst;
   final bool isLast;
@@ -820,7 +823,7 @@ class _TimelineStationRow extends StatelessWidget {
                           eta.station.zhName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: ShuttleFonts.zhStation(
+                          style: CampusBusFonts.zhStation(
                             color: mtr.mtrPrimaryText,
                             fontSize: 13.5,
                           ),
@@ -830,7 +833,7 @@ class _TimelineStationRow extends StatelessWidget {
                           eta.station.enName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: ShuttleFonts.enStation(
+                          style: CampusBusFonts.enStation(
                             color: mtr.mtrSecondaryText,
                             fontSize: 9.5,
                           ),
@@ -870,16 +873,16 @@ class _TimelineStationRow extends StatelessWidget {
 
 // ==================== 站点分方向到站预测弹层 ====================
 
-class _ShuttleStationSheet extends StatelessWidget {
-  const _ShuttleStationSheet({
+class _CampusBusStationSheet extends StatelessWidget {
+  const _CampusBusStationSheet({
     required this.listenable,
     required this.readSummary,
     this.onSelectVehicle,
   });
 
   final Listenable listenable;
-  final StationArrivalSummary Function() readSummary;
-  final ValueChanged<TrackedShuttle>? onSelectVehicle;
+  final CampusBusStationArrivalSummary Function() readSummary;
+  final ValueChanged<TrackedCampusBus>? onSelectVehicle;
 
   @override
   Widget build(BuildContext context) {
@@ -889,7 +892,7 @@ class _ShuttleStationSheet extends StatelessWidget {
       builder: (context, _) {
         final summary = readSummary();
         final palette = AppPalette.of(context);
-        final mtr = ShuttleMtrPalette.of(context);
+        final mtr = CampusBusMtrPalette.of(context);
         final station = summary.station;
 
         return ConstrainedBox(
@@ -914,7 +917,7 @@ class _ShuttleStationSheet extends StatelessWidget {
                               station.zhName,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: ShuttleFonts.zhHeading(
+                              style: CampusBusFonts.zhHeading(
                                 color: mtr.mtrPrimaryText,
                                 fontSize: 20,
                               ),
@@ -924,7 +927,7 @@ class _ShuttleStationSheet extends StatelessWidget {
                               station.enName,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: ShuttleFonts.enStation(
+                              style: CampusBusFonts.enStation(
                                 color: mtr.mtrSecondaryText,
                                 fontSize: 11.5,
                               ),
@@ -970,7 +973,7 @@ class _ShuttleStationSheet extends StatelessWidget {
 
                   // 内环卡片
                   _DirectionArrivalCard(
-                    direction: ShuttleLoopDirection.inner,
+                    direction: CampusBusLoopDirection.inner,
                     onPeakOnlyStation: !station.isRegularStop,
                     ringColor: mtr.innerRing,
                     nextStation: summary.nextInnerStation,
@@ -984,7 +987,7 @@ class _ShuttleStationSheet extends StatelessWidget {
 
                   // 外环卡片
                   _DirectionArrivalCard(
-                    direction: ShuttleLoopDirection.outer,
+                    direction: CampusBusLoopDirection.outer,
                     onPeakOnlyStation: !station.isRegularStop,
                     ringColor: mtr.outerRing,
                     nextStation: summary.nextOuterStation,
@@ -1026,19 +1029,19 @@ class _DirectionArrivalCard extends StatelessWidget {
     this.onSelectVehicle,
   });
 
-  final ShuttleLoopDirection direction;
+  final CampusBusLoopDirection direction;
   final bool onPeakOnlyStation;
   final Color ringColor;
-  final ShuttleTopologyStation nextStation;
-  final List<StationArrivalItem> arrivals;
+  final CampusBusTopologyStation nextStation;
+  final List<CampusBusStationArrivalItem> arrivals;
   final String emptyLabel;
-  final ValueChanged<TrackedShuttle>? onSelectVehicle;
+  final ValueChanged<TrackedCampusBus>? onSelectVehicle;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final mtr = ShuttleMtrPalette.of(context);
-    final ringTextColor = _readableRingTextColor(
+    final mtr = CampusBusMtrPalette.of(context);
+    final ringTextColor = _readableDirectionTextColor(
       direction: direction,
       palette: palette,
       mtr: mtr,
@@ -1133,10 +1136,10 @@ class _ArrivalVehicleRow extends StatelessWidget {
     this.onSelectVehicle,
   });
 
-  final StationArrivalItem item;
+  final CampusBusStationArrivalItem item;
   final Color ringColor;
   final Color ringTextColor;
-  final ValueChanged<TrackedShuttle>? onSelectVehicle;
+  final ValueChanged<TrackedCampusBus>? onSelectVehicle;
 
   @override
   Widget build(BuildContext context) {
@@ -1171,7 +1174,7 @@ class _ArrivalVehicleRow extends StatelessWidget {
                   children: [
                     Text(
                       item.shuttle.id,
-                      style: ShuttleFonts.numeric(
+                      style: CampusBusFonts.numeric(
                         color: palette.titleText,
                         fontSize: 14.5,
                       ),

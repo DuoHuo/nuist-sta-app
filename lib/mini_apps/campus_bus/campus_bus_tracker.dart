@@ -2,19 +2,19 @@ import 'dart:math' as math;
 
 import '../../core/geo/geo_point.dart';
 import '../../core/shuttle/shuttle_models.dart';
-import 'shuttle_route_data.dart';
-import 'shuttle_tracker_models.dart';
+import 'campus_bus_route_data.dart';
+import 'campus_bus_tracker_models.dart';
 
 /// 校园小公交双线（14 站普通闭环 + 11 站经风云剧场 S 形高峰线）追踪、方向判定与 ETA 引擎。
-class ShuttleTracker {
+class CampusBusTracker {
   /// 构造追踪引擎；未传入站点时默认载入校园 14 站普通环线与 11 站高峰线。
-  ShuttleTracker({
-    List<ShuttleTopologyStation>? stations,
-    List<ShuttleTopologyStation>? peakStations,
+  CampusBusTracker({
+    List<CampusBusTopologyStation>? stations,
+    List<CampusBusTopologyStation>? peakStations,
   }) : _stations = List.unmodifiable(_resolveRegularStations(stations)),
        _peakStations = List.unmodifiable(
          peakStations ??
-             (stations == null ? shuttlePeakTopologyStations : const []),
+             (stations == null ? campusBusPeakTopologyStations : const []),
        ) {
     if (_stations.length < 2) {
       throw ArgumentError.value(
@@ -26,16 +26,16 @@ class ShuttleTracker {
     _initializeGeometry();
   }
 
-  static List<ShuttleTopologyStation> _resolveRegularStations(
-    List<ShuttleTopologyStation>? stations,
+  static List<CampusBusTopologyStation> _resolveRegularStations(
+    List<CampusBusTopologyStation>? stations,
   ) {
-    if (stations == null) return shuttleRegularTopologyStations;
+    if (stations == null) return campusBusRegularTopologyStations;
     final regularOnly = stations.where((s) => s.isRegularStop).toList();
     return regularOnly.length >= 2 ? regularOnly : stations;
   }
 
-  final List<ShuttleTopologyStation> _stations;
-  final List<ShuttleTopologyStation> _peakStations;
+  final List<CampusBusTopologyStation> _stations;
+  final List<CampusBusTopologyStation> _peakStations;
   final Map<String, _VehicleHistory> _history = {};
 
   late final double _originLatitude;
@@ -167,13 +167,13 @@ class ShuttleTracker {
   }
 
   /// 将任意有效 WGS84 坐标正交投影到普通环线闭环折线上。
-  ShuttleLoopProjection project(GeoPoint point) => _project(point).projection;
+  CampusBusLoopProjection project(GeoPoint point) => _project(point).projection;
 
   _ProjectionResult _project(GeoPoint point) {
     if (!point.isValid) {
       final first = _segments.first;
       return _ProjectionResult(
-        projection: ShuttleLoopProjection(
+        projection: CampusBusLoopProjection(
           loopMeters: 0,
           loopTotalMeters: _loopTotalMeters,
           segmentIndex: first.index,
@@ -234,7 +234,7 @@ class ShuttleTracker {
         -(bestSegment.dx * offsetY - bestSegment.dy * offsetX) /
         bestSegment.length;
     return _ProjectionResult(
-      projection: ShuttleLoopProjection(
+      projection: CampusBusLoopProjection(
         loopMeters: loopMeters.isFinite && loopMeters >= 0 ? loopMeters : 0,
         loopTotalMeters: _loopTotalMeters,
         segmentIndex: bestSegment.index,
@@ -290,7 +290,10 @@ class ShuttleTracker {
   }
 
   /// 输入最新完整车辆快照，返回在线且位于校园线网容差内的车辆，按 ID 稳定排序。
-  List<TrackedShuttle> update(List<ShuttleVehicle> vehicles, {DateTime? now}) {
+  List<TrackedCampusBus> update(
+    List<ShuttleVehicle> vehicles, {
+    DateTime? now,
+  }) {
     final timestamp = now ?? DateTime.now();
     final latestById = <String, ShuttleVehicle>{};
     for (final vehicle in vehicles) {
@@ -298,7 +301,7 @@ class ShuttleTracker {
     }
     _history.removeWhere((id, _) => !latestById.containsKey(id));
 
-    final tracked = <TrackedShuttle>[];
+    final tracked = <TrackedCampusBus>[];
     for (final vehicle in latestById.values) {
       var history = _history[vehicle.id];
       if (history?.lastOnlineAt != null &&
@@ -319,7 +322,7 @@ class ShuttleTracker {
               projected.projection.crossTrackMeters,
               peakProjected.crossTrackMeters,
             );
-      if (minCrossTrack > kShuttleMaxOffLoopMeters) {
+      if (minCrossTrack > kCampusBusMaxOffLoopMeters) {
         if (history != null) history.lastOnlineAt = timestamp;
         continue;
       }
@@ -329,7 +332,7 @@ class ShuttleTracker {
       state.lastOnlineAt = timestamp;
       _pruneSamples(state, timestamp);
 
-      final isPeakTime = isShuttlePeakWindow(timestamp);
+      final isPeakTime = isCampusBusPeakWindow(timestamp);
       final onPeakTrack = _updatePeakTrackState(
         state,
         projected.projection,
@@ -369,11 +372,11 @@ class ShuttleTracker {
           speedKmh: speed,
         );
         tracked.add(
-          TrackedShuttle(
+          TrackedCampusBus(
             vehicle: vehicle,
             projection: projected.projection,
             direction: peakDirection,
-            lineKind: ShuttleLineKind.suspectedPeak,
+            lineKind: CampusBusLineKind.suspectedPeak,
             speedKmh: speed,
             speedEstimated: validApiSpeed == null,
             isMoving: moving,
@@ -415,7 +418,7 @@ class ShuttleTracker {
         lineKind: lineKind,
       );
       tracked.add(
-        TrackedShuttle(
+        TrackedCampusBus(
           vehicle: vehicle,
           projection: projected.projection,
           direction: direction,
@@ -443,7 +446,7 @@ class ShuttleTracker {
 
   bool _updatePeakTrackState(
     _VehicleHistory state,
-    ShuttleLoopProjection regular,
+    CampusBusLoopProjection regular,
     _PeakProjection? peak, {
     required bool isPeakTime,
   }) {
@@ -479,7 +482,7 @@ class ShuttleTracker {
     return state.confirmedPeakTrack;
   }
 
-  ShuttleLoopDirection _resolvePeakDirection(
+  CampusBusLoopDirection _resolvePeakDirection(
     _VehicleHistory history,
     _TrackerSample sample,
   ) {
@@ -509,24 +512,24 @@ class ShuttleTracker {
     if (confirmed == null) {
       if (peakDelta != null && peakDelta.abs() >= 12) {
         history.confirmedPeakDirection = peakDelta > 0
-            ? ShuttleLoopDirection.inner
-            : ShuttleLoopDirection.outer;
+            ? CampusBusLoopDirection.inner
+            : CampusBusLoopDirection.outer;
       } else if (alignment.abs() >= 0.40) {
         history.confirmedPeakDirection = alignment > 0
-            ? ShuttleLoopDirection.inner
-            : ShuttleLoopDirection.outer;
+            ? CampusBusLoopDirection.inner
+            : CampusBusLoopDirection.outer;
       }
-      return history.confirmedPeakDirection ?? ShuttleLoopDirection.unknown;
+      return history.confirmedPeakDirection ?? CampusBusLoopDirection.unknown;
     }
 
     final stopped = sample.speedKmh < 1.5 && (peakDelta?.abs() ?? 0) < 12;
     if (stopped) return confirmed;
 
-    final sign = confirmed == ShuttleLoopDirection.inner ? 1.0 : -1.0;
+    final sign = confirmed == CampusBusLoopDirection.inner ? 1.0 : -1.0;
     if (peakDelta != null && peakDelta.abs() >= 25 && peakDelta.sign == -sign) {
       history.confirmedPeakDirection = sign > 0
-          ? ShuttleLoopDirection.outer
-          : ShuttleLoopDirection.inner;
+          ? CampusBusLoopDirection.outer
+          : CampusBusLoopDirection.inner;
       return history.confirmedPeakDirection!;
     }
     if (sample.speedKmh >= 4 &&
@@ -534,31 +537,31 @@ class ShuttleTracker {
         alignment.sign == -sign &&
         (peakDelta == null || peakDelta.sign != sign)) {
       history.confirmedPeakDirection = sign > 0
-          ? ShuttleLoopDirection.outer
-          : ShuttleLoopDirection.inner;
+          ? CampusBusLoopDirection.outer
+          : CampusBusLoopDirection.inner;
       return history.confirmedPeakDirection!;
     }
     return confirmed;
   }
 
-  List<ShuttleStationEta> _predictPeakUpcoming({
+  List<CampusBusStationEta> _predictPeakUpcoming({
     required _PeakProjection peakProjection,
-    required ShuttleLoopDirection direction,
+    required CampusBusLoopDirection direction,
     required double speedKmh,
   }) {
-    if (direction == ShuttleLoopDirection.unknown || _peakStations.isEmpty) {
+    if (direction == CampusBusLoopDirection.unknown || _peakStations.isEmpty) {
       return const [];
     }
     final effectiveSpeed = speedKmh >= 6
-        ? (0.4 * speedKmh + 0.6 * kShuttleDefaultCruiseKmh)
+        ? (0.4 * speedKmh + 0.6 * kCampusBusDefaultCruiseKmh)
               .clamp(8.0, 25.0)
               .toDouble()
-        : kShuttleDefaultCruiseKmh;
+        : kCampusBusDefaultCruiseKmh;
     final metersPerSecond = effectiveSpeed / 3.6;
 
-    final entries = <ShuttleStationEta>[];
+    final entries = <CampusBusStationEta>[];
     final currentMeters = peakProjection.peakMeters;
-    final indices = direction == ShuttleLoopDirection.inner
+    final indices = direction == CampusBusLoopDirection.inner
         ? List<int>.generate(_peakStations.length, (i) => i)
         : List<int>.generate(
             _peakStations.length,
@@ -568,10 +571,10 @@ class ShuttleTracker {
     var intermediateStops = 0;
     for (final index in indices) {
       final stationMeters = _peakStationMeters[index];
-      final signedAhead = direction == ShuttleLoopDirection.inner
+      final signedAhead = direction == CampusBusLoopDirection.inner
           ? stationMeters - currentMeters
           : currentMeters - stationMeters;
-      if (signedAhead < -kShuttleStationReleaseMeters) continue;
+      if (signedAhead < -kCampusBusStationReleaseMeters) continue;
       final arriving = _isCapturedAtStation(
         signedAhead: signedAhead,
         speedKmh: speedKmh,
@@ -583,10 +586,10 @@ class ShuttleTracker {
           : Duration(
               seconds:
                   (distance / metersPerSecond).round() +
-                  intermediateStops * kShuttleStopDwellSeconds,
+                  intermediateStops * kCampusBusStopDwellSeconds,
             );
       entries.add(
-        ShuttleStationEta(
+        CampusBusStationEta(
           station: _peakStations[index],
           distanceMeters: distance,
           intermediateStops: arriving ? 0 : intermediateStops,
@@ -601,8 +604,8 @@ class ShuttleTracker {
 
   String _peakSegmentLabel(
     _PeakProjection peakProjection,
-    ShuttleLoopDirection direction,
-    List<ShuttleStationEta> upcoming,
+    CampusBusLoopDirection direction,
+    List<CampusBusStationEta> upcoming,
     bool moving,
   ) {
     if (upcoming.isNotEmpty && upcoming.first.arriving) {
@@ -612,9 +615,9 @@ class ShuttleTracker {
     final start = _peakStations[peakProjection.segmentIndex];
     final end = _peakStations[peakProjection.segmentIndex + 1];
     return switch (direction) {
-      ShuttleLoopDirection.inner => '${start.zhName} → ${end.zhName}',
-      ShuttleLoopDirection.outer => '${end.zhName} → ${start.zhName}',
-      ShuttleLoopDirection.unknown => '${start.zhName} — ${end.zhName}',
+      CampusBusLoopDirection.inner => '${start.zhName} → ${end.zhName}',
+      CampusBusLoopDirection.outer => '${end.zhName} → ${start.zhName}',
+      CampusBusLoopDirection.unknown => '${start.zhName} — ${end.zhName}',
     };
   }
 
@@ -722,7 +725,7 @@ class ShuttleTracker {
   double _positiveArcDelta(double from, double to) =>
       (to - from + _loopTotalMeters) % _loopTotalMeters;
 
-  ShuttleLoopDirection _resolveDirection(
+  CampusBusLoopDirection _resolveDirection(
     _VehicleHistory history,
     _TrackerSample sample,
     _Displacement? displacement, {
@@ -733,13 +736,13 @@ class ShuttleTracker {
     if (confirmed == null) {
       if (displacement != null && displacement.meters.abs() >= 12) {
         history.confirmedDirection = displacement.meters > 0
-            ? ShuttleLoopDirection.inner
-            : ShuttleLoopDirection.outer;
+            ? CampusBusLoopDirection.inner
+            : CampusBusLoopDirection.outer;
         history.confidenceScore = displacement.meters.sign * 0.75;
       } else if (history.samples.length == 1 && alignment.abs() >= 0.40) {
         history.confirmedDirection = alignment > 0
-            ? ShuttleLoopDirection.inner
-            : ShuttleLoopDirection.outer;
+            ? CampusBusLoopDirection.inner
+            : CampusBusLoopDirection.outer;
         history.confidenceScore = alignment;
       } else if (alignment.abs() >= 0.35) {
         final cornerWeight = softCorner ? 0.5 : 1.0;
@@ -750,11 +753,11 @@ class ShuttleTracker {
                 .toDouble();
         if (history.confidenceScore.abs() >= 0.32) {
           history.confirmedDirection = history.confidenceScore > 0
-              ? ShuttleLoopDirection.inner
-              : ShuttleLoopDirection.outer;
+              ? CampusBusLoopDirection.inner
+              : CampusBusLoopDirection.outer;
         }
       }
-      return history.confirmedDirection ?? ShuttleLoopDirection.unknown;
+      return history.confirmedDirection ?? CampusBusLoopDirection.unknown;
     }
 
     final stopped =
@@ -764,13 +767,15 @@ class ShuttleTracker {
       return confirmed;
     }
 
-    final directionSign = confirmed == ShuttleLoopDirection.inner ? 1.0 : -1.0;
+    final directionSign = confirmed == CampusBusLoopDirection.inner
+        ? 1.0
+        : -1.0;
     final delta = displacement?.meters ?? 0;
     final displacementDirection = delta.sign;
     if (_hasSustainedReverseTravel(history, directionSign)) {
       history.confirmedDirection = directionSign > 0
-          ? ShuttleLoopDirection.outer
-          : ShuttleLoopDirection.inner;
+          ? CampusBusLoopDirection.outer
+          : CampusBusLoopDirection.inner;
       history.confidenceScore = -directionSign * 0.75;
       history.oppositeHeadingStreak = 0;
       return history.confirmedDirection!;
@@ -790,8 +795,8 @@ class ShuttleTracker {
 
     if (history.oppositeHeadingStreak >= 2) {
       history.confirmedDirection = directionSign > 0
-          ? ShuttleLoopDirection.outer
-          : ShuttleLoopDirection.inner;
+          ? CampusBusLoopDirection.outer
+          : CampusBusLoopDirection.inner;
       history.confidenceScore = -directionSign * softenedAlignment.abs();
       history.oppositeHeadingStreak = 0;
       return history.confirmedDirection!;
@@ -839,14 +844,14 @@ class ShuttleTracker {
     return false;
   }
 
-  double _headingAlignment(double heading, ShuttleLoopProjection projection) {
+  double _headingAlignment(double heading, CampusBusLoopProjection projection) {
     if (!heading.isFinite) return 0;
     return math
         .cos((heading - projection.clockwiseTangentDeg) * math.pi / 180.0)
         .clamp(-1.0, 1.0);
   }
 
-  bool _isSoftCorner(ShuttleLoopProjection projection) {
+  bool _isSoftCorner(CampusBusLoopProjection projection) {
     final index = projection.segmentIndex;
     final current = _segments.firstWhere((segment) => segment.index == index);
     final startDistance = projection.segmentFraction * current.length;
@@ -900,21 +905,23 @@ class ShuttleTracker {
     return false;
   }
 
-  ShuttleLineKind _resolveLineKind(
+  CampusBusLineKind _resolveLineKind(
     _VehicleHistory history,
     _TrackerSample sample,
-    ShuttleLoopDirection direction,
+    CampusBusLoopDirection direction,
     bool isPeakTime,
   ) {
     if (!isPeakTime) {
       history.clearPeakPasses();
-      return ShuttleLineKind.regular;
+      return CampusBusLineKind.regular;
     }
-    if (direction == ShuttleLoopDirection.unknown) {
+    if (direction == CampusBusLoopDirection.unknown) {
       history.stopApproaches.clear();
-      return ShuttleLineKind.peakWindowCandidate;
+      return CampusBusLineKind.peakWindowCandidate;
     }
-    final directionSign = direction == ShuttleLoopDirection.inner ? 1.0 : -1.0;
+    final directionSign = direction == CampusBusLoopDirection.inner
+        ? 1.0
+        : -1.0;
     final previous = history.samples.length >= 2
         ? history.samples[history.samples.length - 2]
         : null;
@@ -937,7 +944,7 @@ class ShuttleTracker {
           stationOffset <= step.meters.abs();
       var approach = history.stopApproaches[index];
       if (approach == null &&
-          ((stationOffset >= -kShuttleStationCaptureMeters &&
+          ((stationOffset >= -kCampusBusStationCaptureMeters &&
                   stationOffset <= 0) ||
               crossedStation)) {
         approach = _StopApproach(
@@ -952,7 +959,7 @@ class ShuttleTracker {
       if (approach == null || approach.direction != direction) continue;
       final elapsed = sample.observedAt.difference(approach.startedAt);
       if (elapsed > const Duration(seconds: 30) ||
-          stationOffset < -kShuttleStationCaptureMeters ||
+          stationOffset < -kCampusBusStationCaptureMeters ||
           (previous != null &&
               (step == null || step.meters * directionSign < -3))) {
         history.stopApproaches.remove(index);
@@ -964,28 +971,28 @@ class ShuttleTracker {
       history.stopApproaches.remove(index);
     }
     return history.passedRegularStops.isEmpty
-        ? ShuttleLineKind.peakWindowCandidate
-        : ShuttleLineKind.suspectedPeak;
+        ? CampusBusLineKind.peakWindowCandidate
+        : CampusBusLineKind.suspectedPeak;
   }
 
-  List<ShuttleStationEta> _predictUpcoming({
-    required ShuttleLoopProjection projection,
-    required ShuttleLoopDirection direction,
+  List<CampusBusStationEta> _predictUpcoming({
+    required CampusBusLoopProjection projection,
+    required CampusBusLoopDirection direction,
     required double speedKmh,
-    required ShuttleLineKind lineKind,
+    required CampusBusLineKind lineKind,
   }) {
-    if (direction == ShuttleLoopDirection.unknown) return const [];
+    if (direction == CampusBusLoopDirection.unknown) return const [];
     final effectiveSpeed = speedKmh >= 6
-        ? (0.4 * speedKmh + 0.6 * kShuttleDefaultCruiseKmh)
+        ? (0.4 * speedKmh + 0.6 * kCampusBusDefaultCruiseKmh)
               .clamp(8.0, 25.0)
               .toDouble()
-        : kShuttleDefaultCruiseKmh;
+        : kCampusBusDefaultCruiseKmh;
     final metersPerSecond = effectiveSpeed / 3.6;
     final forwardDistances = <double>[];
     final captured = <bool>[];
     for (var index = 0; index < _stations.length; index++) {
       final stationMeters = _stationMeters(index);
-      final forward = direction == ShuttleLoopDirection.inner
+      final forward = direction == CampusBusLoopDirection.inner
           ? _positiveArcDelta(projection.loopMeters, stationMeters)
           : _positiveArcDelta(stationMeters, projection.loopMeters);
       final back = _loopTotalMeters - forward;
@@ -998,7 +1005,7 @@ class ShuttleTracker {
       captured.add(arriving);
     }
 
-    final entries = <ShuttleStationEta>[];
+    final entries = <CampusBusStationEta>[];
     for (var target = 0; target < _stations.length; target++) {
       final isArriving = captured[target];
       final distance = forwardDistances[target];
@@ -1008,7 +1015,7 @@ class ShuttleTracker {
           if (candidate == target || captured[candidate]) continue;
           final candidateDistance = forwardDistances[candidate];
           if (candidateDistance > 0 && candidateDistance < distance) {
-            if (lineKind != ShuttleLineKind.suspectedPeak ||
+            if (lineKind != CampusBusLineKind.suspectedPeak ||
                 _stations[candidate].isPeakStop) {
               intermediateStops++;
             }
@@ -1020,10 +1027,10 @@ class ShuttleTracker {
           : Duration(
               seconds:
                   (distance / metersPerSecond).round() +
-                  intermediateStops * kShuttleStopDwellSeconds,
+                  intermediateStops * kCampusBusStopDwellSeconds,
             );
       entries.add(
-        ShuttleStationEta(
+        CampusBusStationEta(
           station: _stations[target],
           distanceMeters: distance,
           intermediateStops: intermediateStops,
@@ -1043,9 +1050,9 @@ class ShuttleTracker {
   }
 
   String _segmentLabel(
-    ShuttleLoopProjection projection,
-    ShuttleLoopDirection direction,
-    List<ShuttleStationEta> upcoming,
+    CampusBusLoopProjection projection,
+    CampusBusLoopDirection direction,
+    List<CampusBusStationEta> upcoming,
     bool moving,
   ) {
     if (upcoming.isNotEmpty && upcoming.first.arriving) {
@@ -1055,9 +1062,9 @@ class ShuttleTracker {
     final start = _stations[projection.segmentIndex];
     final end = _stations[(projection.segmentIndex + 1) % _stations.length];
     return switch (direction) {
-      ShuttleLoopDirection.inner => '${start.zhName} → ${end.zhName}',
-      ShuttleLoopDirection.outer => '${end.zhName} → ${start.zhName}',
-      ShuttleLoopDirection.unknown => '${start.zhName} — ${end.zhName}',
+      CampusBusLoopDirection.inner => '${start.zhName} → ${end.zhName}',
+      CampusBusLoopDirection.outer => '${end.zhName} → ${start.zhName}',
+      CampusBusLoopDirection.unknown => '${start.zhName} — ${end.zhName}',
     };
   }
 
@@ -1068,11 +1075,11 @@ class ShuttleTracker {
     required double speedKmh,
   }) {
     if (signedAhead >= 0) {
-      return signedAhead <= kShuttleStationCaptureMeters &&
-          speedKmh < kShuttleStationPassThroughKmh;
+      return signedAhead <= kCampusBusStationCaptureMeters &&
+          speedKmh < kCampusBusStationPassThroughKmh;
     }
-    return -signedAhead <= kShuttleStationReleaseMeters &&
-        speedKmh < kShuttleStationDepartReleaseKmh;
+    return -signedAhead <= kCampusBusStationReleaseMeters &&
+        speedKmh < kCampusBusStationDepartReleaseKmh;
   }
 
   double _regularSegmentLength(int segmentIndex) {
@@ -1092,10 +1099,10 @@ class ShuttleTracker {
   }
 
   /// 查询指定站点（含普通环线 14 站与高峰线风云剧场站）的分方向到站班车汇总。
-  StationArrivalSummary arrivalsForStation(
+  CampusBusStationArrivalSummary arrivalsForStation(
     String stationId,
-    List<TrackedShuttle> tracked, {
-    ShuttleLineFilter filter = ShuttleLineFilter.all,
+    List<TrackedCampusBus> tracked, {
+    CampusBusLineFilter filter = CampusBusLineFilter.all,
   }) {
     final regularPosition = _stations.indexWhere(
       (item) => item.id == stationId,
@@ -1104,9 +1111,9 @@ class ShuttleTracker {
       (item) => item.id == stationId,
     );
 
-    final ShuttleTopologyStation station;
-    final ShuttleTopologyStation nextInner;
-    final ShuttleTopologyStation nextOuter;
+    final CampusBusTopologyStation station;
+    final CampusBusTopologyStation nextInner;
+    final CampusBusTopologyStation nextOuter;
 
     if (regularPosition >= 0) {
       station = _stations[regularPosition];
@@ -1125,27 +1132,30 @@ class ShuttleTracker {
       nextOuter = _stations[_stations.length - 1];
     }
 
-    final inner = <StationArrivalItem>[];
-    final outer = <StationArrivalItem>[];
+    final inner = <CampusBusStationArrivalItem>[];
+    final outer = <CampusBusStationArrivalItem>[];
 
     final stationVisible = switch (filter) {
-      ShuttleLineFilter.all => true,
-      ShuttleLineFilter.regular => station.isRegularStop,
-      ShuttleLineFilter.peak => station.isPeakStop,
+      CampusBusLineFilter.all => true,
+      CampusBusLineFilter.regular => station.isRegularStop,
+      CampusBusLineFilter.peak => station.isPeakStop,
     };
 
     if (stationVisible) {
       for (final shuttle in tracked) {
-        if (shuttle.direction == ShuttleLoopDirection.unknown) continue;
-        if (filter == ShuttleLineFilter.regular && shuttle.isOnPeakTrack) {
+        if (shuttle.direction == CampusBusLoopDirection.unknown) continue;
+        if (filter == CampusBusLineFilter.regular && shuttle.isOnPeakTrack) {
           continue;
         }
         final target = shuttle.upcomingStations.where(
           (eta) => eta.station.id == station.id,
         );
         if (target.isEmpty) continue;
-        final arrival = StationArrivalItem(shuttle: shuttle, eta: target.first);
-        if (shuttle.direction == ShuttleLoopDirection.inner) {
+        final arrival = CampusBusStationArrivalItem(
+          shuttle: shuttle,
+          eta: target.first,
+        );
+        if (shuttle.direction == CampusBusLoopDirection.inner) {
           inner.add(arrival);
         } else {
           outer.add(arrival);
@@ -1153,7 +1163,10 @@ class ShuttleTracker {
       }
     }
 
-    int compareArrivals(StationArrivalItem first, StationArrivalItem second) {
+    int compareArrivals(
+      CampusBusStationArrivalItem first,
+      CampusBusStationArrivalItem second,
+    ) {
       final byEta = first.eta.eta.compareTo(second.eta.eta);
       if (byEta != 0) return byEta;
       final byDistance = first.eta.distanceMeters.compareTo(
@@ -1166,7 +1179,7 @@ class ShuttleTracker {
 
     inner.sort(compareArrivals);
     outer.sort(compareArrivals);
-    return StationArrivalSummary(
+    return CampusBusStationArrivalSummary(
       station: station,
       innerArrivals: List.unmodifiable(inner),
       outerArrivals: List.unmodifiable(outer),
@@ -1205,7 +1218,7 @@ class _ProjectionResult {
     required this.signedSideMeters,
   });
 
-  final ShuttleLoopProjection projection;
+  final CampusBusLoopProjection projection;
   final double signedSideMeters;
 }
 
@@ -1242,7 +1255,7 @@ class _StopApproach {
   });
 
   final DateTime startedAt;
-  final ShuttleLoopDirection direction;
+  final CampusBusLoopDirection direction;
   bool keptCruising;
 }
 
@@ -1263,7 +1276,7 @@ class _TrackerSample {
   final DateTime observedAt;
   final DateTime? gpsTime;
   final GeoPoint point;
-  final ShuttleLoopProjection projection;
+  final CampusBusLoopProjection projection;
   final _PeakProjection? peakProjection;
   final double crossTrackMeters;
   final double signedSideMeters;
@@ -1275,8 +1288,8 @@ class _TrackerSample {
 class _VehicleHistory {
   final List<_TrackerSample> samples = [];
   DateTime? lastOnlineAt;
-  ShuttleLoopDirection? confirmedDirection;
-  ShuttleLoopDirection? confirmedPeakDirection;
+  CampusBusLoopDirection? confirmedDirection;
+  CampusBusLoopDirection? confirmedPeakDirection;
   bool confirmedPeakTrack = false;
   double confidenceScore = 0;
   double? smoothedEstimatedSpeedKmh;

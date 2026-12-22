@@ -1,9 +1,9 @@
 import '../../core/shuttle/shuttle_models.dart';
-import 'shuttle_route_data.dart';
+import 'campus_bus_route_data.dart';
 
 /// 车辆坐标投影到普通环线 14 站校园闭环折线后的几何结果。
-class ShuttleLoopProjection {
-  const ShuttleLoopProjection({
+class CampusBusLoopProjection {
+  const CampusBusLoopProjection({
     required this.loopMeters,
     required this.loopTotalMeters,
     required this.segmentIndex,
@@ -35,12 +35,12 @@ class ShuttleLoopProjection {
       loopTotalMeters <= 0 ? 0 : (loopMeters / loopTotalMeters) % 1.0;
 
   /// 是否位于校园环路有效容差范围内。
-  bool get isOnLoop => crossTrackMeters <= kShuttleMaxOffLoopMeters;
+  bool get isOnLoop => crossTrackMeters <= kCampusBusMaxOffLoopMeters;
 }
 
 /// 预测车辆到达某座站点的时间与距离结果。
-class ShuttleStationEta {
-  const ShuttleStationEta({
+class CampusBusStationEta {
+  const CampusBusStationEta({
     required this.station,
     required this.distanceMeters,
     required this.intermediateStops,
@@ -49,7 +49,7 @@ class ShuttleStationEta {
   });
 
   /// 目标站点元数据。
-  final ShuttleTopologyStation station;
+  final CampusBusTopologyStation station;
 
   /// 沿当前行驶方向到目标站点的顺行距离（米）。
   final double distanceMeters;
@@ -81,8 +81,8 @@ class ShuttleStationEta {
 }
 
 /// 一辆正在校园线网上投入运行的追踪车辆完整快照。
-class TrackedShuttle {
-  const TrackedShuttle({
+class TrackedCampusBus {
+  const TrackedCampusBus({
     required this.vehicle,
     required this.projection,
     required this.direction,
@@ -101,13 +101,13 @@ class TrackedShuttle {
   final ShuttleVehicle vehicle;
 
   /// 环路折线投影结果。
-  final ShuttleLoopProjection projection;
+  final CampusBusLoopProjection projection;
 
   /// 综合轨迹与航向判定出的运行方向（内环蓝 / 外环黄）。
-  final ShuttleLoopDirection direction;
+  final CampusBusLoopDirection direction;
 
   /// 线路分类与辅助推断类型。
-  final ShuttleLineKind lineKind;
+  final CampusBusLineKind lineKind;
 
   /// 当前有效车速（km/h，非负有限值）。
   final double speedKmh;
@@ -122,7 +122,7 @@ class TrackedShuttle {
   final String currentSegmentLabel;
 
   /// 按当前行驶方向排布的前方站点预测到站列表（首项为下一站）。
-  final List<ShuttleStationEta> upcomingStations;
+  final List<CampusBusStationEta> upcomingStations;
 
   /// 车辆当前是否判定行驶在经由风云剧场的 S 形高峰线轨道上。
   final bool isOnPeakTrack;
@@ -137,7 +137,7 @@ class TrackedShuttle {
   String get id => vehicle.id;
 
   /// 下一站预测；方向未知或列表为空时为 null。
-  ShuttleStationEta? get nextStation =>
+  CampusBusStationEta? get nextStation =>
       upcomingStations.isEmpty ? null : upcomingStations.first;
 
   /// 是否正处于站点捕获半径内（进站停靠 / 即将进站），用于触发拓扑图进站交互动效。
@@ -153,19 +153,19 @@ class TrackedShuttle {
 }
 
 /// 某座站点即将到站的单个班车条目。
-class StationArrivalItem {
-  const StationArrivalItem({required this.shuttle, required this.eta});
+class CampusBusStationArrivalItem {
+  const CampusBusStationArrivalItem({required this.shuttle, required this.eta});
 
   /// 对应的运行车辆快照。
-  final TrackedShuttle shuttle;
+  final TrackedCampusBus shuttle;
 
   /// 该车到达目标站点的预测信息。
-  final ShuttleStationEta eta;
+  final CampusBusStationEta eta;
 }
 
 /// 某座站点的分方向到站预测汇总（用于站点底部弹层）。
-class StationArrivalSummary {
-  const StationArrivalSummary({
+class CampusBusStationArrivalSummary {
+  const CampusBusStationArrivalSummary({
     required this.station,
     required this.innerArrivals,
     required this.outerArrivals,
@@ -174,17 +174,17 @@ class StationArrivalSummary {
   });
 
   /// 被查询的站点。
-  final ShuttleTopologyStation station;
+  final CampusBusTopologyStation station;
 
   /// 内环方向（蓝色圆环）按预计到站时间升序排列的在线车辆。
-  final List<StationArrivalItem> innerArrivals;
+  final List<CampusBusStationArrivalItem> innerArrivals;
 
   /// 外环方向（黄色圆环）按预计到站时间升序排列的在线车辆。
-  final List<StationArrivalItem> outerArrivals;
+  final List<CampusBusStationArrivalItem> outerArrivals;
 
   /// 内环方向离开本站后的下一座站。
-  final ShuttleTopologyStation nextInnerStation;
+  final CampusBusTopologyStation nextInnerStation;
 
   /// 外环方向离开本站后的下一座站。
-  final ShuttleTopologyStation nextOuterStation;
+  final CampusBusTopologyStation nextOuterStation;
 }

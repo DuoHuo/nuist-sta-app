@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../../core/colors.dart';
-import 'shuttle_fonts.dart';
-import 'shuttle_route_data.dart';
-import 'shuttle_tracker_models.dart';
+import 'campus_bus_fonts.dart';
+import 'campus_bus_route_data.dart';
+import 'campus_bus_tracker_models.dart';
 
 /// 普通环线站序周期（14 座站点，连续位置范围为 `[0, 14)`）。
 const double _kRegularLoopPeriod = 14.0;
@@ -83,32 +83,32 @@ const double _kMinTapTarget = 44.0;
 ///   清晰表达运行方向，轨内融色微尾流画于车站下方永不压框；
 /// - **离散进站与限幅航位推算**：进站时平滑居中落入扩大站框，副标题两段式无重叠淡切；
 ///   未进站车辆在采样间隙按实测车速与区间米数保守外推，消除轮询间隙僵直停顿。
-class ShuttleTopologyView extends StatefulWidget {
-  const ShuttleTopologyView({
+class CampusBusTopologyView extends StatefulWidget {
+  const CampusBusTopologyView({
     super.key,
     required this.vehicles,
     required this.filter,
     required this.onVehicleTap,
     required this.onStationTap,
-    this.orientation = ShuttleTopologyOrientation.horizontal,
+    this.orientation = CampusBusTopologyOrientation.horizontal,
     this.selectedVehicleId,
     this.selectedStationId,
   });
 
   /// 当前在线运行的小公交快照列表。
-  final List<TrackedShuttle> vehicles;
+  final List<TrackedCampusBus> vehicles;
 
   /// 顶部线路筛选模式（全部 / 普通环线 / 高峰线）。
-  final ShuttleLineFilter filter;
+  final CampusBusLineFilter filter;
 
   /// 拓扑图布局方向（横版 / 竖版）。
-  final ShuttleTopologyOrientation orientation;
+  final CampusBusTopologyOrientation orientation;
 
   /// 点击运行车辆标记时的回调。
-  final ValueChanged<TrackedShuttle> onVehicleTap;
+  final ValueChanged<TrackedCampusBus> onVehicleTap;
 
   /// 点击站点标记或站名标签时的回调。
-  final ValueChanged<ShuttleTopologyStation> onStationTap;
+  final ValueChanged<CampusBusTopologyStation> onStationTap;
 
   /// 当前选中的车辆 ID（为空表示未选中车辆）。
   final String? selectedVehicleId;
@@ -117,17 +117,17 @@ class ShuttleTopologyView extends StatefulWidget {
   final String? selectedStationId;
 
   @override
-  State<ShuttleTopologyView> createState() => _ShuttleTopologyViewState();
+  State<CampusBusTopologyView> createState() => _CampusBusTopologyViewState();
 }
 
-class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
+class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
     with TickerProviderStateMixin {
   late final AnimationController _ambientController;
   final ScrollController _horizontalScroll = ScrollController();
 
   final Map<String, _VehicleMotionState> _vehicleMotions = {};
   final Map<String, _StationSpringState> _stationSprings = {
-    for (final s in shuttleTopologyStations) s.id: _StationSpringState(),
+    for (final s in campusBusTopologyStations) s.id: _StationSpringState(),
   };
   double _lastSpringSec = 0.0;
   bool _hasCenteredHorizontal = false;
@@ -157,7 +157,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 
   @override
-  void didUpdateWidget(covariant ShuttleTopologyView oldWidget) {
+  void didUpdateWidget(covariant CampusBusTopologyView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.orientation != widget.orientation) {
       _hasCenteredHorizontal = false;
@@ -226,7 +226,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 
   /// 提取车辆对应的原始连续轨位（未做站端压缩，供物理米数航位推算使用）。
-  _TrackPos _rawTrackPosOf(TrackedShuttle v) {
+  _TrackPos _rawTrackPosOf(TrackedCampusBus v) {
     if (v.isOnPeakTrack && v.peakTopologyPosition != null) {
       return _TrackPos(
         onPeak: true,
@@ -240,7 +240,10 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 
   /// 计算车辆在无航位推算偏移时的目标显示轨位。
-  _TrackPos _baseDisplayPosOf(TrackedShuttle v, {required bool isHorizontal}) {
+  _TrackPos _baseDisplayPosOf(
+    TrackedCampusBus v, {
+    required bool isHorizontal,
+  }) {
     final dockedId = v.dockedStationId;
     if (v.isOnPeakTrack && v.peakTopologyPosition != null) {
       if (dockedId != null) {
@@ -259,7 +262,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     }
 
     if (dockedId != null) {
-      final station = findShuttleTopologyStation(dockedId);
+      final station = findCampusBusTopologyStation(dockedId);
       if (station != null && station.isRegularStop) {
         return _TrackPos(onPeak: false, pos: station.index.toDouble());
       }
@@ -271,11 +274,11 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     );
   }
 
-  double _targetKineticOf(TrackedShuttle v) {
+  double _targetKineticOf(TrackedCampusBus v) {
     if (v.dockedStationId != null ||
         !v.isMoving ||
         v.speedKmh < 2.0 ||
-        v.direction == ShuttleLoopDirection.unknown) {
+        v.direction == CampusBusLoopDirection.unknown) {
       return 0.0;
     }
     return ((v.speedKmh - 1.5) / 11.0).clamp(0.0, 1.0).toDouble();
@@ -283,7 +286,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
   /// 按当前 GPS 速度与方向在两次采样间隙执行保守限幅航位推算，避免轮询间隙僵直停顿。
   _TrackPos _deadReckonedTargetPos(
-    TrackedShuttle v,
+    TrackedCampusBus v,
     _VehicleMotionState motion, {
     required bool isHorizontal,
     required double nowSec,
@@ -297,20 +300,22 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     if (!reduceMotion &&
         v.isMoving &&
         v.speedKmh >= 2.0 &&
-        v.direction != ShuttleLoopDirection.unknown) {
+        v.direction != CampusBusLoopDirection.unknown) {
       final ageSec = math.max(0.0, nowSec - motion.baseUpdatedSec);
       final leadSec = math.min(ageSec, _kMaxDeadReckoningSec);
       if (leadSec > 0.0) {
         final rawLeadMeters =
             (v.speedKmh / 3.6) * _kDeadReckoningDamping * leadSec;
         final nextDist = v.nextStation?.distanceMeters;
-        const stopMargin = kShuttleStationCaptureMeters + 2.0;
+        const stopMargin = kCampusBusStationCaptureMeters + 2.0;
         final safeLeadMeters = nextDist != null
             ? math.max(0.0, math.min(rawLeadMeters, nextDist - stopMargin))
             : rawLeadMeters;
         final segMeters = math.max(60.0, v.currentSegmentLengthMeters);
         final leadPos = (safeLeadMeters / segMeters).clamp(0.0, 0.45);
-        final dirSign = v.direction == ShuttleLoopDirection.inner ? 1.0 : -1.0;
+        final dirSign = v.direction == CampusBusLoopDirection.inner
+            ? 1.0
+            : -1.0;
 
         if (motion.onPeak) {
           final clamped = estRawPos.clamp(0.0, _kPeakMaxPosition).toDouble();
@@ -342,11 +347,11 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           );
   }
 
-  void _syncVehicles(List<TrackedShuttle> nextVehicles) {
+  void _syncVehicles(List<TrackedCampusBus> nextVehicles) {
     final activeIds = <String>{};
     final nowSec = _nowSec;
     final isHorizontal =
-        widget.orientation == ShuttleTopologyOrientation.horizontal;
+        widget.orientation == CampusBusTopologyOrientation.horizontal;
 
     for (final v in nextVehicles) {
       final id = v.id;
@@ -382,11 +387,11 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
   /// 沿真实轨道反向采样 6 个微步点，用于绘制严控在 11dp 轨宽内的弯曲微尾流。
   List<Offset> _buildWakePoints({
-    required TrackedShuttle vehicle,
+    required TrackedCampusBus vehicle,
     required _TrackPos currentPos,
     required _TopologyGeometry geometry,
   }) {
-    final dirSign = vehicle.direction == ShuttleLoopDirection.outer
+    final dirSign = vehicle.direction == CampusBusLoopDirection.outer
         ? -1.0
         : 1.0;
     final speedNorm = ((vehicle.speedKmh - 4.0) / 14.0)
@@ -428,9 +433,9 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
   /// 步进各站离散进站弹簧，执行防重叠分离与泊位居中，产出只读视觉帧快照。
   _TopologyFrameSnapshot _computeFrame({
-    required List<TrackedShuttle> visibleVehicles,
+    required List<TrackedCampusBus> visibleVehicles,
     required _TopologyGeometry geometry,
-    required ShuttleMtrPalette mtrPalette,
+    required CampusBusMtrPalette mtrPalette,
     required double nowSec,
     required bool reduceMotion,
   }) {
@@ -439,7 +444,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       _lastSpringSec = nowSec;
     }
 
-    final sorted = List<TrackedShuttle>.from(visibleVehicles)
+    final sorted = List<TrackedCampusBus>.from(visibleVehicles)
       ..sort((a, b) => a.id.compareTo(b.id));
     final isHorizontal = geometry.isHorizontal;
 
@@ -518,12 +523,12 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
     // 2. 离散进站态驱动每座车站的弹簧展开与单/双车泊位分配
     final stationStates = <String, _StationVisualState>{};
-    for (final s in shuttleTopologyStations) {
+    for (final s in campusBusTopologyStations) {
       final isDimmed =
-          (widget.filter == ShuttleLineFilter.peak && !s.isPeakStop) ||
-          (widget.filter == ShuttleLineFilter.regular && !s.isRegularStop);
+          (widget.filter == CampusBusLineFilter.peak && !s.isPeakStop) ||
+          (widget.filter == CampusBusLineFilter.regular && !s.isRegularStop);
 
-      final dockedVehicles = <TrackedShuttle>[];
+      final dockedVehicles = <TrackedCampusBus>[];
       if (!isDimmed) {
         for (final v in sorted) {
           if (v.isOnPeakTrack && !s.isPeakStop) continue;
@@ -543,10 +548,12 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         spring.activeVehicleId = primaryVehicle.id;
         spring.activeVehicleCount = dockedVehicles.length;
         spring.activeDirection = primaryVehicle.direction;
-        spring.activeRingColor = mtrPalette.ringColorFor(
+        spring.activeRingColor = mtrPalette.directionColorFor(
           primaryVehicle.direction,
         );
-        spring.activeInkColor = mtrPalette.ringInkFor(primaryVehicle.direction);
+        spring.activeInkColor = mtrPalette.directionInkFor(
+          primaryVehicle.direction,
+        );
       }
 
       _stepSpring(
@@ -584,7 +591,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
             final v = dockedVehicles.first;
             final sample = vehicleSamples[v.id]!;
             final dist = (sample.point - capsuleCenter).distance;
-            final blend = _ramp(1.0 - (dist - 2.0) / 14.0) * clampedP;
+            final blend = _smoothstepUnit(1.0 - (dist - 2.0) / 14.0) * clampedP;
             vehicleCenterOverrides[v.id] = Offset.lerp(
               sample.point,
               capsuleCenter,
@@ -608,7 +615,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               }
               final sample = vehicleSamples[v.id]!;
               final dist = (sample.point - bayPt).distance;
-              final slotBlend = _ramp(1.0 - (dist - 1.5) / 14.0) * clampedP;
+              final slotBlend =
+                  _smoothstepUnit(1.0 - (dist - 1.5) / 14.0) * clampedP;
               vehicleCenterOverrides[v.id] = Offset.lerp(
                 sample.point,
                 bayPt,
@@ -625,8 +633,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           final center = geometry.stationCenter(s);
           // 决定双车对称展开轴向：沿该站所处轨道的切线方向
           final dualAlongX = isHorizontal
-              ? s.side != ShuttleTopologySide.centerPeakBridge
-              : s.side == ShuttleTopologySide.centerPeakBridge;
+              ? s.side != CampusBusTopologySide.centerPeakBridge
+              : s.side == CampusBusTopologySide.centerPeakBridge;
           for (var i = 0; i < dockedVehicles.length; i++) {
             final v = dockedVehicles[i];
             final sample = vehicleSamples[v.id]!;
@@ -644,7 +652,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                     );
             }
             final dist = (sample.point - targetPt).distance;
-            final slotBlend = _ramp(1.0 - (dist - 1.5) / 14.0) * clampedP;
+            final slotBlend =
+                _smoothstepUnit(1.0 - (dist - 1.5) / 14.0) * clampedP;
             if (multiDocked) {
               vehicleCenterOverrides[v.id] = Offset.lerp(
                 sample.point,
@@ -667,7 +676,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               : geometry.stationCenter(s);
           final dist = (vehicleSamples[v.id]!.point - anchor).distance;
           if (dist < 14.0) {
-            final cavityP = _ramp(1.0 - (dist - 2.0) / 12.0) * clampedP;
+            final cavityP =
+                _smoothstepUnit(1.0 - (dist - 2.0) / 12.0) * clampedP;
             vehicleStationP[v.id] = math.max(
               vehicleStationP[v.id] ?? 0.0,
               cavityP,
@@ -692,9 +702,9 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       final sample = vehicleSamples[v.id]!;
       final drawPoint = vehicleCenterOverrides[v.id] ?? sample.point;
       final headingAngle = switch (v.direction) {
-        ShuttleLoopDirection.inner => sample.angleRad,
-        ShuttleLoopDirection.outer => sample.angleRad + math.pi,
-        ShuttleLoopDirection.unknown => sample.angleRad,
+        CampusBusLoopDirection.inner => sample.angleRad,
+        CampusBusLoopDirection.outer => sample.angleRad + math.pi,
+        CampusBusLoopDirection.unknown => sample.angleRad,
       };
       final inStationP = vehicleStationP[v.id] ?? 0.0;
       final kineticP = _vehicleMotions[v.id]?.kineticP ?? 0.0;
@@ -740,11 +750,11 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   @override
   Widget build(BuildContext context) {
     final appPalette = AppPalette.of(context);
-    final mtrPalette = ShuttleMtrPalette.of(context);
+    final mtrPalette = CampusBusMtrPalette.of(context);
     final visible = _visibleVehicles(widget.vehicles, widget.filter);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final isHorizontal =
-        widget.orientation == ShuttleTopologyOrientation.horizontal;
+        widget.orientation == CampusBusTopologyOrientation.horizontal;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -784,7 +794,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               Stack(
                 children: [
                   SingleChildScrollView(
-                    key: const ValueKey('shuttle-horizontal-scroll'),
+                    key: const ValueKey('campus-bus-horizontal-scroll'),
                     controller: _horizontalScroll,
                     scrollDirection: Axis.horizontal,
                     physics: const BouncingScrollPhysics(),
@@ -864,9 +874,9 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     required double width,
     required double height,
     required _TopologyGeometry geometry,
-    required List<TrackedShuttle> visible,
+    required List<TrackedCampusBus> visible,
     required AppPalette appPalette,
-    required ShuttleMtrPalette mtrPalette,
+    required CampusBusMtrPalette mtrPalette,
     required bool reduceMotion,
   }) {
     return SizedBox(
@@ -890,7 +900,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               Positioned.fill(
                 child: IgnorePointer(
                   child: CustomPaint(
-                    painter: _ShuttleTopologyPainter(
+                    painter: _CampusBusTopologyPainter(
                       geometry: geometry,
                       filter: widget.filter,
                       appPalette: appPalette,
@@ -904,7 +914,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                   ),
                 ),
               ),
-              for (final station in shuttleTopologyStations)
+              for (final station in campusBusTopologyStations)
                 _buildStationInteractive(
                   station: station,
                   geometry: geometry,
@@ -920,15 +930,16 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 
   Widget _buildStationInteractive({
-    required ShuttleTopologyStation station,
+    required CampusBusTopologyStation station,
     required _TopologyGeometry geometry,
-    required ShuttleMtrPalette mtrPalette,
+    required CampusBusMtrPalette mtrPalette,
     required _StationVisualState state,
   }) {
     final isSelected = station.id == widget.selectedStationId;
     final isDimmed =
-        (widget.filter == ShuttleLineFilter.peak && !station.isPeakStop) ||
-        (widget.filter == ShuttleLineFilter.regular && !station.isRegularStop);
+        (widget.filter == CampusBusLineFilter.peak && !station.isPeakStop) ||
+        (widget.filter == CampusBusLineFilter.regular &&
+            !station.isRegularStop);
     final opacity = isDimmed ? _kDimmedAlpha : 1.0;
 
     final zhFontSize = geometry.isHorizontal
@@ -941,7 +952,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     final zhColor = Color.lerp(
       mtrPalette.mtrPrimaryText,
       state.inkColor,
-      _ramp(p),
+      _smoothstepUnit(p),
     )!.withValues(alpha: opacity);
 
     // 两段式互不相交顺序淡切：前半程 [0, 0.42] 英文先淡出归零，
@@ -973,7 +984,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: textAlign,
-              style: ShuttleFonts.enStation(
+              style: CampusBusFonts.enStation(
                 color: mtrPalette.mtrSecondaryText.withValues(alpha: opacity),
                 fontSize: enFontSize,
                 fontWeight: FontWeight.w600,
@@ -1025,7 +1036,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                                       alpha: opacity,
                                     ),
                                   )
-                                : ShuttleFonts.badge(
+                                : CampusBusFonts.badge(
                                     color: state.inkColor.withValues(
                                       alpha: opacity,
                                     ),
@@ -1071,9 +1082,9 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 
   Widget _buildHorizontalStationInteractive({
-    required ShuttleTopologyStation station,
+    required CampusBusTopologyStation station,
     required _TopologyGeometry geometry,
-    required ShuttleMtrPalette mtrPalette,
+    required CampusBusMtrPalette mtrPalette,
     required bool isSelected,
     required double opacity,
     required double zhFontSize,
@@ -1082,7 +1093,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }) {
     final anchor = geometry.stationCenter(station);
 
-    if (station.side == ShuttleTopologySide.centerPeakBridge) {
+    if (station.side == CampusBusTopologySide.centerPeakBridge) {
       const hitLeftOffset = 14.0;
       const hitW = 112.0;
       const hitH = 64.0;
@@ -1096,7 +1107,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           selected: isSelected,
           label: '${station.zhName}（${station.enName}），高峰线停靠站',
           child: GestureDetector(
-            key: ValueKey('shuttle-station-${station.id}'),
+            key: ValueKey('campus-bus-station-${station.id}'),
             behavior: HitTestBehavior.opaque,
             onTap: () => widget.onStationTap(station),
             child: Opacity(
@@ -1133,7 +1144,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                       child: Text(
                         station.zhName,
                         maxLines: 1,
-                        style: ShuttleFonts.zhStation(
+                        style: CampusBusFonts.zhStation(
                           color: zhColor,
                           fontSize: zhFontSize,
                           fontWeight: FontWeight.w800,
@@ -1152,7 +1163,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       );
     }
 
-    final isTop = station.side == ShuttleTopologySide.leftNorthRoad;
+    final isTop = station.side == CampusBusTopologySide.leftNorthRoad;
     final colW = (geometry.colSpacing - 3.0).clamp(56.0, 96.0);
     final stopType = station.isInterchange ? '普通环线与高峰线共站' : '普通环线站';
     const labelClearance = 14.0;
@@ -1169,7 +1180,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           selected: isSelected,
           label: '${station.zhName}（${station.enName}），$stopType',
           child: GestureDetector(
-            key: ValueKey('shuttle-station-${station.id}'),
+            key: ValueKey('campus-bus-station-${station.id}'),
             behavior: HitTestBehavior.opaque,
             onTap: () => widget.onStationTap(station),
             child: Padding(
@@ -1184,7 +1195,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                       station.zhName,
                       maxLines: 1,
                       textAlign: TextAlign.center,
-                      style: ShuttleFonts.zhStation(
+                      style: CampusBusFonts.zhStation(
                         color: zhColor,
                         fontSize: zhFontSize,
                         fontWeight: FontWeight.w800,
@@ -1215,7 +1226,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         selected: isSelected,
         label: '${station.zhName}（${station.enName}），$stopType',
         child: GestureDetector(
-          key: ValueKey('shuttle-station-${station.id}'),
+          key: ValueKey('campus-bus-station-${station.id}'),
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onStationTap(station),
           child: Padding(
@@ -1230,7 +1241,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                     station.zhName,
                     maxLines: 1,
                     textAlign: TextAlign.center,
-                    style: ShuttleFonts.zhStation(
+                    style: CampusBusFonts.zhStation(
                       color: zhColor,
                       fontSize: zhFontSize,
                       fontWeight: FontWeight.w800,
@@ -1252,16 +1263,16 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 
   Widget _buildVerticalStationInteractive({
-    required ShuttleTopologyStation station,
+    required CampusBusTopologyStation station,
     required _TopologyGeometry geometry,
-    required ShuttleMtrPalette mtrPalette,
+    required CampusBusMtrPalette mtrPalette,
     required bool isSelected,
     required double opacity,
     required double zhFontSize,
     required Color zhColor,
     required Widget Function(CrossAxisAlignment) buildSubtitle,
   }) {
-    if (station.side == ShuttleTopologySide.centerPeakBridge) {
+    if (station.side == CampusBusTopologySide.centerPeakBridge) {
       final center = geometry.stationCenter(station);
       final hitW = math.max(82.0, geometry.innerCorridorWidth - 2.0);
       const bridgeLocalY = 54.0;
@@ -1278,7 +1289,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           selected: isSelected,
           label: '${station.zhName}（${station.enName}），高峰线停靠站',
           child: GestureDetector(
-            key: ValueKey('shuttle-station-${station.id}'),
+            key: ValueKey('campus-bus-station-${station.id}'),
             behavior: HitTestBehavior.opaque,
             onTap: () => widget.onStationTap(station),
             child: Opacity(
@@ -1319,7 +1330,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                             station.zhName,
                             maxLines: 1,
                             textAlign: TextAlign.center,
-                            style: ShuttleFonts.zhStation(
+                            style: CampusBusFonts.zhStation(
                               color: zhColor,
                               fontSize: zhFontSize,
                               fontWeight: FontWeight.w800,
@@ -1348,7 +1359,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     }
 
     final anchor = geometry.stationCenter(station);
-    final isLeft = station.side == ShuttleTopologySide.leftNorthRoad;
+    final isLeft = station.side == CampusBusTopologySide.leftNorthRoad;
     final labelWidth = geometry.labelWidth;
     final hitHeight = _kMinTapTarget + 4.0;
     final top = anchor.dy - hitHeight / 2;
@@ -1386,7 +1397,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         selected: isSelected,
         label: '${station.zhName}（${station.enName}），$stopType',
         child: GestureDetector(
-          key: ValueKey('shuttle-station-${station.id}'),
+          key: ValueKey('campus-bus-station-${station.id}'),
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onStationTap(station),
           child: Padding(
@@ -1407,7 +1418,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                       station.zhName,
                       maxLines: 1,
                       textAlign: isLeft ? TextAlign.right : TextAlign.left,
-                      style: ShuttleFonts.zhStation(
+                      style: CampusBusFonts.zhStation(
                         color: zhColor,
                         fontSize: zhFontSize,
                         fontWeight: FontWeight.w800,
@@ -1443,7 +1454,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         selected: item.isSelected,
         label: semanticLabel,
         child: GestureDetector(
-          key: ValueKey('shuttle-vehicle-${v.id}'),
+          key: ValueKey('campus-bus-vehicle-${v.id}'),
           behavior: HitTestBehavior.opaque,
           onTap: () => widget.onVehicleTap(v),
           child: const SizedBox.expand(),
@@ -1453,11 +1464,11 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   }
 }
 
-List<TrackedShuttle> _visibleVehicles(
-  List<TrackedShuttle> vehicles,
-  ShuttleLineFilter filter,
+List<TrackedCampusBus> _visibleVehicles(
+  List<TrackedCampusBus> vehicles,
+  CampusBusLineFilter filter,
 ) {
-  if (filter == ShuttleLineFilter.regular) {
+  if (filter == CampusBusLineFilter.regular) {
     return vehicles.where((v) => !v.isOnPeakTrack).toList(growable: false);
   }
   return vehicles;
@@ -1509,7 +1520,7 @@ double _padInTransitPeakPos(double rawPos, {required bool isHorizontal}) {
 
 /// 对同一轨道上未停靠的近邻行驶小巴做轻柔沿轨排斥，防止会车或弯道排队追尾重叠。
 void _separateInTransitVehicles({
-  required List<TrackedShuttle> vehicles,
+  required List<TrackedCampusBus> vehicles,
   required Map<String, _TrackPos> positions,
   required _TopologyGeometry geometry,
 }) {
@@ -1621,7 +1632,7 @@ void _relaxTrackGroup({
   }
 }
 
-double _ramp(double x) {
+double _smoothstepUnit(double x) {
   final u = x.clamp(0.0, 1.0);
   return u * u * (3.0 - 2.0 * u);
 }
@@ -1695,7 +1706,7 @@ class _StationSpringState {
   double vel = 0.0;
   String? activeVehicleId;
   int activeVehicleCount = 0;
-  ShuttleLoopDirection activeDirection = ShuttleLoopDirection.inner;
+  CampusBusLoopDirection activeDirection = CampusBusLoopDirection.inner;
   Color? activeRingColor;
   Color? activeInkColor;
   bool dualDocked = false;
@@ -1730,7 +1741,7 @@ class _RenderedVehicle {
     required this.isSelected,
   });
 
-  final TrackedShuttle shuttle;
+  final TrackedCampusBus shuttle;
   final Offset drawPoint;
   final double headingAngle;
   final double inStationP;
@@ -1775,7 +1786,7 @@ class _TopologyGeometry {
         : _buildVerticalPeakPath();
   }
 
-  final ShuttleTopologyOrientation orientation;
+  final CampusBusTopologyOrientation orientation;
   final Size size;
   final Rect outerRect;
   final Rect innerRect;
@@ -1789,7 +1800,8 @@ class _TopologyGeometry {
 
   late final Path _peakPath;
 
-  bool get isHorizontal => orientation == ShuttleTopologyOrientation.horizontal;
+  bool get isHorizontal =>
+      orientation == CampusBusTopologyOrientation.horizontal;
   double get outerLeft => outerRect.left;
   double get outerRight => outerRect.right;
   double get outerTop => outerRect.top;
@@ -1872,7 +1884,7 @@ class _TopologyGeometry {
     );
 
     return _TopologyGeometry(
-      orientation: ShuttleTopologyOrientation.horizontal,
+      orientation: CampusBusTopologyOrientation.horizontal,
       size: size,
       outerRect: outerRect,
       innerRect: innerRect,
@@ -1925,7 +1937,7 @@ class _TopologyGeometry {
     );
 
     return _TopologyGeometry(
-      orientation: ShuttleTopologyOrientation.vertical,
+      orientation: CampusBusTopologyOrientation.vertical,
       size: size,
       outerRect: outerRect,
       innerRect: innerRect,
@@ -2015,40 +2027,40 @@ class _TopologyGeometry {
   }
 
   /// 站点在普通环线外轨（或中央桥）上的中心锚点。
-  Offset stationCenter(ShuttleTopologyStation station) {
+  Offset stationCenter(CampusBusTopologyStation station) {
     if (isHorizontal) {
-      if (station.side == ShuttleTopologySide.centerPeakBridge) {
+      if (station.side == CampusBusTopologySide.centerPeakBridge) {
         return Offset(colXs[3], centerY);
       }
       final x = colXs[6 - station.sideOrder.clamp(0, 6)];
-      return station.side == ShuttleTopologySide.leftNorthRoad
+      return station.side == CampusBusTopologySide.leftNorthRoad
           ? Offset(x, outerTop)
           : Offset(x, outerBottom);
     }
     final y = rowYs[station.sideOrder.clamp(0, 6)];
     return switch (station.side) {
-      ShuttleTopologySide.leftNorthRoad => Offset(outerLeft, y),
-      ShuttleTopologySide.rightSouthRoad => Offset(outerRight, y),
-      ShuttleTopologySide.centerPeakBridge => Offset(centerX, bridgeY),
+      CampusBusTopologySide.leftNorthRoad => Offset(outerLeft, y),
+      CampusBusTopologySide.rightSouthRoad => Offset(outerRight, y),
+      CampusBusTopologySide.centerPeakBridge => Offset(centerX, bridgeY),
     };
   }
 
   /// 站点在高峰线内轨（或中央桥）上的锚点。
-  Offset peakAnchor(ShuttleTopologyStation station) {
+  Offset peakAnchor(CampusBusTopologyStation station) {
     if (isHorizontal) {
-      if (station.side == ShuttleTopologySide.centerPeakBridge) {
+      if (station.side == CampusBusTopologySide.centerPeakBridge) {
         return Offset(colXs[3], centerY);
       }
       final x = colXs[6 - station.sideOrder.clamp(0, 6)];
-      return station.side == ShuttleTopologySide.leftNorthRoad
+      return station.side == CampusBusTopologySide.leftNorthRoad
           ? Offset(x, innerTop)
           : Offset(x, innerBottom);
     }
     final y = rowYs[station.sideOrder.clamp(0, 6)];
     return switch (station.side) {
-      ShuttleTopologySide.leftNorthRoad => Offset(innerLeft, y),
-      ShuttleTopologySide.rightSouthRoad => Offset(innerRight, y),
-      ShuttleTopologySide.centerPeakBridge => Offset(centerX, bridgeY),
+      CampusBusTopologySide.leftNorthRoad => Offset(innerLeft, y),
+      CampusBusTopologySide.rightSouthRoad => Offset(innerRight, y),
+      CampusBusTopologySide.centerPeakBridge => Offset(centerX, bridgeY),
     };
   }
 
@@ -2556,8 +2568,8 @@ class _StationShape {
   }
 }
 
-class _ShuttleTopologyPainter extends CustomPainter {
-  const _ShuttleTopologyPainter({
+class _CampusBusTopologyPainter extends CustomPainter {
+  const _CampusBusTopologyPainter({
     required this.geometry,
     required this.filter,
     required this.appPalette,
@@ -2570,9 +2582,9 @@ class _ShuttleTopologyPainter extends CustomPainter {
   });
 
   final _TopologyGeometry geometry;
-  final ShuttleLineFilter filter;
+  final CampusBusLineFilter filter;
   final AppPalette appPalette;
-  final ShuttleMtrPalette mtrPalette;
+  final CampusBusMtrPalette mtrPalette;
   final String? selectedStationId;
   final List<_RenderedVehicle> vehicles;
   final Map<String, _StationVisualState> stationStates;
@@ -2590,7 +2602,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
   }
 
   _StationShape _stationShape(
-    ShuttleTopologyStation station,
+    CampusBusTopologyStation station,
     double dockP,
     bool dualDocked,
   ) {
@@ -2612,7 +2624,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
     }
 
     final center = geometry.stationCenter(station);
-    final rest = station.side == ShuttleTopologySide.centerPeakBridge
+    final rest = station.side == CampusBusTopologySide.centerPeakBridge
         ? _kMidCircleRestRadius
         : _kSideCircleRestRadius;
     final rad = rest + (_kStationDockedRadius - rest) * p;
@@ -2621,8 +2633,8 @@ class _ShuttleTopologyPainter extends CustomPainter {
         : 0.0;
     if (dualSpan > 0.2) {
       final dualAlongX = geometry.isHorizontal
-          ? station.side != ShuttleTopologySide.centerPeakBridge
-          : station.side == ShuttleTopologySide.centerPeakBridge;
+          ? station.side != CampusBusTopologySide.centerPeakBridge
+          : station.side == CampusBusTopologySide.centerPeakBridge;
       return _StationShape(
         isCapsule: true,
         x1: dualAlongX ? center.dx - dualSpan : center.dx,
@@ -2643,7 +2655,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
   }
 
   void _drawOrientationCaptions(Canvas canvas) {
-    final style = ShuttleFonts.zhStation(
+    final style = CampusBusFonts.zhStation(
       color: appPalette.hint,
       fontSize: 10.0,
       fontWeight: FontWeight.w800,
@@ -2679,8 +2691,12 @@ class _ShuttleTopologyPainter extends CustomPainter {
   }
 
   void _drawTracks(Canvas canvas) {
-    final regularAlpha = filter == ShuttleLineFilter.peak ? _kDimmedAlpha : 1.0;
-    final peakAlpha = filter == ShuttleLineFilter.regular ? _kDimmedAlpha : 1.0;
+    final regularAlpha = filter == CampusBusLineFilter.peak
+        ? _kDimmedAlpha
+        : 1.0;
+    final peakAlpha = filter == CampusBusLineFilter.regular
+        ? _kDimmedAlpha
+        : 1.0;
 
     final outerRRect = RRect.fromRectAndRadius(
       geometry.outerRect,
@@ -2713,7 +2729,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
       final effectiveK =
           item.kineticP * (1.0 - item.inStationP.clamp(0.0, 1.0));
       if (effectiveK <= 0.04) continue;
-      final ringColor = mtrPalette.ringColorFor(item.shuttle.direction);
+      final ringColor = mtrPalette.directionColorFor(item.shuttle.direction);
       final wakeCoreColor = Color.lerp(ringColor, Colors.white, 0.50)!;
       final segCount = pts.length - 1;
       for (var i = 0; i < segCount; i++) {
@@ -2745,10 +2761,10 @@ class _ShuttleTopologyPainter extends CustomPainter {
 
   void _drawDockRipples(Canvas canvas) {
     if (reduceMotion) return;
-    for (final s in shuttleTopologyStations) {
+    for (final s in campusBusTopologyStations) {
       final isDimmed =
-          (filter == ShuttleLineFilter.peak && !s.isPeakStop) ||
-          (filter == ShuttleLineFilter.regular && !s.isRegularStop);
+          (filter == CampusBusLineFilter.peak && !s.isPeakStop) ||
+          (filter == CampusBusLineFilter.regular && !s.isRegularStop);
       if (isDimmed) continue;
       final st = stationStates[s.id];
       if (st == null || st.dockP < 0.12) continue;
@@ -2774,7 +2790,9 @@ class _ShuttleTopologyPainter extends CustomPainter {
     final travel = 1.0 - math.pow(1.0 - p, 2.3).toDouble();
     final expand = _kMaxMeniscusExpand * travel;
     final strength =
-        intensity * _ramp(p / 0.16) * math.pow(1.0 - p, 1.35).toDouble();
+        intensity *
+        _smoothstepUnit(p / 0.16) *
+        math.pow(1.0 - p, 1.35).toDouble();
     if (strength <= 0.01) return;
     final bandW = 1.8 * (1.0 - 0.55 * travel) + 0.5;
     final rrect = shape.toRRect(expand);
@@ -2798,10 +2816,10 @@ class _ShuttleTopologyPainter extends CustomPainter {
 
   void _drawStations(Canvas canvas) {
     final isDark = appPalette.isDark;
-    for (final s in shuttleTopologyStations) {
+    for (final s in campusBusTopologyStations) {
       final isDimmed =
-          (filter == ShuttleLineFilter.peak && !s.isPeakStop) ||
-          (filter == ShuttleLineFilter.regular && !s.isRegularStop);
+          (filter == CampusBusLineFilter.peak && !s.isPeakStop) ||
+          (filter == CampusBusLineFilter.regular && !s.isRegularStop);
       final alpha = isDimmed ? _kDimmedAlpha : 1.0;
       final isSel = s.id == selectedStationId;
       final st = stationStates[s.id]!;
@@ -2811,7 +2829,11 @@ class _ShuttleTopologyPainter extends CustomPainter {
 
       final strokeColor = isSel
           ? mtrPalette.innerRingInk
-          : Color.lerp(mtrPalette.stationStroke, st.inkColor, _ramp(clampedP))!;
+          : Color.lerp(
+              mtrPalette.stationStroke,
+              st.inkColor,
+              _smoothstepUnit(clampedP),
+            )!;
       final strokeWidth = isSel ? 2.35 : (2.10 + 0.15 * clampedP);
 
       if (shape.isCapsule) {
@@ -2873,18 +2895,18 @@ class _ShuttleTopologyPainter extends CustomPainter {
   }
 
   /// 俯视顺轨小巴车身主色（蓝 = 内环、黄 = 外环、灰 = 方向待判定）。
-  Color _busBodyColor(ShuttleLoopDirection direction) {
+  Color _busBodyColor(CampusBusLoopDirection direction) {
     if (appPalette.isDark) {
       return switch (direction) {
-        ShuttleLoopDirection.inner => const Color(0xFF0EA5E9),
-        ShuttleLoopDirection.outer => const Color(0xFFEAB308),
-        ShuttleLoopDirection.unknown => mtrPalette.unknownRing,
+        CampusBusLoopDirection.inner => const Color(0xFF0EA5E9),
+        CampusBusLoopDirection.outer => const Color(0xFFEAB308),
+        CampusBusLoopDirection.unknown => mtrPalette.unknownRing,
       };
     }
     return switch (direction) {
-      ShuttleLoopDirection.inner => const Color(0xFF0284C7),
-      ShuttleLoopDirection.outer => const Color(0xFFD97706),
-      ShuttleLoopDirection.unknown => mtrPalette.unknownRing,
+      CampusBusLoopDirection.inner => const Color(0xFF0284C7),
+      CampusBusLoopDirection.outer => const Color(0xFFD97706),
+      CampusBusLoopDirection.unknown => mtrPalette.unknownRing,
     };
   }
 
@@ -3082,7 +3104,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ShuttleTopologyPainter oldDelegate) =>
+  bool shouldRepaint(covariant _CampusBusTopologyPainter oldDelegate) =>
       oldDelegate.nowSec != nowSec ||
       oldDelegate.geometry.orientation != geometry.orientation ||
       oldDelegate.filter != filter ||

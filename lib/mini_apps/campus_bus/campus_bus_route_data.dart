@@ -4,7 +4,7 @@ import '../../core/shuttle/shuttle_models.dart';
 import '../../core/shuttle/shuttle_stations.dart';
 
 /// 拓扑图顶部线路筛选模式。
-enum ShuttleLineFilter {
+enum CampusBusLineFilter {
   /// 同屏展示普通环线与高峰线。
   all('全部'),
 
@@ -14,14 +14,14 @@ enum ShuttleLineFilter {
   /// 聚焦高峰线（11 站经风云剧场双向线）。
   peak('高峰线');
 
-  const ShuttleLineFilter(this.label);
+  const CampusBusLineFilter(this.label);
 
   /// 筛选条展示文案。
   final String label;
 }
 
 /// 拓扑图展示方向（默认贴合校园东西走向的横版，可一键切换竖版）。
-enum ShuttleTopologyOrientation {
+enum CampusBusTopologyOrientation {
   /// 横版布局：西·滨江在左、东·行政楼在右，中央竖桥为风云剧场。
   horizontal,
 
@@ -34,12 +34,12 @@ enum ShuttleTopologyOrientation {
 /// - 普通环线上：[inner] 为顺时针内环（蓝色圆环），[outer] 为逆时针外环（黄色圆环）；
 /// - 高峰线上：[inner] 为行政楼南 → 滨江食堂方向（蓝色圆环），[outer] 为滨江食堂 → 行政楼南方向（黄色圆环）；
 /// - [unknown]：首帧静止且航向歧义等暂无法确判的情况。
-enum ShuttleLoopDirection {
+enum CampusBusLoopDirection {
   inner('内环', '顺时针'),
   outer('外环', '逆时针'),
   unknown('待判定', '方向识别中');
 
-  const ShuttleLoopDirection(this.label, this.shortHint);
+  const CampusBusLoopDirection(this.label, this.shortHint);
 
   /// 方向中文名。
   final String label;
@@ -51,9 +51,9 @@ enum ShuttleLoopDirection {
   String hintFor({required bool onPeakTrack}) {
     if (!onPeakTrack) return shortHint;
     return switch (this) {
-      ShuttleLoopDirection.inner => '往滨江食堂',
-      ShuttleLoopDirection.outer => '往行政楼南',
-      ShuttleLoopDirection.unknown => shortHint,
+      CampusBusLoopDirection.inner => '往滨江食堂',
+      CampusBusLoopDirection.outer => '往行政楼南',
+      CampusBusLoopDirection.unknown => shortHint,
     };
   }
 }
@@ -62,7 +62,7 @@ enum ShuttleLoopDirection {
 ///
 /// 服务端状态接口不直接下发班次/线路字段；车辆驶入风云剧场高峰联络道时可直接判定为高峰线，
 /// 其余路段结合时段与巡航轨迹做透明辅助提示。
-enum ShuttleLineKind {
+enum CampusBusLineKind {
   /// 常规普通环线。
   regular('普通环线', 'Regular Loop'),
 
@@ -72,7 +72,7 @@ enum ShuttleLineKind {
   /// 车辆经行风云剧场联络道或呈现高峰线巡航特征。
   suspectedPeak('高峰线', 'Peak Line');
 
-  const ShuttleLineKind(this.zhName, this.enName);
+  const CampusBusLineKind(this.zhName, this.enName);
 
   /// 中文线路名称。
   final String zhName;
@@ -86,7 +86,7 @@ enum ShuttleLineKind {
 /// 东端「行政楼北—行政楼南」在上、西端「滨江食堂—滨江楼」在下：
 /// - 左侧北路 7 站与右侧南路 7 站严格水平对齐；
 /// - 高峰线经中央水平联络桥穿过「风云剧场」。
-enum ShuttleTopologySide {
+enum CampusBusTopologySide {
   /// 左侧北路 7 站（自上而下：行政楼北 → 气象楼北 → 文德楼 → 明德楼 → 人才公寓新南门 → 人才公寓南门 → 滨江食堂）。
   leftNorthRoad,
 
@@ -99,8 +99,8 @@ enum ShuttleTopologySide {
 
 /// 港铁 MTR + Stringers Ink & Stone 风格配色令牌，随系统深浅色切换以保证对比度。
 @immutable
-class ShuttleMtrPalette {
-  const ShuttleMtrPalette({
+class CampusBusMtrPalette {
+  const CampusBusMtrPalette({
     required this.regularLine,
     required this.peakLine,
     required this.innerRing,
@@ -152,7 +152,7 @@ class ShuttleMtrPalette {
   final Color trackHalo;
 
   /// 浅色主题色板。
-  static const light = ShuttleMtrPalette(
+  static const light = CampusBusMtrPalette(
     regularLine: Color(0xFFD9231E),
     peakLine: Color(0xFF7C4D9B),
     innerRing: Color(0xFF38BDF8),
@@ -168,7 +168,7 @@ class ShuttleMtrPalette {
   );
 
   /// 深色主题色板（保持色相并提亮，确保暗底清晰易读）。
-  static const dark = ShuttleMtrPalette(
+  static const dark = CampusBusMtrPalette(
     regularLine: Color(0xFFEF4444),
     peakLine: Color(0xFFA774CE),
     innerRing: Color(0xFF38BDF8),
@@ -184,22 +184,24 @@ class ShuttleMtrPalette {
   );
 
   /// 按当前上下文主题明暗取得对应色板。
-  static ShuttleMtrPalette of(BuildContext context) =>
+  static CampusBusMtrPalette of(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? dark : light;
 
   /// 按行驶方向返回轨道内嵌车辆圆环色。
-  Color ringColorFor(ShuttleLoopDirection direction) => switch (direction) {
-    ShuttleLoopDirection.inner => innerRing,
-    ShuttleLoopDirection.outer => outerRing,
-    ShuttleLoopDirection.unknown => unknownRing,
-  };
+  Color directionColorFor(CampusBusLoopDirection direction) =>
+      switch (direction) {
+        CampusBusLoopDirection.inner => innerRing,
+        CampusBusLoopDirection.outer => outerRing,
+        CampusBusLoopDirection.unknown => unknownRing,
+      };
 
   /// 按行驶方向返回底面文字、图例与波纹描边用的高对比色。
-  Color ringInkFor(ShuttleLoopDirection direction) => switch (direction) {
-    ShuttleLoopDirection.inner => innerRingInk,
-    ShuttleLoopDirection.outer => outerRingInk,
-    ShuttleLoopDirection.unknown => unknownRing,
-  };
+  Color directionInkFor(CampusBusLoopDirection direction) =>
+      switch (direction) {
+        CampusBusLoopDirection.inner => innerRingInk,
+        CampusBusLoopDirection.outer => outerRingInk,
+        CampusBusLoopDirection.unknown => unknownRing,
+      };
 }
 
 /// 高峰线 11 座停靠站的官方顺序（自东端行政楼南经风云剧场至西端滨江食堂）。
@@ -226,29 +228,29 @@ final Set<String> kPeakLineStationIds = Set.unmodifiable(
 const String kFengyunTheaterStationId = 'nuist-bus-stop-15';
 
 /// 判定车辆仍在校园线网上的最大允许垂直偏离距离（米）。
-const double kShuttleMaxOffLoopMeters = 180.0;
+const double kCampusBusMaxOffLoopMeters = 180.0;
 
 /// 判定车辆即将进站的站前捕获距离阈值（米）。
-const double kShuttleStationCaptureMeters = 20.0;
+const double kCampusBusStationCaptureMeters = 20.0;
 
 /// 判定车辆已离站的站后释放距离阈值（米），超过后立刻恢复在轨滑行。
-const double kShuttleStationReleaseMeters = 14.0;
+const double kCampusBusStationReleaseMeters = 14.0;
 
 /// 车辆经过站点前方时判定为高速直过（不触发进站锁停）的车速阈值（km/h）。
-const double kShuttleStationPassThroughKmh = 16.5;
+const double kCampusBusStationPassThroughKmh = 16.5;
 
 /// 车辆已驶过站心时判定为加速离站（立即释放站框）的车速阈值（km/h）。
-const double kShuttleStationDepartReleaseKmh = 12.0;
+const double kCampusBusStationDepartReleaseKmh = 12.0;
 
 /// 校园小公交典型巡航速度基准（km/h），用于停站时稳定预测到站时间。
-const double kShuttleDefaultCruiseKmh = 15.0;
+const double kCampusBusDefaultCruiseKmh = 15.0;
 
 /// 预测到站时间时，每途经一座中间站叠加的平均停靠耗时（秒）。
-const int kShuttleStopDwellSeconds = 18;
+const int kCampusBusStopDwellSeconds = 18;
 
 /// 高峰线运营时段（本地时间闭区间）。
-class ShuttlePeakWindow {
-  const ShuttlePeakWindow({
+class CampusBusPeakWindow {
+  const CampusBusPeakWindow({
     required this.startHour,
     required this.startMinute,
     required this.endHour,
@@ -272,43 +274,43 @@ class ShuttlePeakWindow {
 }
 
 /// 2026 年 3 月校园小公交官方 6 个上下课高峰时段。
-const List<ShuttlePeakWindow> kShuttlePeakWindows = [
-  ShuttlePeakWindow(
+const List<CampusBusPeakWindow> kCampusBusPeakWindows = [
+  CampusBusPeakWindow(
     startHour: 7,
     startMinute: 20,
     endHour: 8,
     endMinute: 10,
     label: '早高峰',
   ),
-  ShuttlePeakWindow(
+  CampusBusPeakWindow(
     startHour: 9,
     startMinute: 20,
     endHour: 10,
     endMinute: 10,
     label: '上午课间高峰',
   ),
-  ShuttlePeakWindow(
+  CampusBusPeakWindow(
     startHour: 11,
     startMinute: 20,
     endHour: 12,
     endMinute: 10,
     label: '午高峰',
   ),
-  ShuttlePeakWindow(
+  CampusBusPeakWindow(
     startHour: 13,
     startMinute: 20,
     endHour: 14,
     endMinute: 10,
     label: '午后高峰',
   ),
-  ShuttlePeakWindow(
+  CampusBusPeakWindow(
     startHour: 15,
     startMinute: 20,
     endHour: 16,
     endMinute: 10,
     label: '下午课间高峰',
   ),
-  ShuttlePeakWindow(
+  CampusBusPeakWindow(
     startHour: 17,
     startMinute: 20,
     endHour: 19,
@@ -318,14 +320,14 @@ const List<ShuttlePeakWindow> kShuttlePeakWindows = [
 ];
 
 /// 判断给定本地时间是否处于校园高峰时段。
-bool isShuttlePeakWindow(DateTime time) =>
-    kShuttlePeakWindows.any((w) => w.contains(time));
+bool isCampusBusPeakWindow(DateTime time) =>
+    kCampusBusPeakWindows.any((w) => w.contains(time));
 
 /// 拓扑图上的单座站点元数据。
 ///
 /// 索引 `0..13` 对应普通环线 14 站（顺时针），索引 `14` 为高峰线风云剧场站。
-class ShuttleTopologyStation {
-  const ShuttleTopologyStation({
+class CampusBusTopologyStation {
+  const CampusBusTopologyStation({
     required this.index,
     required this.station,
     required this.enName,
@@ -336,7 +338,7 @@ class ShuttleTopologyStation {
     this.isRegularStop = true,
   });
 
-  /// 在 [shuttleTopologyStations] 中的索引（0..13 为普通环线顺时针序，14 为风云剧场）。
+  /// 在 [campusBusTopologyStations] 中的索引（0..13 为普通环线顺时针序，14 为风云剧场）。
   final int index;
 
   /// 底层核心站点模型（含 ID、中文名及双向 WGS84 坐标）。
@@ -352,7 +354,7 @@ class ShuttleTopologyStation {
   final bool isPeakStop;
 
   /// 在竖向对称拓扑图上所处轨道侧别。
-  final ShuttleTopologySide side;
+  final CampusBusTopologySide side;
 
   /// 所在侧轨道上自上而下的排序序号（从 0 起；中央桥站为 3 与明德楼/中苑老食堂齐平）。
   final int sideOrder;
@@ -371,71 +373,67 @@ class ShuttleTopologyStation {
 }
 
 /// 普通环线 14 座站点的拓扑元数据（按地理顺时针顺序 `0..13`）。
-final List<ShuttleTopologyStation> shuttleRegularTopologyStations =
-    List.unmodifiable([
-      _regularStop(0, 'Admin Bldg. S', ShuttleTopologySide.rightSouthRoad, 0),
-      _regularStop(1, 'Qixiang Bldg. S', ShuttleTopologySide.rightSouthRoad, 1),
-      _regularStop(2, 'Qixiang Valley', ShuttleTopologySide.rightSouthRoad, 2),
-      _regularStop(3, 'Old Canteen', ShuttleTopologySide.rightSouthRoad, 3),
-      _regularStop(4, 'Library', ShuttleTopologySide.rightSouthRoad, 4),
-      _regularStop(5, 'Yifu Bldg.', ShuttleTopologySide.rightSouthRoad, 5),
-      _regularStop(6, 'Binjiang Bldg.', ShuttleTopologySide.rightSouthRoad, 6),
-      _regularStop(7, 'Binjiang Canteen', ShuttleTopologySide.leftNorthRoad, 6),
-      _regularStop(8, 'Talent Apt. S', ShuttleTopologySide.leftNorthRoad, 5),
-      _regularStop(
-        9,
-        'Talent Apt. New S',
-        ShuttleTopologySide.leftNorthRoad,
-        4,
-      ),
-      _regularStop(10, 'Mingde Bldg.', ShuttleTopologySide.leftNorthRoad, 3),
-      _regularStop(11, 'Wende Bldg.', ShuttleTopologySide.leftNorthRoad, 2),
-      _regularStop(12, 'Qixiang Bldg. N', ShuttleTopologySide.leftNorthRoad, 1),
-      _regularStop(13, 'Admin Bldg. N', ShuttleTopologySide.leftNorthRoad, 0),
-    ]);
+final List<CampusBusTopologyStation>
+campusBusRegularTopologyStations = List.unmodifiable([
+  _regularStop(0, 'Admin Bldg. S', CampusBusTopologySide.rightSouthRoad, 0),
+  _regularStop(1, 'Qixiang Bldg. S', CampusBusTopologySide.rightSouthRoad, 1),
+  _regularStop(2, 'Qixiang Valley', CampusBusTopologySide.rightSouthRoad, 2),
+  _regularStop(3, 'Old Canteen', CampusBusTopologySide.rightSouthRoad, 3),
+  _regularStop(4, 'Library', CampusBusTopologySide.rightSouthRoad, 4),
+  _regularStop(5, 'Yifu Bldg.', CampusBusTopologySide.rightSouthRoad, 5),
+  _regularStop(6, 'Binjiang Bldg.', CampusBusTopologySide.rightSouthRoad, 6),
+  _regularStop(7, 'Binjiang Canteen', CampusBusTopologySide.leftNorthRoad, 6),
+  _regularStop(8, 'Talent Apt. S', CampusBusTopologySide.leftNorthRoad, 5),
+  _regularStop(9, 'Talent Apt. New S', CampusBusTopologySide.leftNorthRoad, 4),
+  _regularStop(10, 'Mingde Bldg.', CampusBusTopologySide.leftNorthRoad, 3),
+  _regularStop(11, 'Wende Bldg.', CampusBusTopologySide.leftNorthRoad, 2),
+  _regularStop(12, 'Qixiang Bldg. N', CampusBusTopologySide.leftNorthRoad, 1),
+  _regularStop(13, 'Admin Bldg. N', CampusBusTopologySide.leftNorthRoad, 0),
+]);
 
 /// 高峰线风云剧场站拓扑元数据（位于中央联络桥，与明德楼、中苑老食堂齐平）。
-final ShuttleTopologyStation shuttleFengyunTopologyStation =
-    ShuttleTopologyStation(
+final CampusBusTopologyStation campusBusFengyunTopologyStation =
+    CampusBusTopologyStation(
       index: 14,
       station: shuttleFengyunTheaterStation,
       enName: 'Fengyun Theater',
       isRegularStop: false,
       isPeakStop: true,
-      side: ShuttleTopologySide.centerPeakBridge,
+      side: CampusBusTopologySide.centerPeakBridge,
       sideOrder: 3,
       sideCount: 7,
     );
 
 /// 全部 15 座站点的完整拓扑元数据列表（前 14 座普通环线 + 末座风云剧场）。
-final List<ShuttleTopologyStation> shuttleTopologyStations = List.unmodifiable([
-  ...shuttleRegularTopologyStations,
-  shuttleFengyunTopologyStation,
-]);
+final List<CampusBusTopologyStation> campusBusTopologyStations =
+    List.unmodifiable([
+      ...campusBusRegularTopologyStations,
+      campusBusFengyunTopologyStation,
+    ]);
 
 /// 按官方顺序排列的高峰线 11 座站点拓扑元数据。
-final List<ShuttleTopologyStation> shuttlePeakTopologyStations =
+final List<CampusBusTopologyStation> campusBusPeakTopologyStations =
     List.unmodifiable([
       for (final id in kPeakLineStationSequence)
-        findShuttleTopologyStation(id)!,
+        findCampusBusTopologyStation(id)!,
     ]);
 
 /// 按站点 ID 快速查找拓扑站点；未知 ID 返回 null。
-ShuttleTopologyStation? findShuttleTopologyStation(String id) {
-  for (final item in shuttleTopologyStations) {
+CampusBusTopologyStation? findCampusBusTopologyStation(String id) {
+  for (final item in campusBusTopologyStations) {
     if (item.id == id) return item;
   }
   return null;
 }
 
-ShuttleTopologyStation _regularStop(
+CampusBusTopologyStation _regularStop(
   int index,
   String enName,
-  ShuttleTopologySide side,
+  CampusBusTopologySide side,
   int sideOrder,
 ) {
   final station = shuttleRegularLoopStations[index];
-  return ShuttleTopologyStation(
+  return CampusBusTopologyStation(
     index: index,
     station: station,
     enName: enName,

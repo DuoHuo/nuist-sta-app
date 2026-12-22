@@ -11,7 +11,7 @@ const String kMtrSerifFamily = 'MtrSerif';
 ///
 /// 参考 railmapgen/rmg 的港铁视觉规范：中文站名采用宋体（带系统 `serif` 回退，
 /// 防止子集外字符缺失），英文站名与等宽数字采用人文无衬线字体 Vegur。
-abstract final class ShuttleFonts {
+abstract final class CampusBusFonts {
   static bool _licensesRegistered = false;
 
   /// 幂等登记内置开源字体许可，供应用「关于 → 开源许可」自动收录展示。

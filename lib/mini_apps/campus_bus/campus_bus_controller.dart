@@ -6,43 +6,43 @@ import '../../core/logging/app_log.dart';
 import '../../core/shuttle/shuttle_api.dart';
 import '../../core/shuttle/shuttle_controller.dart';
 import '../../core/shuttle/shuttle_models.dart';
-import 'shuttle_route_data.dart';
-import 'shuttle_tracker.dart';
-import 'shuttle_tracker_models.dart';
+import 'campus_bus_route_data.dart';
+import 'campus_bus_tracker.dart';
+import 'campus_bus_tracker_models.dart';
 
 /// 「小公交」小程序视图控制器。
 ///
 /// 复用核心层 [ShuttleController] 的轮询、退避与生命周期控制，并在其之上叠加
-/// [ShuttleTracker] 环路追踪引擎、线路筛选态与当前选中项。
-class ShuttleMiniController extends ChangeNotifier {
+/// [CampusBusTracker] 环路追踪引擎、线路筛选态与当前选中项。
+class CampusBusController extends ChangeNotifier {
   /// 构造页面控制器；[source] 与 [tracker] 均可由测试注入。
-  ShuttleMiniController({
+  CampusBusController({
     ShuttleSource? source,
-    ShuttleTracker? tracker,
+    CampusBusTracker? tracker,
     DateTime Function()? clock,
   }) : _core = ShuttleController(source ?? ShuttleApi()),
-       _tracker = tracker ?? ShuttleTracker(),
+       _tracker = tracker ?? CampusBusTracker(),
        _clock = clock ?? DateTime.now {
     _core.addListener(_handleCoreChanged);
   }
 
-  static final _log = AppLog.logger('shuttle.mini.controller');
+  static final _log = AppLog.logger('campus_bus.controller');
 
   final ShuttleController _core;
-  final ShuttleTracker _tracker;
+  final CampusBusTracker _tracker;
   final DateTime Function() _clock;
 
-  ShuttleLineFilter _filter = ShuttleLineFilter.all;
-  List<TrackedShuttle> _trackedVehicles = const [];
+  CampusBusLineFilter _filter = CampusBusLineFilter.all;
+  List<TrackedCampusBus> _trackedVehicles = const [];
   String? _selectedVehicleId;
   String? _selectedStationId;
   bool _disposed = false;
 
   /// 当前线路筛选模式。
-  ShuttleLineFilter get filter => _filter;
+  CampusBusLineFilter get filter => _filter;
 
   /// 当前在线且位于校园环路上的追踪车辆列表。
-  List<TrackedShuttle> get trackedVehicles => _trackedVehicles;
+  List<TrackedCampusBus> get trackedVehicles => _trackedVehicles;
 
   /// 原始完整车辆快照（含离线或离环车辆）。
   List<ShuttleVehicle> get rawVehicles => _core.vehicles;
@@ -69,7 +69,7 @@ class ShuttleMiniController extends ChangeNotifier {
   DateTime? get lastUpdatedAt => _core.lastUpdatedAt;
 
   /// 当前是否处于参考高峰时段。
-  bool get isInPeakWindow => isShuttlePeakWindow(_clock());
+  bool get isInPeakWindow => isCampusBusPeakWindow(_clock());
 
   /// 首次拉取失败回调（透传核心控制器）。
   VoidCallback? get onFirstFailure => _core.onFirstFailure;
@@ -89,7 +89,7 @@ class ShuttleMiniController extends ChangeNotifier {
   }
 
   /// 切换顶部线路筛选模式（全部 / 普通环线 / 高峰线）。
-  void setFilter(ShuttleLineFilter next) {
+  void setFilter(CampusBusLineFilter next) {
     if (_disposed || _filter == next) return;
     _filter = next;
     notifyListeners();
@@ -112,7 +112,7 @@ class ShuttleMiniController extends ChangeNotifier {
   }
 
   /// 按车号查找当前环路上正在运行的车辆快照；已离线时返回 null。
-  TrackedShuttle? findTrackedVehicle(String vehicleId) {
+  TrackedCampusBus? findTrackedVehicle(String vehicleId) {
     for (final item in _trackedVehicles) {
       if (item.id == vehicleId) return item;
     }
@@ -120,7 +120,7 @@ class ShuttleMiniController extends ChangeNotifier {
   }
 
   /// 查询指定站点的内环（蓝）/ 外环（黄）到站预测汇总。
-  StationArrivalSummary stationSummary(String stationId) =>
+  CampusBusStationArrivalSummary stationSummary(String stationId) =>
       _tracker.arrivalsForStation(stationId, _trackedVehicles, filter: _filter);
 
   void _handleCoreChanged() {

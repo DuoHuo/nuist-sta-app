@@ -11,7 +11,7 @@ import 'package:nuist_sta_app/core/shuttle/shuttle_stations.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
 import 'package:nuist_sta_app/mini_apps/pu/pu_controller.dart';
-import 'package:nuist_sta_app/mini_apps/shuttle/shuttle_page.dart';
+import 'package:nuist_sta_app/mini_apps/campus_bus/campus_bus_page.dart';
 
 class _FakeShuttleSource implements ShuttleSource {
   final pending = <Completer<List<ShuttleVehicle>>>[];
@@ -99,23 +99,27 @@ void main() {
     expect(find.text('人才公寓新南门'), findsOneWidget);
     expect(find.text('普通 14 站 · 高峰 11 站'), findsOneWidget);
     expect(
-      find.byKey(const ValueKey('shuttle-horizontal-scroll')),
+      find.byKey(const ValueKey('campus-bus-horizontal-scroll')),
       findsOneWidget,
     );
     expect(find.textContaining('A线'), findsNothing);
     expect(find.textContaining('B线'), findsNothing);
 
     // 切换竖版后整幅展示，取消横滑容器；再切回横版
-    await tester.tap(find.byKey(const ValueKey('shuttle-orientation-toggle')));
+    await tester.tap(
+      find.byKey(const ValueKey('campus-bus-orientation-toggle')),
+    );
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('shuttle-horizontal-scroll')),
+      find.byKey(const ValueKey('campus-bus-horizontal-scroll')),
       findsNothing,
     );
-    await tester.tap(find.byKey(const ValueKey('shuttle-orientation-toggle')));
+    await tester.tap(
+      find.byKey(const ValueKey('campus-bus-orientation-toggle')),
+    );
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('shuttle-horizontal-scroll')),
+      find.byKey(const ValueKey('campus-bus-horizontal-scroll')),
       findsOneWidget,
     );
 
@@ -152,7 +156,7 @@ void main() {
       MaterialApp(
         theme: appLightTheme(),
         darkTheme: appDarkTheme(),
-        home: ShuttlePage(
+        home: CampusBusPage(
           source: source,
           clock: () => DateTime(2026, 10, 20, 18, 30),
         ),
@@ -214,7 +218,10 @@ void main() {
     expect(find.textContaining('进站 · NXD06'), findsOneWidget);
     expect(find.textContaining('进站 · NXD13'), findsNothing);
     expect(find.textContaining('进站 · 2 辆'), findsOneWidget);
-    expect(find.byKey(const ValueKey('shuttle-vehicle-NXD99')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('campus-bus-vehicle-NXD99')),
+      findsNothing,
+    );
 
     // 线路筛选与点击车辆弹出实时详情弹层
     await tester.tap(find.text('高峰线').first);
@@ -222,7 +229,7 @@ void main() {
     await tester.tap(find.text('全部').first);
     await tester.pump(const Duration(milliseconds: 150));
 
-    final nxd12Target = find.byKey(const ValueKey('shuttle-vehicle-NXD12'));
+    final nxd12Target = find.byKey(const ValueKey('campus-bus-vehicle-NXD12'));
     await tester.ensureVisible(nxd12Target);
     await tester.tap(nxd12Target);
     await tester.pump();
@@ -250,7 +257,7 @@ void main() {
 
     // 点击站点弹层并切换至车辆详情
     final libraryStation = find.byKey(
-      const ValueKey('shuttle-station-nuist-bus-stop-05'),
+      const ValueKey('campus-bus-station-nuist-bus-stop-05'),
     );
     await tester.ensureVisible(libraryStation);
     await tester.tap(libraryStation);

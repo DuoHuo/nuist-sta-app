@@ -5,47 +5,48 @@ import 'package:flutter/material.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/shuttle/shuttle_api.dart';
-import 'shuttle_fonts.dart';
-import 'shuttle_mini_controller.dart';
-import 'shuttle_route_data.dart';
-import 'shuttle_sheets.dart';
-import 'shuttle_topology_view.dart';
-import 'shuttle_tracker.dart';
-import 'shuttle_tracker_models.dart';
+import 'campus_bus_fonts.dart';
+import 'campus_bus_controller.dart';
+import 'campus_bus_route_data.dart';
+import 'campus_bus_sheets.dart';
+import 'campus_bus_topology_view.dart';
+import 'campus_bus_tracker.dart';
+import 'campus_bus_tracker_models.dart';
 
 /// 「小公交」小程序主页面。
 ///
 /// 采用极简 Ink & Stone 视觉层次（映射 [AppPalette] 明暗双色）：
 /// 无边框圆形顶栏按钮、极简文字筛选行、单层圆角纯色拓扑版面与原生底部弹层，
 /// 并完整保留 Android 预测性返回手势交互。
-class ShuttlePage extends StatefulWidget {
-  const ShuttlePage({super.key, this.source, this.tracker, this.clock});
+class CampusBusPage extends StatefulWidget {
+  const CampusBusPage({super.key, this.source, this.tracker, this.clock});
 
   /// 可注入的车辆状态源，默认复用核心层 [ShuttleApi]。
   final ShuttleSource? source;
 
-  /// 可注入的双线追踪与方向判定引擎，默认使用 [ShuttleTracker]。
-  final ShuttleTracker? tracker;
+  /// 可注入的双线追踪与方向判定引擎，默认使用 [CampusBusTracker]。
+  final CampusBusTracker? tracker;
 
   /// 可注入的时钟，供测试验证高峰时段行为。
   final DateTime Function()? clock;
 
   @override
-  State<ShuttlePage> createState() => _ShuttlePageState();
+  State<CampusBusPage> createState() => _CampusBusPageState();
 }
 
-class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
-  late final ShuttleMiniController _controller;
+class _CampusBusPageState extends State<CampusBusPage>
+    with WidgetsBindingObserver {
+  late final CampusBusController _controller;
   bool _routeActive = true;
-  ShuttleTopologyOrientation _orientation =
-      ShuttleTopologyOrientation.horizontal;
+  CampusBusTopologyOrientation _orientation =
+      CampusBusTopologyOrientation.horizontal;
 
   @override
   void initState() {
     super.initState();
-    ShuttleFonts.ensureLicensesRegistered();
+    CampusBusFonts.ensureLicensesRegistered();
     WidgetsBinding.instance.addObserver(this);
-    _controller = ShuttleMiniController(
+    _controller = CampusBusController(
       source: widget.source,
       tracker: widget.tracker,
       clock: widget.clock,
@@ -83,10 +84,10 @@ class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openVehicleSheet(TrackedShuttle vehicle) async {
+  Future<void> _openVehicleSheet(TrackedCampusBus vehicle) async {
     _controller.selectVehicle(vehicle.id);
     try {
-      await showShuttleVehicleSheet(
+      await showCampusBusVehicleSheet(
         context: context,
         listenable: _controller,
         readVehicle: () => _controller.findTrackedVehicle(vehicle.id),
@@ -99,11 +100,11 @@ class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _openStationSheet(ShuttleTopologyStation station) async {
+  Future<void> _openStationSheet(CampusBusTopologyStation station) async {
     _controller.selectStation(station.id);
-    TrackedShuttle? switchToVehicle;
+    TrackedCampusBus? switchToVehicle;
     try {
-      await showShuttleStationSheet(
+      await showCampusBusStationSheet(
         context: context,
         listenable: _controller,
         readSummary: () => _controller.stationSummary(station.id),
@@ -129,7 +130,7 @@ class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
-    final mtr = ShuttleMtrPalette.of(context);
+    final mtr = CampusBusMtrPalette.of(context);
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Scaffold(
@@ -158,9 +159,9 @@ class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
                   onChanged: c.setFilter,
                   onToggleOrientation: () => setState(() {
                     _orientation =
-                        _orientation == ShuttleTopologyOrientation.horizontal
-                        ? ShuttleTopologyOrientation.vertical
-                        : ShuttleTopologyOrientation.horizontal;
+                        _orientation == CampusBusTopologyOrientation.horizontal
+                        ? CampusBusTopologyOrientation.vertical
+                        : CampusBusTopologyOrientation.horizontal;
                   }),
                 ),
                 if (c.hasError) ...[
@@ -213,7 +214,7 @@ class _InkStoneHeader extends StatelessWidget {
     required this.onRefresh,
   });
 
-  final ShuttleMiniController controller;
+  final CampusBusController controller;
   final AppPalette palette;
   final VoidCallback onBack;
   final VoidCallback onRefresh;
@@ -315,16 +316,16 @@ class _LineFilterRow extends StatelessWidget {
     required this.onToggleOrientation,
   });
 
-  final ShuttleLineFilter current;
-  final ShuttleTopologyOrientation orientation;
+  final CampusBusLineFilter current;
+  final CampusBusTopologyOrientation orientation;
   final AppPalette palette;
-  final ShuttleMtrPalette mtr;
-  final ValueChanged<ShuttleLineFilter> onChanged;
+  final CampusBusMtrPalette mtr;
+  final ValueChanged<CampusBusLineFilter> onChanged;
   final VoidCallback onToggleOrientation;
 
   @override
   Widget build(BuildContext context) {
-    final isHorizontal = orientation == ShuttleTopologyOrientation.horizontal;
+    final isHorizontal = orientation == CampusBusTopologyOrientation.horizontal;
     final nextLabel = isHorizontal ? '竖版' : '横版';
     return Row(
       children: [
@@ -334,7 +335,7 @@ class _LineFilterRow extends StatelessWidget {
             spacing: 12,
             runSpacing: 4,
             children: [
-              for (final mode in ShuttleLineFilter.values)
+              for (final mode in CampusBusLineFilter.values)
                 _FilterTabItem(
                   mode: mode,
                   selected: current == mode,
@@ -354,7 +355,7 @@ class _LineFilterRow extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              key: const ValueKey('shuttle-orientation-toggle'),
+              key: const ValueKey('campus-bus-orientation-toggle'),
               onTap: onToggleOrientation,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 34),
@@ -403,18 +404,18 @@ class _FilterTabItem extends StatelessWidget {
     required this.onTap,
   });
 
-  final ShuttleLineFilter mode;
+  final CampusBusLineFilter mode;
   final bool selected;
   final AppPalette palette;
-  final ShuttleMtrPalette mtr;
+  final CampusBusMtrPalette mtr;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final dotColor = switch (mode) {
-      ShuttleLineFilter.all => palette.titleText,
-      ShuttleLineFilter.regular => mtr.regularLine,
-      ShuttleLineFilter.peak => mtr.peakLine,
+      CampusBusLineFilter.all => palette.titleText,
+      CampusBusLineFilter.regular => mtr.regularLine,
+      CampusBusLineFilter.peak => mtr.peakLine,
     };
 
     return Semantics(
@@ -558,12 +559,12 @@ class _TopologyPlate extends StatelessWidget {
     required this.onStationTap,
   });
 
-  final ShuttleMiniController controller;
-  final ShuttleTopologyOrientation orientation;
+  final CampusBusController controller;
+  final CampusBusTopologyOrientation orientation;
   final AppPalette palette;
-  final ShuttleMtrPalette mtr;
-  final ValueChanged<TrackedShuttle> onVehicleTap;
-  final ValueChanged<ShuttleTopologyStation> onStationTap;
+  final CampusBusMtrPalette mtr;
+  final ValueChanged<TrackedCampusBus> onVehicleTap;
+  final ValueChanged<CampusBusTopologyStation> onStationTap;
 
   @override
   Widget build(BuildContext context) {
@@ -578,7 +579,7 @@ class _TopologyPlate extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 12, 6, 8),
-            child: ShuttleTopologyView(
+            child: CampusBusTopologyView(
               vehicles: controller.trackedVehicles,
               filter: controller.filter,
               orientation: orientation,
