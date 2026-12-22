@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -129,6 +130,25 @@ class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
   final Map<String, _StationSpringState> _stationSprings = {
     for (final s in campusBusTopologyStations) s.id: _StationSpringState(),
   };
+  final Map<String, _StationVisualNotifier> _stationNotifiers = {
+    for (final s in campusBusTopologyStations)
+      s.id: _StationVisualNotifier(_StationVisualState.idle),
+  };
+  final Map<String, TextPainter> _captionPainterCache = {};
+  final ValueNotifier<int> _dynamicFrameTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> _vehicleTargetsTick = ValueNotifier<int>(0);
+
+  _TopologyGeometry? _cachedGeometry;
+  List<TrackedCampusBus> _latestVisible = const [];
+  CampusBusMtrPalette? _latestMtrPalette;
+  bool _latestReduceMotion = false;
+  _TopologyFrameSnapshot _latestFrame = const _TopologyFrameSnapshot(
+    vehicles: [],
+    stationStates: {},
+  );
+  double _latestNowSec = 0.0;
+  List<_RenderedVehicle> _lastTargetVehicles = const [];
+
   double _lastSpringSec = 0.0;
   bool _hasCenteredHorizontal = false;
   bool _showLeftFade = false;
@@ -143,7 +163,7 @@ class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
-    );
+    )..addListener(_onAmbientTick);
     _horizontalScroll.addListener(_updateHorizontalFades);
 
     _lastSpringSec = _nowSec;
@@ -219,10 +239,84 @@ class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
 
   @override
   void dispose() {
+    _ambientController.removeListener(_onAmbientTick);
     _horizontalScroll.removeListener(_updateHorizontalFades);
     _horizontalScroll.dispose();
     _ambientController.dispose();
+    _dynamicFrameTick.dispose();
+    _vehicleTargetsTick.dispose();
+    for (final notifier in _stationNotifiers.values) {
+      notifier.dispose();
+    }
+    for (final painter in _captionPainterCache.values) {
+      painter.dispose();
+    }
+    _captionPainterCache.clear();
     super.dispose();
+  }
+
+  _TopologyGeometry _resolveGeometry({
+    required bool isHorizontal,
+    required Size size,
+  }) {
+    final cached = _cachedGeometry;
+    if (cached != null &&
+        cached.isHorizontal == isHorizontal &&
+        cached.size == size) {
+      return cached;
+    }
+    final next = isHorizontal
+        ? _TopologyGeometry.computeHorizontal(size: size)
+        : _TopologyGeometry.computeVertical(size: size);
+    _cachedGeometry = next;
+    return next;
+  }
+
+  void _syncStationNotifiers(
+    Map<String, _StationVisualState> nextStates, {
+    required bool notify,
+  }) {
+    for (final entry in nextStates.entries) {
+      _stationNotifiers[entry.key]?.update(entry.value, notify: notify);
+    }
+  }
+
+  bool _vehicleTargetsChanged(List<_RenderedVehicle> next) {
+    final prev = _lastTargetVehicles;
+    if (prev.length != next.length) return true;
+    for (var i = 0; i < next.length; i++) {
+      final a = prev[i];
+      final b = next[i];
+      if (a.shuttle.id != b.shuttle.id || a.isSelected != b.isSelected) {
+        return true;
+      }
+      final dx = a.drawPoint.dx - b.drawPoint.dx;
+      final dy = a.drawPoint.dy - b.drawPoint.dy;
+      if (dx * dx + dy * dy >= 2.25) return true;
+    }
+    return false;
+  }
+
+  void _onAmbientTick() {
+    final geometry = _cachedGeometry;
+    final mtrPalette = _latestMtrPalette;
+    if (!mounted || geometry == null || mtrPalette == null) return;
+    final nowSec = _latestReduceMotion ? 0.0 : _nowSec;
+    final frame = _computeFrame(
+      visibleVehicles: _latestVisible,
+      geometry: geometry,
+      mtrPalette: mtrPalette,
+      nowSec: nowSec,
+      reduceMotion: _latestReduceMotion,
+    );
+    _latestNowSec = nowSec;
+    _latestFrame = frame;
+    _syncStationNotifiers(frame.stationStates, notify: true);
+    if (_vehicleTargetsChanged(frame.vehicles)) {
+      _lastTargetVehicles = frame.vehicles;
+      _vehicleTargetsTick.value++;
+    }
+    _dynamicFrameTick.value++;
   }
 
   /// 提取车辆对应的原始连续轨位（未做站端压缩，供物理米数航位推算使用）。
@@ -767,7 +861,8 @@ class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
           final canvasWidth = needsScroll
               ? _kHorizontalMinWidth
               : math.min(viewportWidth, 860.0);
-          final geometry = _TopologyGeometry.computeHorizontal(
+          final geometry = _resolveGeometry(
+            isHorizontal: true,
             size: Size(canvasWidth, _kHorizontalHeight),
           );
           if (needsScroll) {
@@ -854,7 +949,8 @@ class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
         }
 
         final height = (viewportWidth * 1.46).clamp(508.0, 568.0);
-        final geometry = _TopologyGeometry.computeVertical(
+        final geometry = _resolveGeometry(
+          isHorizontal: false,
           size: Size(viewportWidth, height),
         );
         return _buildAnimatedBoard(
@@ -879,52 +975,89 @@ class _CampusBusTopologyViewState extends State<CampusBusTopologyView>
     required CampusBusMtrPalette mtrPalette,
     required bool reduceMotion,
   }) {
+    _latestVisible = visible;
+    _latestMtrPalette = mtrPalette;
+    _latestReduceMotion = reduceMotion;
+    final nowSec = reduceMotion ? 0.0 : _nowSec;
+    final frame = _computeFrame(
+      visibleVehicles: visible,
+      geometry: geometry,
+      mtrPalette: mtrPalette,
+      nowSec: nowSec,
+      reduceMotion: reduceMotion,
+    );
+    _latestNowSec = nowSec;
+    _latestFrame = frame;
+    _lastTargetVehicles = frame.vehicles;
+    _syncStationNotifiers(frame.stationStates, notify: false);
+
     return SizedBox(
       width: width,
       height: height,
-      child: AnimatedBuilder(
-        animation: _ambientController,
-        builder: (context, _) {
-          final nowSec = reduceMotion ? 0.0 : _nowSec;
-          final frame = _computeFrame(
-            visibleVehicles: visible,
-            geometry: geometry,
-            mtrPalette: mtrPalette,
-            nowSec: nowSec,
-            reduceMotion: reduceMotion,
-          );
-
-          return Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _CampusBusTopologyPainter(
-                      geometry: geometry,
-                      filter: widget.filter,
-                      appPalette: appPalette,
-                      mtrPalette: mtrPalette,
-                      selectedStationId: widget.selectedStationId,
-                      vehicles: frame.vehicles,
-                      stationStates: frame.stationStates,
-                      nowSec: nowSec,
-                      reduceMotion: reduceMotion,
-                    ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // 静态轨道与东西方位文字层：仅在几何/筛选/主题变更时重绘，动画帧零开销。
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _CampusBusStaticTrackPainter(
+                    geometry: geometry,
+                    filter: widget.filter,
+                    appPalette: appPalette,
+                    mtrPalette: mtrPalette,
+                    captionCache: _captionPainterCache,
                   ),
                 ),
               ),
-              for (final station in campusBusTopologyStations)
-                _buildStationInteractive(
-                  station: station,
-                  geometry: geometry,
-                  mtrPalette: mtrPalette,
-                  state: frame.stationStates[station.id]!,
+            ),
+          ),
+          // 动态尾流、进站波纹、站点标点与小公交车辆层：由帧信号直接驱动重绘，不重建子树。
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _CampusBusDynamicLayerPainter(
+                    repaint: _dynamicFrameTick,
+                    geometry: geometry,
+                    filter: widget.filter,
+                    appPalette: appPalette,
+                    mtrPalette: mtrPalette,
+                    selectedStationId: widget.selectedStationId,
+                    reduceMotion: reduceMotion,
+                    readFrame: () => _latestFrame,
+                    readNowSec: () => _latestNowSec,
+                  ),
                 ),
-              for (final item in frame.vehicles) _buildVehicleHitTarget(item),
-            ],
-          );
-        },
+              ),
+            ),
+          ),
+          // 15 座站点交互层各自订阅独立状态，纯行驶帧零重建。
+          for (final station in campusBusTopologyStations)
+            ValueListenableBuilder<_StationVisualState>(
+              valueListenable: _stationNotifiers[station.id]!,
+              builder: (context, state, _) => _buildStationInteractive(
+                station: station,
+                geometry: geometry,
+                mtrPalette: mtrPalette,
+                state: state,
+              ),
+            ),
+          // 车辆点击热区层仅在车辆列表变化或屏幕位移超过 1.5dp 时轻量刷新。
+          Positioned.fill(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _vehicleTargetsTick,
+              builder: (context, _, _) => Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  for (final item in _latestFrame.vehicles)
+                    _buildVehicleHitTarget(item),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1722,12 +1855,45 @@ class _StationVisualState {
     required this.dualDocked,
   });
 
+  static const idle = _StationVisualState(
+    dockP: 0.0,
+    activeVehicleId: null,
+    activeVehicleCount: 0,
+    ringColor: Color(0xFF38BDF8),
+    inkColor: Color(0xFF0284C7),
+    dualDocked: false,
+  );
+
   final double dockP;
   final String? activeVehicleId;
   final int activeVehicleCount;
   final Color ringColor;
   final Color inkColor;
   final bool dualDocked;
+
+  bool visualsEqual(_StationVisualState other) =>
+      (dockP - other.dockP).abs() <= 0.002 &&
+      activeVehicleId == other.activeVehicleId &&
+      activeVehicleCount == other.activeVehicleCount &&
+      ringColor == other.ringColor &&
+      inkColor == other.inkColor &&
+      dualDocked == other.dualDocked;
+}
+
+class _StationVisualNotifier extends ChangeNotifier
+    implements ValueListenable<_StationVisualState> {
+  _StationVisualNotifier(this._value);
+
+  _StationVisualState _value;
+
+  @override
+  _StationVisualState get value => _value;
+
+  void update(_StationVisualState next, {required bool notify}) {
+    if (_value.visualsEqual(next)) return;
+    _value = next;
+    if (notify) notifyListeners();
+  }
 }
 
 class _RenderedVehicle {
@@ -2568,90 +2734,26 @@ class _StationShape {
   }
 }
 
-class _CampusBusTopologyPainter extends CustomPainter {
-  const _CampusBusTopologyPainter({
+/// 静态轨道与东西方位标识绘制器（独立于高频车辆动画层，缓存已布局的 `TextPainter`）。
+class _CampusBusStaticTrackPainter extends CustomPainter {
+  const _CampusBusStaticTrackPainter({
     required this.geometry,
     required this.filter,
     required this.appPalette,
     required this.mtrPalette,
-    required this.selectedStationId,
-    required this.vehicles,
-    required this.stationStates,
-    required this.nowSec,
-    required this.reduceMotion,
+    required this.captionCache,
   });
 
   final _TopologyGeometry geometry;
   final CampusBusLineFilter filter;
   final AppPalette appPalette;
   final CampusBusMtrPalette mtrPalette;
-  final String? selectedStationId;
-  final List<_RenderedVehicle> vehicles;
-  final Map<String, _StationVisualState> stationStates;
-  final double nowSec;
-  final bool reduceMotion;
+  final Map<String, TextPainter> captionCache;
 
   @override
   void paint(Canvas canvas, Size size) {
     _drawOrientationCaptions(canvas);
     _drawTracks(canvas);
-    _drawTrackWakes(canvas);
-    _drawDockRipples(canvas);
-    _drawStations(canvas);
-    _drawVehicles(canvas);
-  }
-
-  _StationShape _stationShape(
-    CampusBusTopologyStation station,
-    double dockP,
-    bool dualDocked,
-  ) {
-    final p = math.max(0.0, dockP);
-    if (station.isInterchange) {
-      final outer = geometry.stationCenter(station);
-      final inner = geometry.peakAnchor(station);
-      final rad =
-          _kCapsuleRestRadius +
-          (_kStationDockedRadius - _kCapsuleRestRadius) * p;
-      return _StationShape(
-        isCapsule: true,
-        x1: math.min(outer.dx, inner.dx),
-        y1: math.min(outer.dy, inner.dy),
-        x2: math.max(outer.dx, inner.dx),
-        y2: math.max(outer.dy, inner.dy),
-        radius: rad,
-      );
-    }
-
-    final center = geometry.stationCenter(station);
-    final rest = station.side == CampusBusTopologySide.centerPeakBridge
-        ? _kMidCircleRestRadius
-        : _kSideCircleRestRadius;
-    final rad = rest + (_kStationDockedRadius - rest) * p;
-    final dualSpan = dualDocked
-        ? _kSingleTrackDualHalfOffset * p.clamp(0.0, 1.0)
-        : 0.0;
-    if (dualSpan > 0.2) {
-      final dualAlongX = geometry.isHorizontal
-          ? station.side != CampusBusTopologySide.centerPeakBridge
-          : station.side == CampusBusTopologySide.centerPeakBridge;
-      return _StationShape(
-        isCapsule: true,
-        x1: dualAlongX ? center.dx - dualSpan : center.dx,
-        y1: dualAlongX ? center.dy : center.dy - dualSpan,
-        x2: dualAlongX ? center.dx + dualSpan : center.dx,
-        y2: dualAlongX ? center.dy : center.dy + dualSpan,
-        radius: rad,
-      );
-    }
-    return _StationShape(
-      isCapsule: false,
-      x1: center.dx,
-      y1: center.dy,
-      x2: center.dx,
-      y2: center.dy,
-      radius: rad,
-    );
   }
 
   void _drawOrientationCaptions(Canvas canvas) {
@@ -2720,8 +2822,149 @@ class _CampusBusTopologyPainter extends CustomPainter {
     canvas.drawPath(geometry.peakPath, peakPaint);
   }
 
+  void _paintCenteredText(
+    Canvas canvas, {
+    required String text,
+    required TextStyle style,
+    required Offset center,
+  }) {
+    final colorValue = style.color?.toARGB32() ?? 0;
+    final key = '$text|$colorValue|${style.fontSize}';
+    final painter = captionCache.putIfAbsent(
+      key,
+      () => TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout(),
+    );
+    painter.paint(
+      canvas,
+      Offset(center.dx - painter.width / 2, center.dy - painter.height / 2),
+    );
+  }
+
+  void _paintVerticalCaption(
+    Canvas canvas, {
+    required String text,
+    required TextStyle style,
+    required Offset center,
+  }) {
+    final chars = text.runes.map(String.fromCharCode).toList(growable: false);
+    const step = 13.5;
+    final startY = center.dy - ((chars.length - 1) * step) / 2.0;
+    for (var i = 0; i < chars.length; i++) {
+      _paintCenteredText(
+        canvas,
+        text: chars[i],
+        style: style,
+        center: Offset(center.dx, startY + i * step),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CampusBusStaticTrackPainter oldDelegate) =>
+      oldDelegate.geometry.orientation != geometry.orientation ||
+      oldDelegate.geometry.size != geometry.size ||
+      oldDelegate.filter != filter ||
+      oldDelegate.appPalette.hint != appPalette.hint ||
+      oldDelegate.mtrPalette.regularLine != mtrPalette.regularLine ||
+      oldDelegate.mtrPalette.peakLine != mtrPalette.peakLine;
+}
+
+/// 动态前景绘制器：仅绘制尾流、进站波纹、站点标记与小公交车辆，由 `repaint` 信号直接驱动。
+class _CampusBusDynamicLayerPainter extends CustomPainter {
+  const _CampusBusDynamicLayerPainter({
+    required Listenable repaint,
+    required this.geometry,
+    required this.filter,
+    required this.appPalette,
+    required this.mtrPalette,
+    required this.selectedStationId,
+    required this.reduceMotion,
+    required this.readFrame,
+    required this.readNowSec,
+  }) : super(repaint: repaint);
+
+  final _TopologyGeometry geometry;
+  final CampusBusLineFilter filter;
+  final AppPalette appPalette;
+  final CampusBusMtrPalette mtrPalette;
+  final String? selectedStationId;
+  final bool reduceMotion;
+  final ValueGetter<_TopologyFrameSnapshot> readFrame;
+  final ValueGetter<double> readNowSec;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final frame = readFrame();
+    final nowSec = readNowSec();
+    _drawTrackWakes(canvas, frame.vehicles, nowSec);
+    _drawDockRipples(canvas, frame.stationStates, nowSec);
+    _drawStations(canvas, frame.stationStates);
+    _drawVehicles(canvas, frame.vehicles);
+  }
+
+  _StationShape _stationShape(
+    CampusBusTopologyStation station,
+    double dockP,
+    bool dualDocked,
+  ) {
+    final p = math.max(0.0, dockP);
+    if (station.isInterchange) {
+      final outer = geometry.stationCenter(station);
+      final inner = geometry.peakAnchor(station);
+      final rad =
+          _kCapsuleRestRadius +
+          (_kStationDockedRadius - _kCapsuleRestRadius) * p;
+      return _StationShape(
+        isCapsule: true,
+        x1: math.min(outer.dx, inner.dx),
+        y1: math.min(outer.dy, inner.dy),
+        x2: math.max(outer.dx, inner.dx),
+        y2: math.max(outer.dy, inner.dy),
+        radius: rad,
+      );
+    }
+
+    final center = geometry.stationCenter(station);
+    final rest = station.side == CampusBusTopologySide.centerPeakBridge
+        ? _kMidCircleRestRadius
+        : _kSideCircleRestRadius;
+    final rad = rest + (_kStationDockedRadius - rest) * p;
+    final dualSpan = dualDocked
+        ? _kSingleTrackDualHalfOffset * p.clamp(0.0, 1.0)
+        : 0.0;
+    if (dualSpan > 0.2) {
+      final dualAlongX = geometry.isHorizontal
+          ? station.side != CampusBusTopologySide.centerPeakBridge
+          : station.side == CampusBusTopologySide.centerPeakBridge;
+      return _StationShape(
+        isCapsule: true,
+        x1: dualAlongX ? center.dx - dualSpan : center.dx,
+        y1: dualAlongX ? center.dy : center.dy - dualSpan,
+        x2: dualAlongX ? center.dx + dualSpan : center.dx,
+        y2: dualAlongX ? center.dy : center.dy + dualSpan,
+        radius: rad,
+      );
+    }
+    return _StationShape(
+      isCapsule: false,
+      x1: center.dx,
+      y1: center.dy,
+      x2: center.dx,
+      y2: center.dy,
+      radius: rad,
+    );
+  }
+
   /// 绘制行驶态车辆的轨内弯曲微尾流（位于轨道表面、车站标记下方，严控在 11dp 轨宽内）。
-  void _drawTrackWakes(Canvas canvas) {
+  void _drawTrackWakes(
+    Canvas canvas,
+    List<_RenderedVehicle> vehicles,
+    double nowSec,
+  ) {
     final pulse = reduceMotion ? 0.85 : (0.76 + 0.24 * math.sin(nowSec * 4.0));
     for (final item in vehicles) {
       final pts = item.wakePoints;
@@ -2759,7 +3002,11 @@ class _CampusBusTopologyPainter extends CustomPainter {
     }
   }
 
-  void _drawDockRipples(Canvas canvas) {
+  void _drawDockRipples(
+    Canvas canvas,
+    Map<String, _StationVisualState> stationStates,
+    double nowSec,
+  ) {
     if (reduceMotion) return;
     for (final s in campusBusTopologyStations) {
       final isDimmed =
@@ -2814,7 +3061,10 @@ class _CampusBusTopologyPainter extends CustomPainter {
     );
   }
 
-  void _drawStations(Canvas canvas) {
+  void _drawStations(
+    Canvas canvas,
+    Map<String, _StationVisualState> stationStates,
+  ) {
     final isDark = appPalette.isDark;
     for (final s in campusBusTopologyStations) {
       final isDimmed =
@@ -2888,7 +3138,7 @@ class _CampusBusTopologyPainter extends CustomPainter {
     }
   }
 
-  void _drawVehicles(Canvas canvas) {
+  void _drawVehicles(Canvas canvas, List<_RenderedVehicle> vehicles) {
     for (final item in vehicles) {
       _drawTopDownBus(canvas, item);
     }
@@ -3067,50 +3317,12 @@ class _CampusBusTopologyPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintCenteredText(
-    Canvas canvas, {
-    required String text,
-    required TextStyle style,
-    required Offset center,
-  }) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout();
-    painter.paint(
-      canvas,
-      Offset(center.dx - painter.width / 2, center.dy - painter.height / 2),
-    );
-  }
-
-  void _paintVerticalCaption(
-    Canvas canvas, {
-    required String text,
-    required TextStyle style,
-    required Offset center,
-  }) {
-    final chars = text.runes.map(String.fromCharCode).toList(growable: false);
-    const step = 13.5;
-    final startY = center.dy - ((chars.length - 1) * step) / 2.0;
-    for (var i = 0; i < chars.length; i++) {
-      _paintCenteredText(
-        canvas,
-        text: chars[i],
-        style: style,
-        center: Offset(center.dx, startY + i * step),
-      );
-    }
-  }
-
   @override
-  bool shouldRepaint(covariant _CampusBusTopologyPainter oldDelegate) =>
-      oldDelegate.nowSec != nowSec ||
+  bool shouldRepaint(covariant _CampusBusDynamicLayerPainter oldDelegate) =>
       oldDelegate.geometry.orientation != geometry.orientation ||
+      oldDelegate.geometry.size != geometry.size ||
       oldDelegate.filter != filter ||
       oldDelegate.selectedStationId != selectedStationId ||
-      oldDelegate.vehicles != vehicles ||
-      oldDelegate.stationStates != stationStates ||
       oldDelegate.appPalette != appPalette ||
       oldDelegate.mtrPalette != mtrPalette ||
       oldDelegate.reduceMotion != reduceMotion;
