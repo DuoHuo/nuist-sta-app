@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/app_manifest.dart';
 import 'labor_score_card.dart';
 import 'labor_score_controller.dart';
@@ -13,6 +14,7 @@ const laborScoreManifest = AppManifest(
   icon: Icons.volunteer_activism_outlined,
   entry: _entry,
   showInHomeGrid: false,
+  supportedTracks: AcademicTrack.undergraduateOnly,
   onPortalBindingChanged: _portalBindingChanged,
   studyCard: StudyCardContribution(
     builder: _studyCard,

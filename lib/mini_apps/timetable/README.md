@@ -2,7 +2,7 @@
 
 `lib/mini_apps/timetable/` 同时承载课表（`timetable`）和考试安排（`exam-schedule`）两个入口，包含教务同步、变动比对（Diff）、本地自定义与拖动调课、多课表切换、WakeUp 口令导入导出、上课与次日提醒，以及 Android 桌面小组件。
 
-校内主机名统一从 `CampusHosts.jwxt` 派生，文中不写明文域名。
+校内主机名统一从 `CampusHosts.jwxt` 派生，文中不写明文域名。远程拉取通过 `graduate_timetable_api.dart` 中的 `TimetableRemoteSource` 按 `AppAcademicTrack.instance.value` 分发：本科生走 `UndergraduateTimetableSource`（`TimetableApi`），研究生走 `GraduateTimetableSource`（当前为占位实现，抛出 `AcademicTrackNotImplementedException`，且在研究生模式下跳过冷启动与手动刷新的 PU 日历拉取）。
 
 ## 教务接口
 
@@ -36,10 +36,11 @@
 
 按顺序匹配，失败都不清本地已缓存课表：
 
-1. 超时或断网 → `network`（提示重试）
-2. HTTP 5xx → `server`（提示重试，不自动重登）
-3. 401、最终跳转 URL 含 `authserver/login` 或 200 HTML 含登录页特征 → 自动重登一次，仍失败判为 `sessionExpired`（提示重新登录）
-4. 其他异常 HTML 或 JSON `code != "0"` → `unknown`
+1. 当前教务模式接口尚未适配（`AcademicTrackNotImplementedException`）→ `unsupported`（不重试，也不置位登录过期）
+2. 超时或断网 → `network`（提示重试）
+3. HTTP 5xx → `server`（提示重试，不自动重登）
+4. 401、最终跳转 URL 含 `authserver/login` 或 200 HTML 含登录页特征 → 自动重登一次，仍失败判为 `sessionExpired`（提示重新登录）
+5. 其他异常 HTML 或 JSON `code != "0"` → `unknown`
 
 ## 同步变动比对（Diff）与去重
 

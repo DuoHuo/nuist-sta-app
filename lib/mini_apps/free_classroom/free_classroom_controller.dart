@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_identity.dart';
 import '../../core/logging/app_log.dart';
@@ -56,6 +57,9 @@ class FreeClassroomController extends ChangeNotifier {
   int _querySeq = 0;
 
   // ==================== 只读状态 ====================
+
+  /// 当前教务模式是否支持空教室查询（研究生教务不支持本科生 `jwxt` 空教室接口）。
+  bool get supportedByCurrentTrack => !AppAcademicTrack.instance.isGraduate;
 
   bool get portalBound => _portalBound;
   List<Building>? get buildings => _buildings;
@@ -128,6 +132,7 @@ class FreeClassroomController extends ChangeNotifier {
 
   /// 读本地偏好、拉教学楼列表；记得上次的楼就顺手把今天查出来。
   Future<void> ensureStarted() {
+    if (!supportedByCurrentTrack) return Future.value();
     if (_started) return _starting ?? Future.value();
     _started = true;
     return _starting = _start();
@@ -161,6 +166,7 @@ class FreeClassroomController extends ChangeNotifier {
 
   /// 重新检查门户绑定状态（从绑定页返回后调用）。
   Future<void> recheckPortal() async {
+    if (!supportedByCurrentTrack) return;
     final bound = await PortalIdentity.isBound();
     if (bound == _portalBound) return;
     _portalBound = bound;
@@ -171,7 +177,7 @@ class FreeClassroomController extends ChangeNotifier {
   }
 
   Future<void> refreshBuildings() async {
-    if (_buildingsLoading) return;
+    if (!supportedByCurrentTrack || _buildingsLoading) return;
     _buildingsLoading = true;
     _buildingsError = null;
     notifyListeners();
@@ -281,6 +287,7 @@ class FreeClassroomController extends ChangeNotifier {
 
   /// 拉当前日期 + 楼的数据；[force] 无视缓存。
   Future<void> query({bool force = false}) async {
+    if (!supportedByCurrentTrack) return;
     final building = _building;
     if (building == null) return;
     _portalBound = await PortalIdentity.isBound();

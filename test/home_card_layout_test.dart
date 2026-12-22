@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/academic_mode.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/colors.dart';
@@ -20,6 +21,7 @@ AppManifest _cardApp({
   int defaultOrder = 100,
   bool defaultVisible = true,
   bool showInHomeGrid = false,
+  Set<AcademicTrack> supportedTracks = AcademicTrack.all,
   double fullHeight = 140,
   VoidCallback? onCardTap,
 }) {
@@ -29,6 +31,7 @@ AppManifest _cardApp({
     color: const Color(0xFF0082EF),
     glyph: label.characters.first,
     showInHomeGrid: showInHomeGrid,
+    supportedTracks: supportedTracks,
     entry: (_) => const SizedBox.shrink(),
     homeCardContribution: HomeCardContribution(
       builder: (_, size) => Material(
@@ -312,6 +315,177 @@ void main() {
         HomeHalfRowSection(leftId: 'electricity'),
         HomeFullCardSection('exam-schedule'),
       ]);
+    });
+  });
+
+  group('培养层次切换：自动隐藏与按来源恢复', () {
+    final trackApps = [
+      _cardApp(
+        id: 'timetable',
+        label: '课表',
+        defaultSize: HomeCardSize.full,
+        defaultOrder: 10,
+        showInHomeGrid: true,
+      ),
+      _cardApp(
+        id: 'undergrad-card',
+        label: '本科卡片',
+        defaultSize: HomeCardSize.full,
+        defaultOrder: 20,
+        showInHomeGrid: true,
+        supportedTracks: AcademicTrack.undergraduateOnly,
+      ),
+      AppManifest(
+        id: 'free-classroom',
+        label: '空教室',
+        color: const Color(0xFF0082EF),
+        glyph: '空',
+        supportedTracks: AcademicTrack.undergraduateOnly,
+        entry: (_) => const SizedBox.shrink(),
+      ),
+      AppManifest(
+        id: 'pu',
+        label: 'PU',
+        color: const Color(0xFF0082EF),
+        glyph: 'P',
+        supportedTracks: AcademicTrack.undergraduateOnly,
+        entry: (_) => const SizedBox.shrink(),
+      ),
+    ];
+
+    test('切研究生自动隐藏本科项并落盘，切回本科生自动恢复', () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'home_card_layout_track_',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/layout.json');
+
+      final store = HomeCardLayoutStore(
+        fileProvider: () async => file,
+        initialLayout: HomeCardLayout.defaultFor(trackApps),
+      );
+      await store.applyAcademicTrack(trackApps, AcademicTrack.graduate);
+
+      expect(
+        store.value.hiddenGridIds,
+        containsAll(['undergrad-card', 'free-classroom', 'pu']),
+      );
+      expect(
+        store.value.autoHiddenGridIds,
+        containsAll(['undergrad-card', 'free-classroom', 'pu']),
+      );
+      expect(store.value.visibleGridIds, equals(['timetable']));
+      expect(
+        store.value.hiddenCards.any(
+          (e) => e.id == 'undergrad-card' && e.autoHidden,
+        ),
+        isTrue,
+      );
+
+      // 重建 Store 验证磁盘序列化保留 autoHidden 标记
+      final reloaded = HomeCardLayoutStore(fileProvider: () async => file);
+      await reloaded.load();
+      expect(
+        reloaded.value.autoHiddenGridIds,
+        containsAll(['undergrad-card', 'free-classroom', 'pu']),
+      );
+      expect(
+        reloaded.value.hiddenCards.any(
+          (e) => e.id == 'undergrad-card' && e.autoHidden,
+        ),
+        isTrue,
+      );
+
+      // 切回本科生：自动隐藏项全部恢复
+      await reloaded.applyAcademicTrack(trackApps, AcademicTrack.undergraduate);
+      expect(reloaded.value.hiddenGridIds, isEmpty);
+      expect(reloaded.value.autoHiddenGridIds, isEmpty);
+      expect(
+        reloaded.value.visibleGridIds,
+        containsAll(['timetable', 'undergrad-card', 'free-classroom', 'pu']),
+      );
+      expect(reloaded.value.visibleCardIds, contains('undergrad-card'));
+    });
+
+    test('本科生手动删除的项切研究生再切回本科生后仍保持删除', () async {
+      final store = HomeCardLayoutStore(
+        fileProvider: () async => null,
+        initialLayout: HomeCardLayout.defaultFor(trackApps),
+      );
+      // 本科生手动隐藏宫格 free-classroom 与首页卡片 undergrad-card
+      await store.setGridVisible(trackApps, 'free-classroom', false);
+      await store.hideCard(trackApps, 'undergrad-card');
+      expect(store.value.hiddenGridIds, contains('free-classroom'));
+      expect(store.value.autoHiddenGridIds, isNot(contains('free-classroom')));
+      expect(
+        store.value.hiddenCards
+            .singleWhere((e) => e.id == 'undergrad-card')
+            .autoHidden,
+        isFalse,
+      );
+
+      // 切换至研究生：pu 自动隐藏，free-classroom 和 undergrad-card 保持手动删除标记
+      await store.applyAcademicTrack(trackApps, AcademicTrack.graduate);
+      expect(store.value.hiddenGridIds, containsAll(['free-classroom', 'pu']));
+      expect(store.value.autoHiddenGridIds, contains('pu'));
+      expect(store.value.autoHiddenGridIds, isNot(contains('free-classroom')));
+      expect(
+        store.value.hiddenCards
+            .singleWhere((e) => e.id == 'undergrad-card')
+            .autoHidden,
+        isFalse,
+      );
+
+      // 切回本科生：pu 自动恢复，手动删除的 free-classroom 和 undergrad-card 不恢复
+      await store.applyAcademicTrack(trackApps, AcademicTrack.undergraduate);
+      expect(store.value.visibleGridIds, contains('pu'));
+      expect(store.value.hiddenGridIds, contains('free-classroom'));
+      expect(store.value.visibleCardIds, isNot(contains('undergrad-card')));
+      expect(
+        store.value.hiddenCards.any((e) => e.id == 'undergrad-card'),
+        isTrue,
+      );
+    });
+
+    test('研究生模式下手动加回的项可正常显示，再次手动删除后切回本科生不自动恢复', () async {
+      final store = HomeCardLayoutStore(
+        fileProvider: () async => null,
+        initialLayout: HomeCardLayout.defaultFor(trackApps),
+      );
+      await store.applyAcademicTrack(trackApps, AcademicTrack.graduate);
+      expect(store.value.autoHiddenGridIds, contains('pu'));
+
+      // 研究生模式下手动加回 pu，再手动隐藏 pu
+      await store.setGridVisible(trackApps, 'pu', true);
+      expect(store.value.visibleGridIds, contains('pu'));
+      expect(store.value.autoHiddenGridIds, isNot(contains('pu')));
+
+      await store.setGridVisible(trackApps, 'pu', false);
+      expect(store.value.hiddenGridIds, contains('pu'));
+      expect(store.value.autoHiddenGridIds, isNot(contains('pu')));
+
+      // 切回本科生：pu 已被用户手动删除，不自动恢复；未动过的 free-classroom 自动恢复
+      await store.applyAcademicTrack(trackApps, AcademicTrack.undergraduate);
+      expect(store.value.hiddenGridIds, contains('pu'));
+      expect(store.value.visibleGridIds, contains('free-classroom'));
+    });
+
+    test('defaultFor(track: graduate) 默认将本科生专属项记为自动隐藏', () {
+      final gradDefault = HomeCardLayout.defaultFor(
+        trackApps,
+        track: AcademicTrack.graduate,
+      );
+      expect(gradDefault.visibleGridIds, equals(['timetable']));
+      expect(
+        gradDefault.autoHiddenGridIds,
+        containsAll(['undergrad-card', 'free-classroom', 'pu']),
+      );
+      expect(
+        gradDefault.hiddenCards.any(
+          (e) => e.id == 'undergrad-card' && e.autoHidden,
+        ),
+        isTrue,
+      );
     });
   });
 

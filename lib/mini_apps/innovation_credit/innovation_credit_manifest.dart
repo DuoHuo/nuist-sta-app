@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/app_manifest.dart';
 import 'innovation_credit_card.dart';
 import 'innovation_credit_controller.dart';
@@ -13,6 +14,7 @@ const innovationCreditManifest = AppManifest(
   icon: Icons.lightbulb_outline,
   entry: _entry,
   showInHomeGrid: false,
+  supportedTracks: AcademicTrack.undergraduateOnly,
   onPortalBindingChanged: _portalBindingChanged,
   studyCard: StudyCardContribution(
     builder: _studyCard,

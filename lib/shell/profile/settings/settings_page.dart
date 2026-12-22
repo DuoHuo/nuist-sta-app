@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/academic_mode.dart';
+import '../../../core/app_registry.dart';
+import '../../../core/home/home_card_layout_store.dart';
 import '../../../core/layout/centered_content.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/navigation/app_page.dart';
@@ -22,20 +25,47 @@ import '../../../core/predictive_back_setting.dart';
 import '../../../core/privacy/privacy_consent.dart';
 import '../../../core/privacy/privacy_consent_dialog.dart';
 import '../../../core/theme_mode.dart';
+import '../../../mini_apps/registry.dart';
 import 'app_icon_controller.dart';
 
-/// App 级设置页：外观模式、预测性返回、应用图标，以及本地诊断日志的导出、详细模式与清理。
+/// App 级设置页：教务模式、外观模式、预测性返回、应用图标，以及本地诊断日志的导出、详细模式与清理。
 class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key, this.showAppIconEntry});
+  const SettingsPage({
+    super.key,
+    this.showAppIconEntry,
+    this.registry,
+    this.cardLayoutStore,
+    this.academicTrack,
+  });
 
   /// 应用图标入口的可见性；为空时仅在 Android 显示。
   final bool? showAppIconEntry;
+
+  /// 测试可覆盖注册表；默认使用全局注册表。
+  final AppRegistry? registry;
+
+  /// 测试可覆盖首页布局存储；默认使用全局单例。
+  final HomeCardLayoutStore? cardLayoutStore;
+
+  /// 测试可覆盖教务模式状态；默认使用全局单例。
+  final AppAcademicTrack? academicTrack;
 
   static const themeModeLabels = {
     ThemeMode.system: '跟随系统',
     ThemeMode.light: '浅色',
     ThemeMode.dark: '深色',
   };
+
+  Future<void> _switchAcademicTrack(AcademicTrack next) async {
+    final trackStore = academicTrack ?? AppAcademicTrack.instance;
+    if (trackStore.value == next) return;
+    final layoutStore = cardLayoutStore ?? HomeCardLayoutStore.instance;
+    final all = registry ?? appRegistry;
+    await Future.wait([
+      trackStore.set(next),
+      layoutStore.applyAcademicTrack(all.apps, next),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -72,7 +102,31 @@ class SettingsPage extends StatelessWidget {
             16 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            const _SectionTitle('外观', first: true),
+            const _SectionTitle('教务模式', first: true),
+            _SettingsCard(
+              children: [
+                ValueListenableBuilder<AcademicTrack>(
+                  valueListenable: academicTrack ?? AppAcademicTrack.instance,
+                  builder: (context, current, _) =>
+                      MiuixOverlayDropdownPreference(
+                        key: const Key('settings_academic_track'),
+                        title: '学生类型',
+                        insideMargin: _settingsRowMargin,
+                        items: [
+                          for (final track in AcademicTrack.values) track.label,
+                        ],
+                        selectedIndex: current.index,
+                        onSelectedIndexChange: (index) => unawaited(
+                          _switchAcademicTrack(AcademicTrack.values[index]),
+                        ),
+                      ),
+                ),
+              ],
+            ),
+            const _SectionNote(
+              '切换为研究生模式会自动隐藏不适用的功能入口（首页隐藏项仍可在整理首页中手动添加），切回本科生时自动恢复；切换不会清除本地缓存。',
+            ),
+            const _SectionTitle('外观'),
             _SettingsCard(
               children: [
                 ValueListenableBuilder<ThemeMode>(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/app_manifest.dart';
 import 'free_classroom_page.dart';
 import 'free_classroom_widgets.dart';
@@ -11,6 +12,7 @@ const freeClassroomManifest = AppManifest(
   color: kClassroomColor,
   icon: Icons.meeting_room_outlined,
   entry: _entry,
+  supportedTracks: AcademicTrack.undergraduateOnly,
 );
 
 Widget _entry(BuildContext context) => const FreeClassroomPage();

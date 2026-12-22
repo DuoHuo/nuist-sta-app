@@ -1,3 +1,4 @@
+import 'academic_mode.dart';
 import 'app_manifest.dart';
 import 'logging/app_log.dart';
 
@@ -48,16 +49,28 @@ class AppRegistry {
   /// 提供学习卡片的模块，按卡片顺序、模块 id 排列。
   final List<AppManifest> studyApps;
 
+  /// 按指定培养层次过滤后的学习页模块列表，保持原有卡片顺序。
+  List<AppManifest> studyAppsFor(AcademicTrack track) => List.unmodifiable([
+    for (final app in studyApps)
+      if (app.supportsTrack(track)) app,
+  ]);
+
   /// 有全屏入口的模块索引；仅卡片模块不占用 `/apps/:appId` 入口。
   final Map<String, AppManifest> byId;
 
   /// 通知所有模块本机门户绑定已变化，等待处理完成后返回是否全部无异常。
   ///
   /// 显式绑定回调优先；未提供时复用已有卡片的刷新，同一模块共用的回调只调用
-  /// 一次。各回调并发启动，单项同步或异步异常不会阻断其他模块的处理。
-  Future<bool> notifyPortalBindingChanged({required bool bound}) async {
+  /// 一次。绑定成功时跳过当前培养层次不支持的模块，避免向不可用系统发请求；
+  /// 解绑时仍全量通知以便清理状态。各回调并发启动，单项异常不会阻断其他模块。
+  Future<bool> notifyPortalBindingChanged({
+    required bool bound,
+    AcademicTrack? track,
+  }) async {
+    final activeTrack = track ?? AppAcademicTrack.instance.value;
     final pending = <Future<bool>>[];
     for (final app in apps) {
+      if (bound && !app.supportsTrack(activeTrack)) continue;
       final handler = app.onPortalBindingChanged;
       final homeCard = app.effectiveHomeCard;
       final callbacks = handler != null

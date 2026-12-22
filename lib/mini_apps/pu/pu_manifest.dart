@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/app_manifest.dart';
 import 'pu_card.dart';
 import 'pu_controller.dart';
@@ -12,6 +13,7 @@ final puManifest = AppManifest(
   color: const Color(0xFFC2642A),
   icon: Icons.school_outlined,
   entry: (_) => const PuPage(),
+  supportedTracks: AcademicTrack.undergraduateOnly,
   entryNotice: EntryNotice(
     title: 'PU 登录',
     message: '首次使用需登录 PU，账号为学号。',

@@ -7,10 +7,12 @@ import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/auth/portal_identity.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/weather/weather_controller.dart';
+import 'graduate_timetable_api.dart';
 import 'timetable_api.dart';
 import 'timetable_change_format.dart';
 import 'timetable_colors.dart';
@@ -1677,7 +1679,10 @@ class TimetableController extends ChangeNotifier {
   static Future<TimetableSnapshot> _defaultFetch(
     String term, {
     TimetableSettings? baseSettings,
-  }) => TimetableApi.fetchTermSnapshot(term, baseSettings: baseSettings);
+  }) => TimetableRemoteSource.current.fetchTermSnapshot(
+    term,
+    baseSettings: baseSettings,
+  );
 
   /// 测试用：替换教务考试拉取（第 11 条）。课表拉取成功后才调用；抛错 = 拉取失败
   /// （已有考试保留）；返回 null = 本次不拉（已有考试保留）。
@@ -1689,7 +1694,7 @@ class TimetableController extends ChangeNotifier {
   /// [fetchExams] 时不发真实网络请求。
   static Future<List<ScheduleEvent>?> _defaultFetchExams(String term) async {
     if (!identical(fetchSnapshot, _defaultFetch)) return null;
-    return TimetableApi.fetchExams(term);
+    return TimetableRemoteSource.current.fetchExams(term);
   }
 
   /// 测试用：替换含展示元信息的教务考试拉取；设置后优先于 [fetchExams]。
@@ -1705,7 +1710,7 @@ class TimetableController extends ChangeNotifier {
     String term,
   ) async {
     if (!identical(fetchSnapshot, _defaultFetch)) return null;
-    return TimetableApi.fetchUnscheduledExams(term);
+    return TimetableRemoteSource.current.fetchUnscheduledExams(term);
   }
 
   static Future<ExamFetchResult?> _fetchExamResult(String term) async {
@@ -1717,7 +1722,7 @@ class TimetableController extends ChangeNotifier {
       return ExamFetchResult(exams: list);
     }
     if (!identical(fetchSnapshot, _defaultFetch)) return null;
-    return TimetableApi.fetchExamsWithMeta(term);
+    return TimetableRemoteSource.current.fetchExamsWithMeta(term);
   }
 
   /// 测试用：替换教务可选学期列表查询。
@@ -1727,7 +1732,7 @@ class TimetableController extends ChangeNotifier {
 
   static Future<List<JwxtTermOption>> _defaultFetchAvailableTerms() async {
     if (!identical(fetchSnapshot, _defaultFetch)) return const [];
-    return TimetableApi.fetchAvailableTerms();
+    return TimetableRemoteSource.current.fetchAvailableTerms();
   }
 
   /// 测试用：替换往年教务课表拉取。
@@ -1741,7 +1746,7 @@ class TimetableController extends ChangeNotifier {
   static Future<TimetableSnapshot> _defaultFetchHistoricalSnapshot(
     String term, {
     TimetableSettings? baseSettings,
-  }) => TimetableApi.fetchHistoricalTermSnapshot(
+  }) => TimetableRemoteSource.current.fetchHistoricalTermSnapshot(
     term,
     baseSettings: baseSettings,
   );
@@ -2903,7 +2908,9 @@ class TimetableController extends ChangeNotifier {
         failure: _syncFailure,
         offline: TimetableSyncCoordinator.isOffline(e),
       );
-      _statusMessage = '同步失败：$e';
+      _statusMessage = e is AcademicTrackNotImplementedException
+          ? e.message
+          : '同步失败：$e';
       _syncStatus = TimetableSyncStatus.failure;
       if (_syncFailure == TimetableSyncFailure.sessionExpired) {
         await host._setPortalSessionExpired(true);
@@ -3297,9 +3304,14 @@ class TimetableController extends ChangeNotifier {
         failure: _syncFailure,
         offline: _lastFailureOffline,
       );
-      _statusMessage = '同步失败：$e';
+      final errorText = e is AcademicTrackNotImplementedException
+          ? e.message
+          : '$e';
+      _statusMessage = e is AcademicTrackNotImplementedException
+          ? e.message
+          : '同步失败：$e';
       _syncStatus = TimetableSyncStatus.failure;
-      _snapshot = _snapshot.copyWith(lastError: '$e');
+      _snapshot = _snapshot.copyWith(lastError: errorText);
       if (_syncFailure == TimetableSyncFailure.sessionExpired) {
         await host._setPortalSessionExpired(true);
       }
@@ -7174,7 +7186,9 @@ class TimetableController extends ChangeNotifier {
   /// App 冷启动：距上次成功 ≥90 分钟（或从未成功，即首次安装）才同步。
   Future<bool> onAppStart() {
     final fetch = fetchPuCalendarEntries;
-    if (_isPrimaryHost && fetch != null) {
+    if (_isPrimaryHost &&
+        fetch != null &&
+        !AppAcademicTrack.instance.isGraduate) {
       unawaited(
         SilentRefresh.run(
           'pu.timetable',
@@ -7310,7 +7324,11 @@ class TimetableController extends ChangeNotifier {
 
   Future<RefreshStatus> _refreshPu() async {
     final fetch = fetchPuCalendarEntries;
-    if (!_isPrimaryHost || fetch == null) return RefreshStatus.skipped;
+    if (!_isPrimaryHost ||
+        fetch == null ||
+        AppAcademicTrack.instance.isGraduate) {
+      return RefreshStatus.skipped;
+    }
     var status = RefreshStatus.failure;
     await SilentRefresh.run(
       'pu.timetable',

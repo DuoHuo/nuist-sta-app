@@ -42,7 +42,7 @@ JSON 的前五个字段与 Python 参考实现的 `passkey.local.json` 一致，
 | `clientFor(service, {force})` | 确保登录后返回带会话 Cookie 的客户端 |
 | `syncToWebView(urls)` | 把会话 Cookie 灌进 WebView（H5 小程序用） |
 | `clear({includeWebView})` | 清空会话（不清进行中的 `_pending`） |
-| `verifyCredential({service, onStage})` | 先清缓存再强制重登，用于「测试登录」检验凭据是否被吊销 |
+| `verifyCredential({service, onStage})` | 先清缓存再强制重登，用于「测试登录」检验凭据是否被吊销；未传 `service` 时本科生默认走 `jwxt`，研究生默认走 `iportal` |
 | `credentialError` | `ValueNotifier<PortalCredentialError?>`，UI 监听它显示「已失效」 |
 | `debugCookieNames(url)` | 仅调试用，只返回 Cookie 名和域，不返回值 |
 
@@ -75,6 +75,8 @@ JSON 的前五个字段与 Python 参考实现的 `passkey.local.json` 一致，
 `PortalServices` 定义了 6 个服务常量：教务 `jwxt`、一卡通 `icard`、信息门户 `iportal`、双创平台 `cxcyjy`、劳动教育 `labor`、图书馆 `library`。
 
 CAS 按字符串精确匹配 `service`，差一个字符就会登录后跳回 `/authserver/login`：主机名统一从 `CampusHosts` 派生，路径、大小写和尾斜杠保持服务端原样（注意 `CampusHosts.labor` 需保持首字母大写 `Labor.<根域>`）；URL 编码复刻 Python 的 `quote(service, safe=':/')`。
+
+`JwxtAppSpec` 仅适用于本科生教务系统（`jwxt`）；研究生教务系统待明确正式域名与会话协议后，在 `CampusHosts` 与 `service_auth_spec.dart` 中另行定义独立主机常量与 `ServiceAuthSpec` 子类，不与 `JwxtAppSpec` 混用。
 
 ## 安全边界
 

@@ -22,6 +22,7 @@ lib/
 │   ├── refresh/             # 刷新执行、网络重试、结果汇总与界面提示
 │   ├── schedule/            # WeeklyClasses：跨小程序「本周课程」接口（课表提供，地图读取）
 │   ├── ui/                  # miuix_dialog.dart（Miuix 弹窗）、app_bottom_sheet.dart（统一底部弹层）
+│   ├── academic_mode.dart   # AcademicTrack（本科生/研究生）、AppAcademicTrack 持久化与未适配占位异常
 │   ├── app_manifest.dart    # AppManifest 与 StudyCardContribution 定义
 │   ├── app_registry.dart    # 注册校验、宫格/学习卡片/入口索引
 │   ├── app_directories.dart # 应用文档/支持/缓存目录封装
@@ -103,6 +104,7 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 | `showAppBar` | `bool` | 否 | 仅对 H5 有效，是否显示顶栏，默认 `true` |
 | `backNavigatesWebHistory` | `bool` | 否 | 仅对 H5 有效，系统返回是否先回退网页历史，默认 `true` |
 | `showInHomeGrid` | `bool` | 否 | 是否显示在首页宫格，普通构造默认 `true` |
+| `supportedTracks` | `Set<AcademicTrack>` | 否 | 适用的培养层次，默认 `AcademicTrack.all`（仅本科生适用填 `AcademicTrack.undergraduateOnly`） |
 | `homeCard` | `WidgetBuilder?` | 否 | 首页宫格上方的常驻卡片 |
 | `onHomeRefresh` | `Future<void> Function()?` | 否 | 首页下拉刷新回调 |
 | `studyCard` | `StudyCardContribution?` | `cardOnly` 必填 | 学习页卡片（含 `builder`、升序 `order`、语义分组 `group`、可选 `onRefresh`） |
@@ -113,6 +115,13 @@ Android 预测性返回由 `AndroidManifest.xml`（`enableOnBackInvokedCallback=
 一个小程序可以接入四个 UI 位置：首页宫格图标、首页常驻卡片、学习页常驻卡片和 `/apps/<id>` 全屏详情页，都只需要改自己的 manifest 和 `registry.dart`，不用动壳。首页和学习页的卡片外层包了 `DeferredWhileHidden`：前台可见时直接构建，不可见时（如后台预加载的学习页、从小组件直达课表时压在底下的首页）延后分批构建，避免和首帧抢主线程。
 
 首页布局由 `HomeCardLayoutStore`（Schema v3，向下兼容 v1/v2 存档迁移）按显式区块列表（校园天气区块、全宽卡片区块、半宽双槽行区块、小程序宫格区块）保存；默认顺序自上而下为校园天气、信息公告、电费与考试安排半宽并排、今日课表及小程序宫格。卡片支持全宽（100%）和半宽（50%）两档，50% 卡片按所在行宽度严格锁定 1:1 比例；单张半宽卡片可自由放在该行左侧或右侧，另一侧在非编辑态保持留白，在编辑态显示圆角虚线占位框（存在可放入的隐藏卡片时居中显示虚线圆加号，点击从底部弹层选择后直接放入该空位）。通过底部添加入口或右下角 `+` 恢复隐藏的卡片或天气区块时，会优先放回其默认位置（若默认半宽搭档旁边恰好空缺，则自动重新配对）。首页宫格的小程序顺序、隐藏状态以及宫格整体相对卡片区块的位置也随布局一并保存。长按卡片、天气、宫格或点击底部「整理首页」进入原地编辑（保持当前滚动位置不回顶）：卡片和宫格图标以多频微幅抖动并暂停常规点击，右上角提供边缘悬浮、跟随卡片同步摇晃的圆形操作钮（贴合 12dp 圆角弧线微幅外悬，删除钮位于右上角、放大/缩小钮位于其左侧上边缘；天气卡片仅支持上下拖动与移除，不提供伸缩按钮；宫格容器仅在左上角叠加拖动图标，不改变内部边距、不提供缩放/删除按钮，内部单个小程序右上角采用同样边缘比例与风格的删除角标并支持独立拖拽排序）。拖拽预览基于起拖快照实时避让并附带 FLIP 补间与松手飞回；若后续离开目标或拖回原位解除避让，被避让的卡片会平滑退回原位。编辑态顶栏右侧提供「恢复默认」，存在隐藏卡片/天气/小程序时页面底部显示整行虚线添加占位框，右下角提供「添加」与「保存并应用」双圆形浮钮。所有修改先留在内存草稿预览，点击「保存并应用」才落盘生效；存在未保存更改时退出或触发系统返回由 `PopScope` 拦截并经 `showMiuixConfirmDialog` 二次确认。
+
+### 教务模式与研究生适配框架
+
+`lib/core/academic_mode.dart` 的 `AppAcademicTrack` 维护当前培养层次（`AcademicTrack.undergraduate` / `AcademicTrack.graduate`，持久化于应用支持目录 `settings/academic_track`），默认本科生，仅通过「我的 → 设置 → 教务模式」手动切换（不做学号或门户资料自动切换，切换也不清理任何本地缓存）：
+
+- **自动隐藏与按来源恢复**：`free-classroom`、`pu`、`physical-test`、`innovation-credit`、`labor-score` 声明为 `AcademicTrack.undergraduateOnly`。切换至研究生时，`HomeCardLayoutStore.applyAcademicTrack` 将当前可见的本科专属首页宫格与卡片收入已有隐藏列表，并额外记录自动隐藏标记（`autoHiddenGridIds` / `HiddenHomeCard.autoHidden`），用户在「整理首页」中仍可手动重新添加；若某项在本科生阶段已被手动删除，或研究生模式下手动加回后再次手动删除，则不带自动隐藏标记。切回本科生时仅自动恢复带自动隐藏标记的项，手动删除的项保持隐藏。学习页通过 `AppRegistry.studyAppsFor(track)` 动态过滤渲染和下拉刷新，`notifyPortalBindingChanged` 在绑定刷新时同样跳过当前模式不支持的小程序（解绑时仍通知全部模块）。
+- **`jwxt` 模块研究生分支预留**：研究生账号无法访问本科生 `jwxt` 接口。课表与考试（`TimetableRemoteSource` / `GraduateTimetableSource`）、成绩（`ScoreRemoteSource` / `GraduateScoreSource`，同时在研究生模式下隐藏「体测成绩」选项）按 `AppAcademicTrack.instance.value` 走独立数据源分发，未接入正式研究生接口前抛出 `AcademicTrackNotImplementedException`（不触发网络重试，也不误判为门户凭据失效）；课表在研究生模式下同时跳过 PU 日历拉取。空教室（`FreeClassroomController` / `FreeClassroomPage`）在研究生模式下直接阻断查询并展示不支持引导页。`PortalSession.verifyCredential` 在研究生模式下默认改走 `PortalServices.iportal`。
 
 ## 刷新与结果提示
 

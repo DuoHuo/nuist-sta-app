@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/auth/portal_exceptions.dart';
 import '../../core/refresh/silent_refresh.dart';
 import 'timetable_api.dart';
@@ -12,10 +13,20 @@ import 'timetable_api.dart';
 enum TimetableSyncStatus { idle, syncing, success, failure }
 
 /// 最近一次同步失败原因。
-enum TimetableSyncFailure { none, network, server, sessionExpired, unknown }
+enum TimetableSyncFailure {
+  none,
+  network,
+  server,
+  sessionExpired,
+  unsupported,
+  unknown,
+}
 
 /// 将同步异常归类为 [TimetableSyncFailure]。
 TimetableSyncFailure classifySyncError(Object e) {
+  if (e is AcademicTrackNotImplementedException) {
+    return TimetableSyncFailure.unsupported;
+  }
   if (e is JwxtSessionExpiredError) return TimetableSyncFailure.sessionExpired;
   if (e is PortalNetworkError) return TimetableSyncFailure.network;
   if (e is PortalCredentialError) return TimetableSyncFailure.sessionExpired;

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/app_info.dart';
 import '../../core/app_manifest.dart';
 import '../../core/app_registry.dart';
@@ -120,13 +121,17 @@ class _HomePageState extends State<HomePage>
   /// 天气与首页卡片并行刷新，所有来源结束后再反馈一次。
   Future<RefreshBatch> _refreshAll() {
     final apps = _registry.apps;
+    final layout = _resolvedSavedLayout();
+    final hiddenCardIds = {for (final entry in layout.hiddenCards) entry.id};
+    final track = AppAcademicTrack.instance.value;
     return SilentRefresh.runAll(
       'shell.home',
       {
         'weather': () =>
             (widget.weather ?? WeatherController.instance).refresh(force: true),
         for (final app in apps)
-          app.id: ?(app.effectiveHomeCard?.onRefresh ?? app.onHomeRefresh),
+          if (app.supportsTrack(track) && !hiddenCardIds.contains(app.id))
+            app.id: ?(app.effectiveHomeCard?.onRefresh ?? app.onHomeRefresh),
       },
       labels: {'weather': '天气', for (final app in apps) app.id: app.label},
     );
@@ -906,14 +911,21 @@ class _HomePageState extends State<HomePage>
                 actions: [
                   if (_editing && _draftStore != null)
                     ListenableBuilder(
-                      listenable: _draftStore!,
+                      listenable: Listenable.merge([
+                        _draftStore!,
+                        AppAcademicTrack.instance,
+                      ]),
                       builder: (context, _) {
+                        final track = AppAcademicTrack.instance.value;
                         final reconciled = _draftStore!.value.reconcile(
                           registry.apps,
                         );
                         final isDefault =
                             reconciled ==
-                            HomeCardLayout.defaultFor(registry.apps);
+                            HomeCardLayout.defaultFor(
+                              registry.apps,
+                              track: track,
+                            );
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: TextButton(
@@ -923,6 +935,7 @@ class _HomePageState extends State<HomePage>
                                 : () => _runWithFlip(
                                     () => _draftStore?.resetToDefault(
                                       registry.apps,
+                                      track: track,
                                     ),
                                   ),
                             style: TextButton.styleFrom(
@@ -964,6 +977,7 @@ class _HomePageState extends State<HomePage>
               _activeLayoutStore,
               _dragCoordinator,
               weatherController,
+              AppAcademicTrack.instance,
             ]),
             builder: (context, _) {
               final reconciled = _editing

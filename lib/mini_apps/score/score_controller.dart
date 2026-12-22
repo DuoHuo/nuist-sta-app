@@ -1,10 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/auth/portal_exceptions.dart';
 import '../../core/auth/portal_identity.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/time_format.dart';
-import 'score_api.dart';
+import 'graduate_score_api.dart';
 import 'score_models.dart';
 import 'score_store.dart';
 
@@ -16,9 +17,15 @@ class ScoreController extends ChangeNotifier {
   ScoreController._()
     : _readCache = ScoreStore.read,
       _saveCache = ScoreStore.save,
-      _fetch = ScoreApi.fetch,
-      _fetchFitness = ScoreApi.fetchFitnessScores,
+      _fetch = _defaultFetch,
+      _fetchFitness = _defaultFetchFitness,
       _bindingCheck = PortalIdentity.isBound;
+
+  static Future<ScoreReport> _defaultFetch() =>
+      ScoreRemoteSource.current.fetch();
+
+  static Future<List<FitnessScoreBatch>> _defaultFetchFitness() =>
+      ScoreRemoteSource.current.fetchFitnessScores();
 
   /// 测试使用独立实例，避免请求学校接口或修改真实缓存。
   @visibleForTesting
@@ -229,6 +236,8 @@ class ScoreController extends ChangeNotifier {
       if (succeeded) return;
     } on PortalCredentialError catch (error) {
       issue = (message: error.message, needsBinding: true);
+    } on AcademicTrackNotImplementedException catch (error) {
+      issue = (message: error.message, needsBinding: false);
     } catch (_) {
       // 查询失败的原因由 SilentRefresh 写入诊断日志。
     }
@@ -303,6 +312,9 @@ class ScoreController extends ChangeNotifier {
     } on PortalCredentialError catch (e) {
       SilentRefresh.failCurrent();
       // 凭据失效必须让用户重新绑定：这条提示不能跟着其他失败一起静默掉。
+      if (generation == _bindingGeneration) _error = e.message;
+    } on AcademicTrackNotImplementedException catch (e) {
+      SilentRefresh.failCurrent();
       if (generation == _bindingGeneration) _error = e.message;
     } catch (_) {
       SilentRefresh.failCurrent();

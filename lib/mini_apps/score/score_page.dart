@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/app_select.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/time_format.dart';
+import 'graduate_score_api.dart';
 import 'score_card.dart' show kScoreColor;
 import 'score_controller.dart';
 import 'score_models.dart';
@@ -46,7 +48,7 @@ class _ScorePageState extends State<ScorePage> {
       backgroundColor: palette.pageBg,
       appBar: AppBar(title: const Text('成绩查询')),
       body: ListenableBuilder(
-        listenable: _controller,
+        listenable: Listenable.merge([_controller, AppAcademicTrack.instance]),
         builder: (context, _) {
           final c = _controller;
           final report = c.report;
@@ -65,9 +67,11 @@ class _ScorePageState extends State<ScorePage> {
             );
           }
 
+          final supportsFitness = ScoreRemoteSource.current.supportsFitness;
           final terms = report?.terms ?? const <String>[];
           final selection = _selection;
-          final showFitness = selection == _ScoreOption.fitness;
+          final showFitness =
+              supportsFitness && selection == _ScoreOption.fitness;
           final term = selection is String && terms.contains(selection)
               ? selection
               : report?.latestTerm;
@@ -118,6 +122,7 @@ class _ScorePageState extends State<ScorePage> {
                           selected: showFitness
                               ? _ScoreOption.fitness
                               : term ?? _ScoreOption.allCourses,
+                          showFitnessOption: supportsFitness,
                           onChanged: _select,
                         ),
                       ],
@@ -258,11 +263,13 @@ class _TermPicker extends StatelessWidget {
     required this.terms,
     required this.selected,
     required this.onChanged,
+    this.showFitnessOption = true,
   });
 
   final List<String> terms;
   final Object selected;
   final ValueChanged<Object> onChanged;
+  final bool showFitnessOption;
 
   @override
   Widget build(BuildContext context) => AppSelectField<Object>(
@@ -270,7 +277,8 @@ class _TermPicker extends StatelessWidget {
     showLabel: true,
     value: selected,
     options: [
-      const AppSelectOption(value: _ScoreOption.fitness, label: '体测成绩'),
+      if (showFitnessOption)
+        const AppSelectOption(value: _ScoreOption.fitness, label: '体测成绩'),
       if (terms.isEmpty)
         const AppSelectOption(value: _ScoreOption.allCourses, label: '全部成绩'),
       for (final term in terms) AppSelectOption(value: term, label: term),

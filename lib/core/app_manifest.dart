@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'academic_mode.dart';
+
 /// 一个「小程序」在注册表里的描述。
 ///
 /// 壳按注册信息展示宫格与卡片；有入口的模块统一走 `/apps/[id]`。
@@ -34,6 +36,7 @@ class AppManifest {
     this.showInHomeGrid = true,
     this.studyCard,
     this.onPortalBindingChanged,
+    this.supportedTracks = AcademicTrack.all,
   }) : assert(
          (entry == null) != (url == null),
          '$id 必须且只能提供 entry（原生）或 url（H5）之一',
@@ -65,6 +68,7 @@ class AppManifest {
     required this.label,
     required StudyCardContribution this.studyCard,
     this.onPortalBindingChanged,
+    this.supportedTracks = AcademicTrack.all,
   }) : color = null,
        glyph = null,
        icon = null,
@@ -178,6 +182,16 @@ class AppManifest {
   /// 普通会话续期不会触发。未提供时，注册表会刷新已有的首页卡片与学习卡片，
   /// 由各模块重新检查绑定状态；需要清理缓存等特殊处理时提供此回调。
   final Future<void> Function(bool bound)? onPortalBindingChanged;
+
+  /// 该小程序适用的培养层次集合，默认本科生与研究生均适用。
+  ///
+  /// 切换至不在本集合中的模式时：
+  /// - 首页宫格图标或卡片会作为自动隐藏项移入现有隐藏列表，用户仍可手动添回；
+  /// - 学习页卡片会自动隐藏且不参与下拉刷新。
+  final Set<AcademicTrack> supportedTracks;
+
+  /// 该小程序是否支持指定培养层次。
+  bool supportsTrack(AcademicTrack track) => supportedTracks.contains(track);
 
   /// 是否提供首页信息卡片（兼容旧版 [homeCard] 与新版 [homeCardContribution]）。
   bool get hasHomeCard => homeCardContribution != null || homeCard != null;

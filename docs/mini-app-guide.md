@@ -47,7 +47,7 @@ const myManifest = AppManifest(
 Widget _myEntry(BuildContext context) => const MyPage();
 ```
 
-图标优先级从高到低为 `iconWidget`、`glyph`、`icon`。如果需要监听门户绑定或解绑事件，可以传入 `onPortalBindingChanged`。
+图标优先级从高到低为 `iconWidget`、`glyph`、`icon`。如果需要监听门户绑定或解绑事件，可以传入 `onPortalBindingChanged`；如果模块仅面向本科生（切换至研究生模式时需在首页自动隐藏、学习页过滤并跳过绑定刷新），可设置 `supportedTracks: AcademicTrack.undergraduateOnly`。
 
 3. 在 `lib/mini_apps/registry.dart` 登记：
 
@@ -156,6 +156,7 @@ final response = await PortalSession.instance.request(
 - `request()` 的回调在会话失效重登后可能执行两次，不要在里面放有副作用的逻辑。
 - H5 小程序打开 `requiresPortal: true` 后，承载页会先把会话 Cookie 灌进 WebView 再加载页面。
 - 业务层按 `PortalNetworkError`、`PortalCredentialError`、`PortalLoginError` 区分错误，避免将网络故障误报为凭据失效。
+- 依赖本科生 `jwxt` 的模块需按 `AppAcademicTrack.instance.value` 拆分本科生 / 研究生数据源（参考 `graduate_timetable_api.dart`、`graduate_score_api.dart`），未适配的研究生接口抛出 `AcademicTrackNotImplementedException`，避免直接用研究生账号打到 `jwxt`。
 
 ## 提交前自查
 

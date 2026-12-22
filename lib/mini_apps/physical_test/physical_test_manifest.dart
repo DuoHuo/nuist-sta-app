@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/app_manifest.dart';
 import '../../core/config/campus_config.dart';
 
@@ -17,6 +18,7 @@ final physicalTestManifest = AppManifest(
   icon: Icons.fitness_center,
   url: 'http://${CampusHosts.physicalTest}',
   useCampusVpn: true,
+  supportedTracks: AcademicTrack.undergraduateOnly,
   entryNotice: const EntryNotice(
     title: '体测成绩查询说明',
     message:

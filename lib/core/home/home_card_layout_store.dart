@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../academic_mode.dart';
 import '../app_directories.dart';
 import '../app_manifest.dart';
 import '../logging/app_log.dart';
@@ -162,23 +163,33 @@ final class HomeGridSection extends HomeSection {
   int get hashCode => 'grid'.hashCode;
 }
 
-/// 已隐藏首页卡片的记录，保留隐藏前的尺寸偏好以便恢复。
+/// 已隐藏首页卡片的记录，保留隐藏前的尺寸偏好及隐藏来源以便恢复。
 @immutable
 class HiddenHomeCard {
   const HiddenHomeCard({
     required this.id,
     this.preferredSize = HomeCardSize.full,
+    this.autoHidden = false,
   });
 
   final String id;
   final HomeCardSize preferredSize;
 
-  HiddenHomeCard copyWith({HomeCardSize? preferredSize}) => HiddenHomeCard(
-    id: id,
-    preferredSize: preferredSize ?? this.preferredSize,
-  );
+  /// 是否由培养层次切换自动隐藏（`false` 表示用户手动删除，切回本科生时不自动恢复）。
+  final bool autoHidden;
 
-  Map<String, Object?> toJson() => {'id': id, 'size': preferredSize.name};
+  HiddenHomeCard copyWith({HomeCardSize? preferredSize, bool? autoHidden}) =>
+      HiddenHomeCard(
+        id: id,
+        preferredSize: preferredSize ?? this.preferredSize,
+        autoHidden: autoHidden ?? this.autoHidden,
+      );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'size': preferredSize.name,
+    if (autoHidden) 'autoHidden': true,
+  };
 
   static HiddenHomeCard? tryFromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -189,7 +200,11 @@ class HiddenHomeCard {
       (s) => s.name == sizeName,
       orElse: () => HomeCardSize.full,
     );
-    return HiddenHomeCard(id: id, preferredSize: size);
+    return HiddenHomeCard(
+      id: id,
+      preferredSize: size,
+      autoHidden: raw['autoHidden'] == true,
+    );
   }
 
   @override
@@ -197,10 +212,11 @@ class HiddenHomeCard {
       identical(this, other) ||
       other is HiddenHomeCard &&
           other.id == id &&
-          other.preferredSize == preferredSize;
+          other.preferredSize == preferredSize &&
+          other.autoHidden == autoHidden;
 
   @override
-  int get hashCode => Object.hash(id, preferredSize);
+  int get hashCode => Object.hash(id, preferredSize, autoHidden);
 }
 
 /// 首页整体布局配置（Schema v3，向下兼容 v1/v2 JSON 读取）。
@@ -212,6 +228,7 @@ class HomeCardLayout {
     this.weatherHidden = false,
     this.gridOrder = const [],
     this.hiddenGridIds = const {},
+    this.autoHiddenGridIds = const {},
   });
 
   static const int currentVersion = 3;
@@ -231,16 +248,26 @@ class HomeCardLayout {
   /// 已从首页宫格隐藏的小程序 id。
   final Set<String> hiddenGridIds;
 
+  /// 由培养层次切换自动隐藏的宫格小程序 id（始终为 [hiddenGridIds] 的子集）。
+  ///
+  /// 切回支持该小程序的模式时仅自动恢复本集合内的项；用户手动删除的项不在此集合中，
+  /// 切换模式时保持隐藏。
+  final Set<String> autoHiddenGridIds;
+
   /// 天气卡片当前是否在首页可见。
   bool get hasWeatherSection => sections.any((s) => s is HomeWeatherSection);
 
-  /// 根据注册表生成默认布局：
+  /// 根据注册表与当前培养层次生成默认布局：
   /// - 顶部为校园天气卡片；
   /// - 首页卡片按 [HomeCardContribution.defaultOrder] 升序排列（同权重保注册序）；
   /// - 相邻默认 `compact` 卡片成对并排，孤立 `compact` 居左留右空槽；
-  /// - 默认隐藏卡片放入 [hiddenCards]；
+  /// - 默认隐藏或当前模式不支持的卡片放入 [hiddenCards]（后者标记 `autoHidden: true`）；
+  /// - 当前模式不支持的宫格小程序同时记入 [hiddenGridIds] 与 [autoHiddenGridIds]；
   /// - 小程序宫格区块位于最下方。
-  factory HomeCardLayout.defaultFor(Iterable<AppManifest> apps) {
+  factory HomeCardLayout.defaultFor(
+    Iterable<AppManifest> apps, {
+    AcademicTrack track = AcademicTrack.undergraduate,
+  }) {
     final entries = <(int index, AppManifest app, HomeCardContribution card)>[];
     var index = 0;
     for (final app in apps) {
@@ -259,10 +286,14 @@ class HomeCardLayout {
     final hidden = <HiddenHomeCard>[];
     for (final (_, app, card) in entries) {
       final resolved = card.resolveSize(card.defaultSize);
-      if (card.defaultVisible) {
-        visibleCards.add((app.id, resolved));
-      } else {
+      if (!card.defaultVisible) {
         hidden.add(HiddenHomeCard(id: app.id, preferredSize: resolved));
+      } else if (!app.supportsTrack(track)) {
+        hidden.add(
+          HiddenHomeCard(id: app.id, preferredSize: resolved, autoHidden: true),
+        );
+      } else {
+        visibleCards.add((app.id, resolved));
       }
     }
 
@@ -272,6 +303,11 @@ class HomeCardLayout {
       const HomeGridSection(),
     ];
 
+    final autoHiddenGrid = <String>{
+      for (final app in apps)
+        if (app.showInHomeGrid && !app.supportsTrack(track)) app.id,
+    };
+
     return HomeCardLayout(
       sections: List.unmodifiable(sections),
       hiddenCards: List.unmodifiable(hidden),
@@ -280,7 +316,8 @@ class HomeCardLayout {
         for (final app in apps)
           if (app.showInHomeGrid) app.id,
       ]),
-      hiddenGridIds: const {},
+      hiddenGridIds: Set.unmodifiable(autoHiddenGrid),
+      autoHiddenGridIds: Set.unmodifiable(autoHiddenGrid),
     );
   }
 
@@ -422,14 +459,94 @@ class HomeCardLayout {
         if (gridSeen.add(id)) id,
     ];
 
+    final reconciledHiddenGrid = Set<String>.unmodifiable(
+      hiddenGridIds.intersection(availableGridSet),
+    );
+    final reconciledAutoHiddenGrid = Set<String>.unmodifiable(
+      autoHiddenGridIds.intersection(reconciledHiddenGrid),
+    );
+
     return HomeCardLayout(
       sections: List.unmodifiable(nextSections),
       hiddenCards: List.unmodifiable(nextHidden),
       weatherHidden: nextWeatherHidden,
       gridOrder: List.unmodifiable(reconciledGridOrder),
-      hiddenGridIds: Set.unmodifiable(
-        hiddenGridIds.intersection(availableGridSet),
-      ),
+      hiddenGridIds: reconciledHiddenGrid,
+      autoHiddenGridIds: reconciledAutoHiddenGrid,
+    );
+  }
+
+  /// 纯函数：应用培养层次切换后的自动隐藏与自动恢复规则。
+  ///
+  /// - 切入不支持某模块的模式：若当前可见，则当作删除移入隐藏列表并标记为自动隐藏；
+  ///   若此前已被用户手动删除，保持手动删除标记不变。
+  /// - 切回支持某模块的模式：仅自动恢复此前标记为自动隐藏的项；用户手动删除的项不恢复。
+  HomeCardLayout applyingAcademicTrack(
+    Iterable<AppManifest> apps,
+    AcademicTrack track,
+  ) {
+    final reconciled = reconcile(apps);
+    final appById = {for (final app in apps) app.id: app};
+
+    // 1. 首页宫格小程序自动隐藏 / 自动恢复。
+    final nextHiddenGrid = {...reconciled.hiddenGridIds};
+    final nextAutoHiddenGrid = {...reconciled.autoHiddenGridIds};
+    for (final id in reconciled.gridOrder) {
+      final app = appById[id];
+      if (app == null) continue;
+      if (!app.supportsTrack(track)) {
+        if (!nextHiddenGrid.contains(id)) {
+          nextHiddenGrid.add(id);
+          nextAutoHiddenGrid.add(id);
+        }
+      } else if (nextAutoHiddenGrid.remove(id)) {
+        nextHiddenGrid.remove(id);
+      }
+    }
+
+    // 2. 首页卡片自动隐藏 / 自动恢复。
+    final nextSections = [...reconciled.sections];
+    final nextHiddenCards = [...reconciled.hiddenCards];
+
+    for (final cardId in reconciled.visibleCardIds) {
+      final app = appById[cardId];
+      if (app == null || app.supportsTrack(track)) continue;
+      final removedSize = _removeCardFromSections(nextSections, cardId);
+      if (removedSize == null) continue;
+      nextHiddenCards.removeWhere((item) => item.id == cardId);
+      nextHiddenCards.add(
+        HiddenHomeCard(
+          id: cardId,
+          preferredSize: removedSize,
+          autoHidden: true,
+        ),
+      );
+    }
+
+    final cardsToRestore = <HiddenHomeCard>[
+      for (final item in nextHiddenCards)
+        if (item.autoHidden &&
+            (appById[item.id]?.supportsTrack(track) ?? false))
+          item,
+    ];
+    for (final item in cardsToRestore) {
+      final contribution = appById[item.id]?.effectiveHomeCard;
+      if (contribution == null) continue;
+      nextHiddenCards.removeWhere((e) => e.id == item.id);
+      final resolved = contribution.resolveSize(item.preferredSize);
+      _insertCardAtDefaultPosition(
+        sections: nextSections,
+        apps: apps,
+        cardId: item.id,
+        resolvedSize: resolved,
+      );
+    }
+
+    return reconciled.copyWith(
+      sections: List.unmodifiable(nextSections),
+      hiddenCards: List.unmodifiable(nextHiddenCards),
+      hiddenGridIds: Set.unmodifiable(nextHiddenGrid),
+      autoHiddenGridIds: Set.unmodifiable(nextAutoHiddenGrid),
     );
   }
 
@@ -632,6 +749,8 @@ class HomeCardLayout {
     'weatherHidden': weatherHidden,
     'gridOrder': gridOrder,
     'hiddenGridIds': hiddenGridIds.toList(),
+    if (autoHiddenGridIds.isNotEmpty)
+      'autoHiddenGridIds': autoHiddenGridIds.toList(),
   };
 
   /// 解析 JSON 字符串；内容损坏或格式不合法时安全返回空布局，交由 [reconcile]
@@ -650,11 +769,15 @@ class HomeCardLayout {
 
     final gridOrder = decoded['gridOrder'];
     final hiddenGridIds = decoded['hiddenGridIds'];
+    final autoHiddenGridIds = decoded['autoHiddenGridIds'];
     final parsedGridOrder = gridOrder is List
         ? List<String>.unmodifiable(gridOrder.whereType<String>())
         : const <String>[];
     final parsedHiddenGrid = hiddenGridIds is List
         ? Set<String>.unmodifiable(hiddenGridIds.whereType<String>())
+        : const <String>{};
+    final parsedAutoHiddenGrid = autoHiddenGridIds is List
+        ? Set<String>.unmodifiable(autoHiddenGridIds.whereType<String>())
         : const <String>{};
     final parsedWeatherHidden = decoded['weatherHidden'] == true;
 
@@ -683,6 +806,7 @@ class HomeCardLayout {
         weatherHidden: parsedWeatherHidden,
         gridOrder: parsedGridOrder,
         hiddenGridIds: parsedHiddenGrid,
+        autoHiddenGridIds: parsedAutoHiddenGrid,
       );
     }
 
@@ -766,12 +890,14 @@ class HomeCardLayout {
     bool? weatherHidden,
     List<String>? gridOrder,
     Set<String>? hiddenGridIds,
+    Set<String>? autoHiddenGridIds,
   }) => HomeCardLayout(
     sections: sections ?? this.sections,
     hiddenCards: hiddenCards ?? this.hiddenCards,
     weatherHidden: weatherHidden ?? this.weatherHidden,
     gridOrder: gridOrder ?? this.gridOrder,
     hiddenGridIds: hiddenGridIds ?? this.hiddenGridIds,
+    autoHiddenGridIds: autoHiddenGridIds ?? this.autoHiddenGridIds,
   );
 
   @override
@@ -782,7 +908,8 @@ class HomeCardLayout {
           listEquals(other.hiddenCards, hiddenCards) &&
           other.weatherHidden == weatherHidden &&
           listEquals(other.gridOrder, gridOrder) &&
-          setEquals(other.hiddenGridIds, hiddenGridIds);
+          setEquals(other.hiddenGridIds, hiddenGridIds) &&
+          setEquals(other.autoHiddenGridIds, autoHiddenGridIds);
 
   @override
   int get hashCode => Object.hash(
@@ -791,6 +918,7 @@ class HomeCardLayout {
     weatherHidden,
     Object.hashAll(gridOrder),
     Object.hashAll(hiddenGridIds),
+    Object.hashAll(autoHiddenGridIds),
   );
 }
 
@@ -843,6 +971,113 @@ int _findCardSectionIndex(List<HomeSection> sections, String cardId) {
     if (section is HomeHalfRowSection && section.contains(cardId)) return i;
   }
   return -1;
+}
+
+HomeCardSize? _removeCardFromSections(
+  List<HomeSection> sections,
+  String cardId,
+) {
+  final index = _findCardSectionIndex(sections, cardId);
+  if (index < 0) return null;
+  final current = sections[index];
+  switch (current) {
+    case HomeFullCardSection():
+      sections.removeAt(index);
+      return HomeCardSize.full;
+    case HomeHalfRowSection():
+      final remain = current.without(cardId);
+      if (remain == null) {
+        sections.removeAt(index);
+      } else {
+        sections[index] = remain;
+      }
+      return HomeCardSize.compact;
+    case HomeWeatherSection():
+    case HomeGridSection():
+      return null;
+  }
+}
+
+void _insertCardAtDefaultPosition({
+  required List<HomeSection> sections,
+  required Iterable<AppManifest> apps,
+  required String cardId,
+  required HomeCardSize resolvedSize,
+}) {
+  final defaultLayout = HomeCardLayout.defaultFor(apps);
+  if (resolvedSize == HomeCardSize.compact) {
+    final defaultRow = defaultLayout.sections
+        .whereType<HomeHalfRowSection>()
+        .where((row) => row.contains(cardId))
+        .firstOrNull;
+    if (defaultRow != null && defaultRow.isPaired) {
+      final defaultSide = defaultRow.sideOf(cardId)!;
+      final partnerId = defaultSide == HalfSlotSide.left
+          ? defaultRow.rightId!
+          : defaultRow.leftId!;
+      final partnerIdx = _findCardSectionIndex(sections, partnerId);
+      if (partnerIdx >= 0) {
+        final partnerSection = sections[partnerIdx];
+        if (partnerSection is HomeHalfRowSection &&
+            partnerSection.hasEmptySlot) {
+          if (partnerSection.idAt(defaultSide) == null) {
+            sections[partnerIdx] = partnerSection.withSlot(
+              defaultSide,
+              cardId,
+            )!;
+          } else {
+            sections[partnerIdx] = defaultSide == HalfSlotSide.left
+                ? HomeHalfRowSection(leftId: cardId, rightId: partnerId)
+                : HomeHalfRowSection(leftId: partnerId, rightId: cardId);
+          }
+          return;
+        }
+      }
+    }
+  }
+
+  final defaultCardRank = <String, int>{};
+  var rank = 1;
+  for (final s in defaultLayout.sections) {
+    switch (s) {
+      case HomeFullCardSection(:final appId):
+        defaultCardRank[appId] = rank++;
+      case HomeHalfRowSection(:final leftId, :final rightId):
+        if (leftId != null) defaultCardRank[leftId] = rank++;
+        if (rightId != null) defaultCardRank[rightId] = rank++;
+      case HomeWeatherSection():
+      case HomeGridSection():
+        break;
+    }
+  }
+  for (final h in defaultLayout.hiddenCards) {
+    defaultCardRank.putIfAbsent(h.id, () => rank++);
+  }
+  final gridRank = rank + 1;
+  final targetRank = defaultCardRank[cardId] ?? rank;
+
+  int sectionRank(HomeSection s) => switch (s) {
+    HomeWeatherSection() => 0,
+    HomeFullCardSection(:final appId) => defaultCardRank[appId] ?? rank,
+    HomeHalfRowSection(:final leftId, :final rightId) => () {
+      final l = leftId == null ? gridRank : (defaultCardRank[leftId] ?? rank);
+      final r = rightId == null ? gridRank : (defaultCardRank[rightId] ?? rank);
+      return l < r ? l : r;
+    }(),
+    HomeGridSection() => gridRank,
+  };
+
+  var insertAt = sections.length;
+  for (var i = 0; i < sections.length; i++) {
+    if (sectionRank(sections[i]) > targetRank) {
+      insertAt = i;
+      break;
+    }
+  }
+  final newSection = resolvedSize == HomeCardSize.compact
+      ? HomeHalfRowSection(leftId: cardId)
+      : HomeFullCardSection(cardId);
+  sections.insert(insertAt, newSection);
 }
 
 /// 首页布局持久化仓库：落盘到 `settings/home_card_layout.json`。
@@ -1149,90 +1384,12 @@ class HomeCardLayoutStore extends ValueNotifier<HomeCardLayout> {
     }
 
     // 回到默认位置：根据默认布局计算卡片相对顺序及默认半宽搭档。
-    final defaultLayout = HomeCardLayout.defaultFor(apps);
-    if (resolved == HomeCardSize.compact) {
-      final defaultRow = defaultLayout.sections
-          .whereType<HomeHalfRowSection>()
-          .where((row) => row.contains(cardId))
-          .firstOrNull;
-      if (defaultRow != null && defaultRow.isPaired) {
-        final defaultSide = defaultRow.sideOf(cardId)!;
-        final partnerId = defaultSide == HalfSlotSide.left
-            ? defaultRow.rightId!
-            : defaultRow.leftId!;
-        final partnerIdx = _findCardSectionIndex(sections, partnerId);
-        if (partnerIdx >= 0) {
-          final partnerSection = sections[partnerIdx];
-          if (partnerSection is HomeHalfRowSection &&
-              partnerSection.hasEmptySlot) {
-            if (partnerSection.idAt(defaultSide) == null) {
-              sections[partnerIdx] = partnerSection.withSlot(
-                defaultSide,
-                cardId,
-              )!;
-            } else {
-              // 搭档恰好占着己方默认侧，按默认左右顺序排回一对。
-              sections[partnerIdx] = defaultSide == HalfSlotSide.left
-                  ? HomeHalfRowSection(leftId: cardId, rightId: partnerId)
-                  : HomeHalfRowSection(leftId: partnerId, rightId: cardId);
-            }
-            await save(
-              reconciled.copyWith(
-                sections: List.unmodifiable(sections),
-                hiddenCards: List.unmodifiable(hidden),
-              ),
-            );
-            return;
-          }
-        }
-      }
-    }
-
-    // 计算各区块的默认顺位（weather=0, 各卡片按默认顺序 1..N, grid=N+1）。
-    final defaultCardRank = <String, int>{};
-    var rank = 1;
-    for (final s in defaultLayout.sections) {
-      switch (s) {
-        case HomeFullCardSection(:final appId):
-          defaultCardRank[appId] = rank++;
-        case HomeHalfRowSection(:final leftId, :final rightId):
-          if (leftId != null) defaultCardRank[leftId] = rank++;
-          if (rightId != null) defaultCardRank[rightId] = rank++;
-        case HomeWeatherSection():
-        case HomeGridSection():
-          break;
-      }
-    }
-    for (final h in defaultLayout.hiddenCards) {
-      defaultCardRank.putIfAbsent(h.id, () => rank++);
-    }
-    final gridRank = rank + 1;
-    final targetRank = defaultCardRank[cardId] ?? rank;
-
-    int sectionRank(HomeSection s) => switch (s) {
-      HomeWeatherSection() => 0,
-      HomeFullCardSection(:final appId) => defaultCardRank[appId] ?? rank,
-      HomeHalfRowSection(:final leftId, :final rightId) => () {
-        final l = leftId == null ? gridRank : (defaultCardRank[leftId] ?? rank);
-        final r = rightId == null
-            ? gridRank
-            : (defaultCardRank[rightId] ?? rank);
-        return l < r ? l : r;
-      }(),
-      HomeGridSection() => gridRank,
-    };
-
-    var insertAt = sections.length;
-    for (var i = 0; i < sections.length; i++) {
-      if (sectionRank(sections[i]) > targetRank) {
-        insertAt = i;
-        break;
-      }
-    }
-    final newSection = resolved == HomeCardSize.compact
-        ? HomeHalfRowSection(leftId: cardId)
-        : HomeFullCardSection(cardId);
-    sections.insert(insertAt, newSection);
+    _insertCardAtDefaultPosition(
+      sections: sections,
+      apps: apps,
+      cardId: cardId,
+      resolvedSize: resolved,
+    );
     await save(
       reconciled.copyWith(
         sections: List.unmodifiable(sections),
@@ -1248,7 +1405,7 @@ class HomeCardLayoutStore extends ValueNotifier<HomeCardLayout> {
     int targetVisibleIndex,
   ) => save(value.reorderingGrid(apps, appId, targetVisibleIndex));
 
-  /// 从首页宫格隐藏或恢复单个小程序。
+  /// 从首页宫格隐藏或恢复单个小程序（视为用户手动操作，清除自动隐藏标记）。
   Future<void> setGridVisible(
     Iterable<AppManifest> apps,
     String appId,
@@ -1257,17 +1414,38 @@ class HomeCardLayoutStore extends ValueNotifier<HomeCardLayout> {
     final reconciled = value.reconcile(apps);
     if (!reconciled.gridOrder.contains(appId)) return;
     final hidden = {...reconciled.hiddenGridIds};
+    final autoHidden = {...reconciled.autoHiddenGridIds};
     if (visible) {
-      if (!hidden.remove(appId)) return;
+      final removed = hidden.remove(appId);
+      final removedAuto = autoHidden.remove(appId);
+      if (!removed && !removedAuto) return;
     } else {
-      if (!hidden.add(appId)) return;
+      final added = hidden.add(appId);
+      final removedAuto = autoHidden.remove(appId);
+      if (!added && !removedAuto) return;
     }
-    await save(reconciled.copyWith(hiddenGridIds: Set.unmodifiable(hidden)));
+    await save(
+      reconciled.copyWith(
+        hiddenGridIds: Set.unmodifiable(hidden),
+        autoHiddenGridIds: Set.unmodifiable(autoHidden),
+      ),
+    );
+  }
+
+  /// 按当前培养层次应用自动隐藏与自动恢复规则并落盘。
+  Future<void> applyAcademicTrack(
+    Iterable<AppManifest> apps,
+    AcademicTrack track,
+  ) async {
+    await load();
+    await save(value.applyingAcademicTrack(apps, track));
   }
 
   /// 恢复默认布局并落盘。
-  Future<void> resetToDefault(Iterable<AppManifest> apps) =>
-      save(HomeCardLayout.defaultFor(apps));
+  Future<void> resetToDefault(
+    Iterable<AppManifest> apps, {
+    AcademicTrack track = AcademicTrack.undergraduate,
+  }) => save(HomeCardLayout.defaultFor(apps, track: track));
 
   /// 仅测试用：重置内存状态与加载门控。
   @visibleForTesting

@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, visibleForTesting;
 import 'package:webview_flutter/webview_flutter.dart';
 
+import '../academic_mode.dart';
 import '../config/campus_config.dart';
 import '../logging/app_log.dart';
 import '../logging/diagnostic_redactor.dart';
@@ -492,7 +493,12 @@ class PortalSession {
     String? service,
     void Function(String stage)? onStage,
   }) async {
-    final target = service ?? PortalServices.jwxt;
+    // 研究生账号无法进入本科生 jwxt，默认校验改走全校通用的信息门户。
+    final target =
+        service ??
+        (AppAcademicTrack.instance.isGraduate
+            ? PortalServices.iportal
+            : PortalServices.jwxt);
     return (await _ensureLoggedIn(
       target,
       force: true,

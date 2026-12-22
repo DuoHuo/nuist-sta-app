@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/academic_mode.dart';
 import 'core/app_info.dart';
 import 'core/auth/portal_cookie_store.dart';
 import 'core/auth/student_academic_info.dart';
@@ -180,6 +181,7 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     AppThemeMode.instance.load();
     AppPredictiveBack.instance.load();
     AppBackAnimationSpeed.instance.load();
+    AppAcademicTrack.instance.load();
     AppHomeWeatherBanner.instance.load();
     PrivacyConsent.openPolicy = (context) => Navigator.of(
       context,

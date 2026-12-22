@@ -80,6 +80,10 @@ class JwxtUnexpectedHtmlError extends DiagnosticException {
 }
 
 /// 教务应用进入 index.do 后才能查询；角色初始化在全部业务 POST 之前完成。
+///
+/// 仅适用于本科生教务系统（`jwxt`）。研究生教务系统接口与会话协议独立，
+/// 待明确端点后在此另行定义独立的 `ServiceAuthSpec` 子类（如 `GraduateJwxtSpec`），
+/// 不与 [JwxtAppSpec] 混用。
 class JwxtAppSpec extends ServiceAuthSpec<void> {
   const JwxtAppSpec({
     required this.appId,

@@ -66,6 +66,7 @@ abstract final class CampusHosts {
   static final campusProbe = _decodeHex(_campusProbeHostHex);
   static final authserver = 'authserver.$kCampusRootDomain';
   static final jwxt = 'jwxt.$kCampusRootDomain';
+  // TODO(graduate): 确认研究生教务系统正式主机名后在此补充派生常量（或通过 hex 常量配置）。
   static final icard = 'icard.$kCampusRootDomain';
   static final iportal = 'i.$kCampusRootDomain';
   static final library = 'elib.$kCampusRootDomain';

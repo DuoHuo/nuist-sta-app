@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/academic_mode.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
 import 'free_classroom_controller.dart';
@@ -49,8 +50,26 @@ class _FreeClassroomPageState extends State<FreeClassroomPage> {
   @override
   void initState() {
     super.initState();
+    AppAcademicTrack.instance.addListener(_onAcademicTrackChanged);
+    _startIfSupported();
+  }
+
+  @override
+  void dispose() {
+    AppAcademicTrack.instance.removeListener(_onAcademicTrackChanged);
+    super.dispose();
+  }
+
+  void _onAcademicTrackChanged() {
+    if (!AppAcademicTrack.instance.isGraduate) {
+      _startIfSupported();
+    }
+  }
+
+  void _startIfSupported() {
+    if (!_controller.supportedByCurrentTrack) return;
     _controller.ensureStarted().then((_) {
-      if (!mounted) return;
+      if (!mounted || !_controller.supportedByCurrentTrack) return;
       final c = _controller;
       // 第一次用、还没选过楼：直接弹选楼面板，省一次点击。
       if (c.portalBound &&
@@ -128,22 +147,28 @@ class _FreeClassroomPageState extends State<FreeClassroomPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _controller,
+      listenable: Listenable.merge([_controller, AppAcademicTrack.instance]),
       builder: (context, _) {
         final c = _controller;
+        final unsupported = !c.supportedByCurrentTrack;
         return Scaffold(
           backgroundColor: AppPalette.of(context).pageBg,
           appBar: AppBar(
             title: const Text('空教室'),
             actions: [
-              if (c.portalBound && c.building != null)
+              if (!unsupported && c.portalBound && c.building != null)
                 _RefreshAction(
                   loading: c.loading,
                   onPressed: () => c.query(force: true),
                 ),
             ],
           ),
-          body: c.portalBound
+          body: unsupported
+              ? _GraduateUnsupportedGuide(
+                  onOpenSettings: () =>
+                      AppNavigation.push(context, '/settings'),
+                )
+              : c.portalBound
               ? _buildBody(context, c)
               : _PortalGuide(onTap: _goBindPortal),
         );
@@ -1339,6 +1364,80 @@ class _Prompt extends StatelessWidget {
             child: Text(action!),
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// 研究生教务暂不支持空教室查询时的引导卡。
+class _GraduateUnsupportedGuide extends StatelessWidget {
+  const _GraduateUnsupportedGuide({required this.onOpenSettings});
+
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(context);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        24 + MediaQuery.paddingOf(context).bottom,
+      ),
+      children: [
+        ClassroomCard(
+          child: InkWell(
+            onTap: onOpenSettings,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: palette.hint.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.school_outlined,
+                      color: palette.hint,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '研究生教务暂不支持空教室查询',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: palette.titleText,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '空教室接口仅限本科生教务系统使用。如需切换教务模式，请前往「我的 → 设置」。',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: palette.hint,
+                            height: 1.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right, color: palette.chevron),
+                ],
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
