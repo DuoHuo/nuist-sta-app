@@ -14,14 +14,17 @@ const double _kRegularLoopPeriod = 14.0;
 /// 高峰线开放站序上限（11 座站点，连续位置范围为 `[0, 10]`）。
 const double _kPeakMaxPosition = 10.0;
 
-/// 双线统一轨道线宽（逻辑像素）；所有车辆圆环外径均严格不超过该轨宽。
+/// 双线统一轨道线宽（逻辑像素）；俯视小巴车宽严格控制在该轨宽以内。
 const double _kTrackStrokeWidth = 11.0;
 
 /// 高峰线与普通环线并行段的中心距（13dp - 11dp = 2dp 清晰留白缝隙）。
 const double _kTrackGap = 13.0;
 
-/// 车辆珐琅圆环外缘半径（5.0dp -> 外径 10.0dp < 11.0dp 轨道线宽）。
-const double _kBusOuterRadius = 5.0;
+/// 俯视顺轨小巴车体长度（逻辑像素）。
+const double _kBusLength = 14.6;
+
+/// 俯视顺轨小巴车体宽度（9.0dp < 11.0dp 轨道线宽，完整嵌于轨面内行驶）。
+const double _kBusWidth = 9.0;
 
 /// 换乘胶囊静息半高/端圆半径。
 const double _kCapsuleRestRadius = 5.2;
@@ -32,20 +35,26 @@ const double _kSideCircleRestRadius = 5.3;
 /// 中央风云剧场站静息半径。
 const double _kMidCircleRestRadius = 5.6;
 
-/// 进站紧扣外框半径（描边 2.20dp -> 内壁半径 5.60dp，与 5.00dp 车环仅留 0.60dp 均匀扣缝）。
-const double _kStationDockedRadius = 6.70;
+/// 进站套框半径（描边 2.25dp -> 内壁约 7.5dp，稳稳包住俯视小巴）。
+const double _kStationDockedRadius = 8.6;
 
-/// 同轨在轨行驶车辆之间的最小中心距（10.0dp 外径 + 1.5dp 清晰间隔），防止会车/排队重叠。
-const double _kMinInTransitSeparation = 11.5;
+/// 同轨在轨行驶小巴之间的最小中心距（14.6dp 车长 + 2.9dp 净距），防止会车/排队重叠。
+const double _kMinInTransitSeparation = 17.5;
 
-/// 单轨站双车同时停靠时沿轨向的对称半偏移（11.0dp 中心距 -> 1.0dp 间隔）。
-const double _kSingleTrackDualHalfOffset = 5.5;
+/// 单轨站双车同时停靠时沿轨向的对称半偏移。
+const double _kSingleTrackDualHalfOffset = 7.2;
 
 /// 站圈外扩弯月波纹最大扩散半径（严格收在站名净空之内，不压文字）。
-const double _kMaxMeniscusExpand = 5.8;
+const double _kMaxMeniscusExpand = 5.0;
 
 /// 非聚焦线路或非高峰站点的淡化透明度。
 const double _kDimmedAlpha = 0.14;
+
+/// 横版布局最小完整逻辑宽度（紧凑尺度放大手机端一屏可见范围，宽屏自动全幅展开）。
+const double _kHorizontalMinWidth = 548.0;
+
+/// 横版布局逻辑高度。
+const double _kHorizontalHeight = 296.0;
 
 /// 两次 GPS 采样间隙内限幅航位推算的最大外推时长（秒）。
 const double _kMaxDeadReckoningSec = 4.0;
@@ -65,15 +74,15 @@ const double _kKineticFollowRate = 6.5;
 /// 站点与车辆的最小交互热区边长（符合触控可及性要求）。
 const double _kMinTapTarget = 44.0;
 
-/// 方案 B 竖向对称港铁（MTR）+ Stringers 光学珐琅紧扣动效拓扑图组件。
+/// 类港铁（MTR）+ Stringers 风格双线实时拓扑图组件，支持横/竖双版切换与俯视小巴图标。
 ///
-/// - 左侧北路 7 站与右侧南路 7 站严格水平对齐，形成建筑感「日」字对称网格；
-/// - 普通环线（红轨）围合全部 14 站；
-/// - 高峰线（紫轨）沿真实走向经由中央联络桥穿过「风云剧场」直通行政楼南与滨江食堂；
-/// - 逻辑进站与图形落位严格统一：进入不对称站点捕获区时平滑吸附至站心整数锚点，
-///   未进站车辆在采样间隙按实测车速做限幅航位推算并留足站端净空，消除僵直停顿；
-/// - 行驶中叠加轨内弯曲微尾流与前缘航向迎光月牙弧（严控 11dp 轨宽内），停滞与进站自动收敛；
-/// - 站框舒张仅由离散进站态驱动，副标题采用无重叠两段式淡切，同站多车自动分配对称双泊位。
+/// - **横版（默认）**：贴合校园真实东西走向（西·滨江在左，东·行政楼在右），上排北路 7 站、
+///   下排南路 7 站、中央竖向联络桥经过「风云剧场」；手机端流畅横滑，宽屏一屏全览；
+/// - **竖版**：东·行政楼在上、西·滨江在下，7×7 对称结构一屏纵览全校 15 站；
+/// - **俯视顺轨小巴**：宽 9.0dp 严控在 11dp 轨宽内，蓝/黄区分内外环，前挡风玻璃与柔和前灯光锥
+///   清晰表达运行方向，轨内融色微尾流画于车站下方永不压框；
+/// - **离散进站与限幅航位推算**：进站时平滑居中落入扩大站框，副标题两段式无重叠淡切；
+///   未进站车辆在采样间隙按实测车速与区间米数保守外推，消除轮询间隙僵直停顿。
 class ShuttleTopologyView extends StatefulWidget {
   const ShuttleTopologyView({
     super.key,
@@ -81,6 +90,7 @@ class ShuttleTopologyView extends StatefulWidget {
     required this.filter,
     required this.onVehicleTap,
     required this.onStationTap,
+    this.orientation = ShuttleTopologyOrientation.horizontal,
     this.selectedVehicleId,
     this.selectedStationId,
   });
@@ -90,6 +100,9 @@ class ShuttleTopologyView extends StatefulWidget {
 
   /// 顶部线路筛选模式（全部 / 普通环线 / 高峰线）。
   final ShuttleLineFilter filter;
+
+  /// 拓扑图布局方向（横版 / 竖版）。
+  final ShuttleTopologyOrientation orientation;
 
   /// 点击运行车辆标记时的回调。
   final ValueChanged<TrackedShuttle> onVehicleTap;
@@ -110,13 +123,16 @@ class ShuttleTopologyView extends StatefulWidget {
 class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     with TickerProviderStateMixin {
   late final AnimationController _ambientController;
+  final ScrollController _horizontalScroll = ScrollController();
 
   final Map<String, _VehicleMotionState> _vehicleMotions = {};
   final Map<String, _StationSpringState> _stationSprings = {
     for (final s in shuttleTopologyStations) s.id: _StationSpringState(),
   };
-  final Map<String, _VehicleMorphState> _vehicleMorphs = {};
   double _lastSpringSec = 0.0;
+  bool _hasCenteredHorizontal = false;
+  bool _showLeftFade = false;
+  bool _showRightFade = false;
 
   double get _nowSec =>
       SchedulerBinding.instance.currentFrameTimeStamp.inMicroseconds / 1e6;
@@ -128,6 +144,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       vsync: this,
       duration: const Duration(seconds: 6),
     );
+    _horizontalScroll.addListener(_updateHorizontalFades);
 
     _lastSpringSec = _nowSec;
     _syncVehicles(widget.vehicles);
@@ -142,16 +159,42 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   @override
   void didUpdateWidget(covariant ShuttleTopologyView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.orientation != widget.orientation) {
+      _hasCenteredHorizontal = false;
+    }
     _syncVehicles(widget.vehicles);
     _syncAmbientTicker();
+  }
+
+  void _updateHorizontalFades() {
+    if (!_horizontalScroll.hasClients) return;
+    final pos = _horizontalScroll.position;
+    final left = pos.pixels > 8.0;
+    final right = pos.pixels < pos.maxScrollExtent - 8.0;
+    if (left != _showLeftFade || right != _showRightFade) {
+      setState(() {
+        _showLeftFade = left;
+        _showRightFade = right;
+      });
+    }
+  }
+
+  void _scheduleCenterHorizontal() {
+    if (_hasCenteredHorizontal) return;
+    _hasCenteredHorizontal = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_horizontalScroll.hasClients) return;
+      final maxExtent = _horizontalScroll.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _horizontalScroll.jumpTo(maxExtent / 2.0);
+      }
+      _updateHorizontalFades();
+    });
   }
 
   bool _hasActiveSpringTransition() {
     for (final s in _stationSprings.values) {
       if (s.p > 0.002 || s.vel.abs() > 0.005) return true;
-    }
-    for (final m in _vehicleMorphs.values) {
-      if (m.morph > 0.002 || m.vel.abs() > 0.005) return true;
     }
     return false;
   }
@@ -176,6 +219,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
   @override
   void dispose() {
+    _horizontalScroll.removeListener(_updateHorizontalFades);
+    _horizontalScroll.dispose();
     _ambientController.dispose();
     super.dispose();
   }
@@ -194,10 +239,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     );
   }
 
-  /// 计算车辆在无航位推算偏移时的目标显示轨位：
-  /// - 若已判定进站（`dockedStationId != null`），直接吸附至该站精确整数锚点；
-  /// - 若处于区间行驶态，将区间比例线性压缩至 `[pad, 1 - pad]`，与静息站框保持净空。
-  _TrackPos _baseDisplayPosOf(TrackedShuttle v) {
+  /// 计算车辆在无航位推算偏移时的目标显示轨位。
+  _TrackPos _baseDisplayPosOf(TrackedShuttle v, {required bool isHorizontal}) {
     final dockedId = v.dockedStationId;
     if (v.isOnPeakTrack && v.peakTopologyPosition != null) {
       if (dockedId != null) {
@@ -209,7 +252,10 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       final raw = v.peakTopologyPosition!
           .clamp(0.0, _kPeakMaxPosition)
           .toDouble();
-      return _TrackPos(onPeak: true, pos: _padInTransitPeakPos(raw));
+      return _TrackPos(
+        onPeak: true,
+        pos: _padInTransitPeakPos(raw, isHorizontal: isHorizontal),
+      );
     }
 
     if (dockedId != null) {
@@ -219,7 +265,10 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       }
     }
     final raw = _normalizeRegularPosition(v.topologyStationPosition);
-    return _TrackPos(onPeak: false, pos: _padInTransitRegularPos(raw));
+    return _TrackPos(
+      onPeak: false,
+      pos: _padInTransitRegularPos(raw, isHorizontal: isHorizontal),
+    );
   }
 
   double _targetKineticOf(TrackedShuttle v) {
@@ -236,11 +285,12 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
   _TrackPos _deadReckonedTargetPos(
     TrackedShuttle v,
     _VehicleMotionState motion, {
+    required bool isHorizontal,
     required double nowSec,
     required bool reduceMotion,
   }) {
     if (v.dockedStationId != null) {
-      return _baseDisplayPosOf(v);
+      return _baseDisplayPosOf(v, isHorizontal: isHorizontal);
     }
 
     var estRawPos = motion.rawBasePos;
@@ -282,21 +332,28 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     }
 
     return motion.onPeak
-        ? _TrackPos(onPeak: true, pos: _padInTransitPeakPos(estRawPos))
-        : _TrackPos(onPeak: false, pos: _padInTransitRegularPos(estRawPos));
+        ? _TrackPos(
+            onPeak: true,
+            pos: _padInTransitPeakPos(estRawPos, isHorizontal: isHorizontal),
+          )
+        : _TrackPos(
+            onPeak: false,
+            pos: _padInTransitRegularPos(estRawPos, isHorizontal: isHorizontal),
+          );
   }
 
   void _syncVehicles(List<TrackedShuttle> nextVehicles) {
     final activeIds = <String>{};
     final nowSec = _nowSec;
+    final isHorizontal =
+        widget.orientation == ShuttleTopologyOrientation.horizontal;
 
     for (final v in nextVehicles) {
       final id = v.id;
       activeIds.add(id);
-      _vehicleMorphs.putIfAbsent(id, _VehicleMorphState.new);
 
       final raw = _rawTrackPosOf(v);
-      final baseDisplay = _baseDisplayPosOf(v);
+      final baseDisplay = _baseDisplayPosOf(v, isHorizontal: isHorizontal);
       final existing = _vehicleMotions[id];
       if (existing == null || existing.onPeak != raw.onPeak) {
         _vehicleMotions[id] = _VehicleMotionState(
@@ -321,7 +378,6 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     }
 
     _vehicleMotions.removeWhere((id, _) => !activeIds.contains(id));
-    _vehicleMorphs.removeWhere((id, _) => !activeIds.contains(id));
   }
 
   /// 沿真实轨道反向采样 6 个微步点，用于绘制严控在 11dp 轨宽内的弯曲微尾流。
@@ -336,7 +392,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     final speedNorm = ((vehicle.speedKmh - 4.0) / 14.0)
         .clamp(0.0, 1.0)
         .toDouble();
-    final tailPx = 6.5 + 6.5 * speedNorm;
+    final tailPx = 7.0 + 6.5 * speedNorm;
     final segPx = currentPos.onPeak
         ? geometry.peakSegmentLength(
             currentPos.pos >= _kPeakMaxPosition
@@ -370,7 +426,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     ];
   }
 
-  /// 步进各站离散进站弹簧与换乘胶囊舒展弹簧，执行防重叠分离，并产出只读视觉帧快照。
+  /// 步进各站离散进站弹簧，执行防重叠分离与泊位居中，产出只读视觉帧快照。
   _TopologyFrameSnapshot _computeFrame({
     required List<TrackedShuttle> visibleVehicles,
     required _TopologyGeometry geometry,
@@ -385,6 +441,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
     final sorted = List<TrackedShuttle>.from(visibleVehicles)
       ..sort((a, b) => a.id.compareTo(b.id));
+    final isHorizontal = geometry.isHorizontal;
 
     // 1. 步进限幅航位推算与指数阻尼平滑轨位，并对非停靠的同轨近邻车辆执行沿轨防重叠分离
     final dt = math.min(elapsed, 0.75);
@@ -398,13 +455,14 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           rawBasePos: raw.pos,
           lastDockedStationId: v.dockedStationId,
           baseUpdatedSec: nowSec,
-          displayPos: _baseDisplayPosOf(v).pos,
+          displayPos: _baseDisplayPosOf(v, isHorizontal: isHorizontal).pos,
           kineticP: _targetKineticOf(v),
         ),
       );
       final target = _deadReckonedTargetPos(
         v,
         motion,
+        isHorizontal: isHorizontal,
         nowSec: nowSec,
         reduceMotion: reduceMotion,
       );
@@ -438,7 +496,6 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         onPeak: motion.onPeak,
         pos: motion.displayPos,
       );
-      _vehicleMorphs.putIfAbsent(v.id, _VehicleMorphState.new);
     }
     _separateInTransitVehicles(
       vehicles: sorted,
@@ -448,8 +505,6 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
 
     final vehicleSamples = <String, _TrackSample>{};
     final vehicleStationP = <String, double>{};
-    final morphTargets = <String, double>{};
-    final morphOtherXs = <String, double?>{};
     final vehicleCenterOverrides = <String, Offset>{};
 
     for (final v in sorted) {
@@ -459,11 +514,9 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
           : geometry.sampleRegularLoop(pos.pos);
       vehicleSamples[v.id] = sample;
       vehicleStationP[v.id] = 0.0;
-      morphTargets[v.id] = 0.0;
-      morphOtherXs[v.id] = null;
     }
 
-    // 2. 离散进站态驱动每座车站的弹簧展开与多车泊位分配（消除半开卡死与叠字）
+    // 2. 离散进站态驱动每座车站的弹簧展开与单/双车泊位分配
     final stationStates = <String, _StationVisualState>{};
     for (final s in shuttleTopologyStations) {
       final isDimmed =
@@ -503,8 +556,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         reduceMotion: reduceMotion,
         kOpen: 210.0,
         cOpen: 23.0,
-        kClose: 150.0,
-        cClose: 24.5,
+        kClose: 155.0,
+        cClose: 25.0,
       );
 
       final multiDocked = dockedVehicles.length >= 2;
@@ -521,45 +574,40 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         if (s.isInterchange) {
           final regularAnchor = geometry.stationCenter(s);
           final peakAnchor = geometry.peakAnchor(s);
-          final leftBayX = math.min(regularAnchor.dx, peakAnchor.dx);
-          final rightBayX = math.max(regularAnchor.dx, peakAnchor.dx);
-          final cy = regularAnchor.dy;
+          final capsuleCenter = Offset(
+            (regularAnchor.dx + peakAnchor.dx) / 2,
+            (regularAnchor.dy + peakAnchor.dy) / 2,
+          );
 
           if (!multiDocked) {
+            // 单车停靠换乘胶囊：平滑居中至胶囊正中，被放大站框对称包住
             final v = dockedVehicles.first;
             final sample = vehicleSamples[v.id]!;
-            final anchor = v.isOnPeakTrack ? peakAnchor : regularAnchor;
-            final dist = (sample.point - anchor).distance;
-            final cavityP = _ramp(1.0 - (dist - 2.0) / 10.5) * clampedP;
+            final dist = (sample.point - capsuleCenter).distance;
+            final blend = _ramp(1.0 - (dist - 2.0) / 14.0) * clampedP;
+            vehicleCenterOverrides[v.id] = Offset.lerp(
+              sample.point,
+              capsuleCenter,
+              blend,
+            )!;
             vehicleStationP[v.id] = math.max(
               vehicleStationP[v.id] ?? 0.0,
-              cavityP,
+              clampedP,
             );
-            final otherX = v.isOnPeakTrack ? regularAnchor.dx : peakAnchor.dx;
-            final settledInBay =
-                dist < 3.0 && (reduceMotion || spring.p > 0.72);
-            if (settledInBay) {
-              morphTargets[v.id] = 1.0;
-              morphOtherXs[v.id] = otherX;
-            } else if (dist < 14.0 && morphOtherXs[v.id] == null) {
-              morphOtherXs[v.id] = otherX;
-            }
           } else {
-            // 同站多车停靠换乘胶囊：不论是否同轨，均分配到左右对称双泊位，绝不堆叠
+            // 双车停靠换乘胶囊：分占两端对称泊位（横版为上下泊位、竖版为左右泊位）
             final hasPeak = dockedVehicles.any((v) => v.isOnPeakTrack);
             final hasReg = dockedVehicles.any((v) => !v.isOnPeakTrack);
             for (var i = 0; i < dockedVehicles.length; i++) {
               final v = dockedVehicles[i];
-              final double targetX;
+              final Offset bayPt;
               if (hasPeak && hasReg) {
-                targetX = v.isOnPeakTrack ? peakAnchor.dx : regularAnchor.dx;
+                bayPt = v.isOnPeakTrack ? peakAnchor : regularAnchor;
               } else {
-                targetX = i.isEven ? leftBayX : rightBayX;
+                bayPt = i.isEven ? regularAnchor : peakAnchor;
               }
-              final bayPt = Offset(targetX, cy);
               final sample = vehicleSamples[v.id]!;
               final dist = (sample.point - bayPt).distance;
-              // 当车已接近站点时平滑落入分配泊位，彻底避免两车叠在一处
               final slotBlend = _ramp(1.0 - (dist - 1.5) / 14.0) * clampedP;
               vehicleCenterOverrides[v.id] = Offset.lerp(
                 sample.point,
@@ -568,22 +616,24 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               )!;
               vehicleStationP[v.id] = math.max(
                 vehicleStationP[v.id] ?? 0.0,
-                slotBlend,
+                clampedP,
               );
-              morphTargets[v.id] = 0.0;
             }
           }
         } else {
-          // 单轨站（侧轨圆站 / 中央风云剧场）
+          // 单轨站（单线圆站 / 中央风云剧场）
           final center = geometry.stationCenter(s);
-          final isHorizontal = s.side == ShuttleTopologySide.centerPeakBridge;
+          // 决定双车对称展开轴向：沿该站所处轨道的切线方向
+          final dualAlongX = isHorizontal
+              ? s.side != ShuttleTopologySide.centerPeakBridge
+              : s.side == ShuttleTopologySide.centerPeakBridge;
           for (var i = 0; i < dockedVehicles.length; i++) {
             final v = dockedVehicles[i];
             final sample = vehicleSamples[v.id]!;
             Offset targetPt = center;
             if (multiDocked) {
               final sign = i.isEven ? -1.0 : 1.0;
-              targetPt = isHorizontal
+              targetPt = dualAlongX
                   ? Offset(
                       center.dx + sign * _kSingleTrackDualHalfOffset,
                       center.dy,
@@ -602,15 +652,13 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
                 slotBlend,
               )!;
             }
-            final cavityP = _ramp(1.0 - (dist - 2.0) / 10.5) * clampedP;
             vehicleStationP[v.id] = math.max(
               vehicleStationP[v.id] ?? 0.0,
-              cavityP,
+              clampedP,
             );
           }
         }
       } else if (clampedP > 0.02) {
-        // 刚离站尚在收拢站框时，同步平滑过渡出站车辆的釉面材质（避免首帧闪烁）
         for (final v in sorted) {
           if (v.isOnPeakTrack && !s.isPeakStop) continue;
           if (!v.isOnPeakTrack && !s.isRegularStop) continue;
@@ -618,8 +666,8 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
               ? geometry.peakAnchor(s)
               : geometry.stationCenter(s);
           final dist = (vehicleSamples[v.id]!.point - anchor).distance;
-          if (dist < 12.5) {
-            final cavityP = _ramp(1.0 - (dist - 2.0) / 10.5) * clampedP;
+          if (dist < 14.0) {
+            final cavityP = _ramp(1.0 - (dist - 2.0) / 12.0) * clampedP;
             vehicleStationP[v.id] = math.max(
               vehicleStationP[v.id] ?? 0.0,
               cavityP,
@@ -638,40 +686,16 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       );
     }
 
-    // 3. 更新每辆车胶囊舒展弹簧并构造最终渲染车辆列表
+    // 3. 构造最终渲染车辆列表（含俯视顺轨小巴朝向与弯曲微尾流）
     final rendered = <_RenderedVehicle>[];
     for (final v in sorted) {
       final sample = vehicleSamples[v.id]!;
-      final basePoint = vehicleCenterOverrides[v.id] ?? sample.point;
-      final morphState = _vehicleMorphs[v.id]!;
-      final targetMorph = morphTargets[v.id] ?? 0.0;
-      final nextOtherX = morphOtherXs[v.id];
-      if (nextOtherX != null) {
-        morphState.otherTrackX = nextOtherX;
-      }
-
-      _stepMorphSpring(
-        morphState,
-        target: targetMorph,
-        elapsedSec: elapsed,
-        reduceMotion: reduceMotion,
-      );
-      if (morphState.morph <= 0.002 && targetMorph == 0.0) {
-        morphState.otherTrackX = null;
-      }
-
-      final anchorX = basePoint.dx;
-      final stretchX = morphState.otherTrackX != null
-          ? anchorX + (morphState.otherTrackX! - anchorX) * morphState.morph
-          : anchorX;
-      final leftCx = math.min(anchorX, stretchX);
-      final rightCx = math.max(anchorX, stretchX);
+      final drawPoint = vehicleCenterOverrides[v.id] ?? sample.point;
       final headingAngle = switch (v.direction) {
         ShuttleLoopDirection.inner => sample.angleRad,
         ShuttleLoopDirection.outer => sample.angleRad + math.pi,
         ShuttleLoopDirection.unknown => sample.angleRad,
       };
-
       final inStationP = vehicleStationP[v.id] ?? 0.0;
       final kineticP = _vehicleMotions[v.id]?.kineticP ?? 0.0;
       final effectiveKinetic = kineticP * (1.0 - inStationP);
@@ -686,9 +710,7 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       rendered.add(
         _RenderedVehicle(
           shuttle: v,
-          drawPoint: Offset((leftCx + rightCx) / 2, basePoint.dy),
-          leftCx: leftCx,
-          rightCx: rightCx,
+          drawPoint: drawPoint,
           headingAngle: headingAngle,
           inStationP: inStationP,
           kineticP: kineticP,
@@ -721,65 +743,179 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
     final mtrPalette = ShuttleMtrPalette.of(context);
     final visible = _visibleVehicles(widget.vehicles, widget.filter);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final isHorizontal =
+        widget.orientation == ShuttleTopologyOrientation.horizontal;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite
+        final viewportWidth = constraints.maxWidth.isFinite
             ? constraints.maxWidth
             : 358.0;
-        final height = (width * 1.46).clamp(508.0, 568.0);
-        final geometry = _TopologyGeometry.compute(size: Size(width, height));
 
-        return SizedBox(
-          width: width,
-          height: height,
-          child: AnimatedBuilder(
-            animation: _ambientController,
-            builder: (context, _) {
-              final nowSec = reduceMotion ? 0.0 : _nowSec;
-              final frame = _computeFrame(
-                visibleVehicles: visible,
-                geometry: geometry,
-                mtrPalette: mtrPalette,
-                nowSec: nowSec,
-                reduceMotion: reduceMotion,
-              );
+        if (isHorizontal) {
+          final needsScroll = viewportWidth < _kHorizontalMinWidth;
+          final canvasWidth = needsScroll
+              ? _kHorizontalMinWidth
+              : math.min(viewportWidth, 860.0);
+          final geometry = _TopologyGeometry.computeHorizontal(
+            size: Size(canvasWidth, _kHorizontalHeight),
+          );
+          if (needsScroll) {
+            _scheduleCenterHorizontal();
+          }
 
-              return Stack(
-                clipBehavior: Clip.none,
+          final board = _buildAnimatedBoard(
+            width: canvasWidth,
+            height: _kHorizontalHeight,
+            geometry: geometry,
+            visible: visible,
+            appPalette: appPalette,
+            mtrPalette: mtrPalette,
+            reduceMotion: reduceMotion,
+          );
+
+          if (!needsScroll) {
+            return Center(child: board);
+          }
+
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
                 children: [
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: CustomPaint(
-                        painter: _ShuttleTopologyPainter(
-                          geometry: geometry,
-                          filter: widget.filter,
-                          appPalette: appPalette,
-                          mtrPalette: mtrPalette,
-                          selectedStationId: widget.selectedStationId,
-                          vehicles: frame.vehicles,
-                          stationStates: frame.stationStates,
-                          nowSec: nowSec,
-                          reduceMotion: reduceMotion,
+                  SingleChildScrollView(
+                    key: const ValueKey('shuttle-horizontal-scroll'),
+                    controller: _horizontalScroll,
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: board,
+                  ),
+                  if (_showLeftFade)
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 18,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                appPalette.surface,
+                                appPalette.surface.withValues(alpha: 0.0),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  for (final station in shuttleTopologyStations)
-                    _buildStationInteractive(
-                      station: station,
-                      geometry: geometry,
-                      mtrPalette: mtrPalette,
-                      state: frame.stationStates[station.id]!,
+                  if (_showRightFade)
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      bottom: 0,
+                      width: 18,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerRight,
+                              end: Alignment.centerLeft,
+                              colors: [
+                                appPalette.surface,
+                                appPalette.surface.withValues(alpha: 0.0),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
-                  for (final item in frame.vehicles)
-                    _buildVehicleHitTarget(item),
                 ],
-              );
-            },
-          ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '← 左右滑动浏览东西全线 →',
+                style: TextStyle(fontSize: 10, color: appPalette.hint),
+              ),
+            ],
+          );
+        }
+
+        final height = (viewportWidth * 1.46).clamp(508.0, 568.0);
+        final geometry = _TopologyGeometry.computeVertical(
+          size: Size(viewportWidth, height),
+        );
+        return _buildAnimatedBoard(
+          width: viewportWidth,
+          height: height,
+          geometry: geometry,
+          visible: visible,
+          appPalette: appPalette,
+          mtrPalette: mtrPalette,
+          reduceMotion: reduceMotion,
         );
       },
+    );
+  }
+
+  Widget _buildAnimatedBoard({
+    required double width,
+    required double height,
+    required _TopologyGeometry geometry,
+    required List<TrackedShuttle> visible,
+    required AppPalette appPalette,
+    required ShuttleMtrPalette mtrPalette,
+    required bool reduceMotion,
+  }) {
+    return SizedBox(
+      width: width,
+      height: height,
+      child: AnimatedBuilder(
+        animation: _ambientController,
+        builder: (context, _) {
+          final nowSec = reduceMotion ? 0.0 : _nowSec;
+          final frame = _computeFrame(
+            visibleVehicles: visible,
+            geometry: geometry,
+            mtrPalette: mtrPalette,
+            nowSec: nowSec,
+            reduceMotion: reduceMotion,
+          );
+
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ShuttleTopologyPainter(
+                      geometry: geometry,
+                      filter: widget.filter,
+                      appPalette: appPalette,
+                      mtrPalette: mtrPalette,
+                      selectedStationId: widget.selectedStationId,
+                      vehicles: frame.vehicles,
+                      stationStates: frame.stationStates,
+                      nowSec: nowSec,
+                      reduceMotion: reduceMotion,
+                    ),
+                  ),
+                ),
+              ),
+              for (final station in shuttleTopologyStations)
+                _buildStationInteractive(
+                  station: station,
+                  geometry: geometry,
+                  mtrPalette: mtrPalette,
+                  state: frame.stationStates[station.id]!,
+                ),
+              for (final item in frame.vehicles) _buildVehicleHitTarget(item),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -795,8 +931,12 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
         (widget.filter == ShuttleLineFilter.regular && !station.isRegularStop);
     final opacity = isDimmed ? _kDimmedAlpha : 1.0;
 
-    final zhFontSize = geometry.isCompact ? 11.4 : 12.6;
-    final enFontSize = geometry.isCompact ? 8.0 : 8.6;
+    final zhFontSize = geometry.isHorizontal
+        ? 10.8
+        : (geometry.isCompact ? 11.4 : 12.6);
+    final enFontSize = geometry.isHorizontal
+        ? 7.8
+        : (geometry.isCompact ? 8.0 : 8.6);
     final p = isDimmed ? 0.0 : state.dockP.clamp(0.0, 1.0).toDouble();
     final zhColor = Color.lerp(
       mtrPalette.mtrPrimaryText,
@@ -905,13 +1045,228 @@ class _ShuttleTopologyViewState extends State<ShuttleTopologyView>
       );
     }
 
+    if (geometry.isHorizontal) {
+      return _buildHorizontalStationInteractive(
+        station: station,
+        geometry: geometry,
+        mtrPalette: mtrPalette,
+        isSelected: isSelected,
+        opacity: opacity,
+        zhFontSize: zhFontSize,
+        zhColor: zhColor,
+        buildSubtitle: buildSubtitle,
+      );
+    }
+
+    return _buildVerticalStationInteractive(
+      station: station,
+      geometry: geometry,
+      mtrPalette: mtrPalette,
+      isSelected: isSelected,
+      opacity: opacity,
+      zhFontSize: zhFontSize,
+      zhColor: zhColor,
+      buildSubtitle: buildSubtitle,
+    );
+  }
+
+  Widget _buildHorizontalStationInteractive({
+    required ShuttleTopologyStation station,
+    required _TopologyGeometry geometry,
+    required ShuttleMtrPalette mtrPalette,
+    required bool isSelected,
+    required double opacity,
+    required double zhFontSize,
+    required Color zhColor,
+    required Widget Function(CrossAxisAlignment) buildSubtitle,
+  }) {
+    final anchor = geometry.stationCenter(station);
+
+    if (station.side == ShuttleTopologySide.centerPeakBridge) {
+      const hitLeftOffset = 14.0;
+      const hitW = 112.0;
+      const hitH = 64.0;
+      return Positioned(
+        left: anchor.dx - hitLeftOffset,
+        top: anchor.dy - hitH / 2,
+        width: hitW,
+        height: hitH,
+        child: Semantics(
+          button: true,
+          selected: isSelected,
+          label: '${station.zhName}（${station.enName}），高峰线停靠站',
+          child: GestureDetector(
+            key: ValueKey('shuttle-station-${station.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onStationTap(station),
+            child: Opacity(
+              opacity: opacity,
+              child: Padding(
+                padding: const EdgeInsets.only(left: hitLeftOffset + 13.5),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5.5,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: mtrPalette.peakLine,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        '高峰',
+                        style: TextStyle(
+                          fontSize: 8.2,
+                          fontWeight: FontWeight.w700,
+                          height: 1.1,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 2.5),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        station.zhName,
+                        maxLines: 1,
+                        style: ShuttleFonts.zhStation(
+                          color: zhColor,
+                          fontSize: zhFontSize,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 1.5),
+                    buildSubtitle(CrossAxisAlignment.start),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final isTop = station.side == ShuttleTopologySide.leftNorthRoad;
+    final colW = (geometry.colSpacing - 3.0).clamp(56.0, 96.0);
+    final stopType = station.isInterchange ? '普通环线与高峰线共站' : '普通环线站';
+    const labelClearance = 14.0;
+    const hitSpan = 68.0;
+
+    if (isTop) {
+      return Positioned(
+        left: anchor.dx - colW / 2,
+        top: geometry.outerTop - hitSpan + 16.0,
+        width: colW,
+        height: hitSpan,
+        child: Semantics(
+          button: true,
+          selected: isSelected,
+          label: '${station.zhName}（${station.enName}），$stopType',
+          child: GestureDetector(
+            key: ValueKey('shuttle-station-${station.id}'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => widget.onStationTap(station),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 16.0 + labelClearance),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      station.zhName,
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      style: ShuttleFonts.zhStation(
+                        color: zhColor,
+                        fontSize: zhFontSize,
+                        fontWeight: FontWeight.w800,
+                        height: 1.12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 1.5),
+                  SizedBox(
+                    width: colW,
+                    child: buildSubtitle(CrossAxisAlignment.center),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Positioned(
+      left: anchor.dx - colW / 2,
+      top: geometry.outerBottom - 16.0,
+      width: colW,
+      height: hitSpan,
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: '${station.zhName}（${station.enName}），$stopType',
+        child: GestureDetector(
+          key: ValueKey('shuttle-station-${station.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => widget.onStationTap(station),
+          child: Padding(
+            padding: const EdgeInsets.only(top: 16.0 + labelClearance),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    station.zhName,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    style: ShuttleFonts.zhStation(
+                      color: zhColor,
+                      fontSize: zhFontSize,
+                      fontWeight: FontWeight.w800,
+                      height: 1.12,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 1.5),
+                SizedBox(
+                  width: colW,
+                  child: buildSubtitle(CrossAxisAlignment.center),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVerticalStationInteractive({
+    required ShuttleTopologyStation station,
+    required _TopologyGeometry geometry,
+    required ShuttleMtrPalette mtrPalette,
+    required bool isSelected,
+    required double opacity,
+    required double zhFontSize,
+    required Color zhColor,
+    required Widget Function(CrossAxisAlignment) buildSubtitle,
+  }) {
     if (station.side == ShuttleTopologySide.centerPeakBridge) {
       final center = geometry.stationCenter(station);
       final hitW = math.max(82.0, geometry.innerCorridorWidth - 2.0);
       const bridgeLocalY = 54.0;
-      const hitH = 92.0;
-      // 紧扣站圈放大后外缘为 6.70 + 1.10 = 7.80dp；上下独立锚定在桥心 ±11.5dp，永不压线
-      const verticalClearance = 11.5;
+      const hitH = 96.0;
+      const verticalClearance = 13.0;
 
       return Positioned(
         left: center.dx - hitW / 2,
@@ -1121,35 +1476,38 @@ double _shortestRegularDelta(double from, double to) {
   return diff;
 }
 
-/// 普通环线各区间的站端安全净空比例（使未进站车环距两端站心均 >= ~13dp，不擦碰静息站框）。
-double _regularSegmentPad(int seg) => (seg == 6 || seg == 13) ? 0.10 : 0.21;
-
-/// 高峰线各区间的站端安全净空比例（中央半桥较短，需 0.30；U 弯较长，需 0.12）。
-double _peakSegmentPad(int seg) {
-  if (seg == 0 || seg == 9) return 0.12;
-  if (seg == 4 || seg == 5) return 0.30;
-  return 0.21;
+/// 普通环线各区间的站端安全净空比例（使未进站小巴与两端静息站框保持清晰间隔）。
+double _regularSegmentPad(int seg, {required bool isHorizontal}) {
+  if (seg == 6 || seg == 13) return isHorizontal ? 0.12 : 0.10;
+  return isHorizontal ? 0.18 : 0.22;
 }
 
-double _padInTransitRegularPos(double rawPos) {
+/// 高峰线各区间的站端安全净空比例。
+double _peakSegmentPad(int seg, {required bool isHorizontal}) {
+  if (seg == 0 || seg == 9) return isHorizontal ? 0.14 : 0.12;
+  if (seg == 4 || seg == 5) return isHorizontal ? 0.28 : 0.30;
+  return isHorizontal ? 0.18 : 0.22;
+}
+
+double _padInTransitRegularPos(double rawPos, {required bool isHorizontal}) {
   final norm = _normalizeRegularPosition(rawPos);
   final seg = norm.floor().clamp(0, 13);
   final frac = (norm - seg).clamp(0.0, 1.0);
-  final pad = _regularSegmentPad(seg);
+  final pad = _regularSegmentPad(seg, isHorizontal: isHorizontal);
   return _normalizeRegularPosition(seg + pad + (1.0 - 2.0 * pad) * frac);
 }
 
-double _padInTransitPeakPos(double rawPos) {
+double _padInTransitPeakPos(double rawPos, {required bool isHorizontal}) {
   final clamped = rawPos.clamp(0.0, _kPeakMaxPosition).toDouble();
   final seg = clamped >= _kPeakMaxPosition ? 9 : clamped.floor().clamp(0, 9);
   final frac = (clamped - seg).clamp(0.0, 1.0);
-  final pad = _peakSegmentPad(seg);
+  final pad = _peakSegmentPad(seg, isHorizontal: isHorizontal);
   return (seg + pad + (1.0 - 2.0 * pad) * frac)
       .clamp(0.0, _kPeakMaxPosition)
       .toDouble();
 }
 
-/// 对同一轨道上未停靠的近邻行驶车辆做轻柔沿轨排斥，确保会车或弯道排队时两环永不重叠。
+/// 对同一轨道上未停靠的近邻行驶小巴做轻柔沿轨排斥，防止会车或弯道排队追尾重叠。
 void _separateInTransitVehicles({
   required List<TrackedShuttle> vehicles,
   required Map<String, _TrackPos> positions,
@@ -1189,6 +1547,7 @@ void _relaxTrackGroup({
   required _TopologyGeometry geometry,
 }) {
   if (ids.length < 2) return;
+  final isHorizontal = geometry.isHorizontal;
 
   Offset samplePoint(double pos) => onPeak
       ? geometry.samplePeakTrack(pos).point
@@ -1199,12 +1558,12 @@ void _relaxTrackGroup({
       final seg = originalPos >= _kPeakMaxPosition
           ? 9
           : originalPos.floor().clamp(0, 9);
-      final pad = _peakSegmentPad(seg);
+      final pad = _peakSegmentPad(seg, isHorizontal: isHorizontal);
       return nextPos.clamp(seg + pad, seg + 1.0 - pad).toDouble();
     }
     final norm = _normalizeRegularPosition(originalPos);
     final seg = norm.floor().clamp(0, 13);
-    final pad = _regularSegmentPad(seg);
+    final pad = _regularSegmentPad(seg, isHorizontal: isHorizontal);
     final delta = _shortestRegularDelta(norm, nextPos);
     final shifted = (norm - seg) + delta;
     return _normalizeRegularPosition(
@@ -1238,7 +1597,7 @@ void _relaxTrackGroup({
       if (segLen <= 1.0) continue;
 
       final needDp = (_kMinInTransitSeparation - dist) * 0.54;
-      final shiftPos = (needDp / segLen).clamp(0.01, 0.25);
+      final shiftPos = (needDp / segLen).clamp(0.01, 0.28);
       final forwardSign = onPeak
           ? (posB >= posA ? 1.0 : -1.0)
           : (_shortestRegularDelta(posA, posB) >= 0 ? 1.0 : -1.0);
@@ -1307,38 +1666,6 @@ void _stepSpring(
   }
 }
 
-void _stepMorphSpring(
-  _VehicleMorphState state, {
-  required double target,
-  required double elapsedSec,
-  required bool reduceMotion,
-}) {
-  if (reduceMotion) {
-    state.morph = target;
-    state.vel = 0.0;
-    return;
-  }
-  if (elapsedSec <= 0.0) return;
-
-  const fixedStep = 1.0 / 60.0;
-  var remaining = math.min(elapsedSec, 0.75);
-  while (remaining > 1e-5) {
-    final dt = math.min(remaining, fixedStep);
-    remaining -= dt;
-    final opening = target >= state.morph;
-    final k = opening ? 240.0 : 320.0;
-    final c = opening ? 26.0 : 32.0;
-    final acc = (target - state.morph) * k - state.vel * c;
-    state.vel += acc * dt;
-    state.morph = (state.morph + state.vel * dt).clamp(0.0, 1.0).toDouble();
-    if ((target - state.morph).abs() < 0.001 && state.vel.abs() < 0.005) {
-      state.morph = target;
-      state.vel = 0.0;
-      break;
-    }
-  }
-}
-
 class _TrackPos {
   const _TrackPos({required this.onPeak, required this.pos});
   final bool onPeak;
@@ -1374,12 +1701,6 @@ class _StationSpringState {
   bool dualDocked = false;
 }
 
-class _VehicleMorphState {
-  double morph = 0.0;
-  double vel = 0.0;
-  double? otherTrackX;
-}
-
 class _StationVisualState {
   const _StationVisualState({
     required this.dockP,
@@ -1402,8 +1723,6 @@ class _RenderedVehicle {
   const _RenderedVehicle({
     required this.shuttle,
     required this.drawPoint,
-    required this.leftCx,
-    required this.rightCx,
     required this.headingAngle,
     required this.inStationP,
     required this.kineticP,
@@ -1413,8 +1732,6 @@ class _RenderedVehicle {
 
   final TrackedShuttle shuttle;
   final Offset drawPoint;
-  final double leftCx;
-  final double rightCx;
   final double headingAngle;
   final double inStationP;
   final double kineticP;
@@ -1438,34 +1755,41 @@ class _TrackSample {
   final double angleRad;
 }
 
-/// 方案 B 竖向对称双轨（「日」字结构：7×7 普通环线 + 经风云剧场 S 形高峰线）几何模型。
+/// 横/竖双版统一几何模型（14 站普通环线 + 11 站经风云剧场 S 形高峰线）。
 class _TopologyGeometry {
   _TopologyGeometry({
+    required this.orientation,
     required this.size,
     required this.outerRect,
     required this.innerRect,
     required this.outerRadius,
     required this.innerRadius,
     required this.rowYs,
+    required this.colXs,
     required this.labelWidth,
     required this.labelGap,
     required this.isCompact,
   }) {
-    _peakPath = _buildPeakPath();
+    _peakPath = isHorizontal
+        ? _buildHorizontalPeakPath()
+        : _buildVerticalPeakPath();
   }
 
+  final ShuttleTopologyOrientation orientation;
   final Size size;
   final Rect outerRect;
   final Rect innerRect;
   final double outerRadius;
   final double innerRadius;
   final List<double> rowYs;
+  final List<double> colXs;
   final double labelWidth;
   final double labelGap;
   final bool isCompact;
 
   late final Path _peakPath;
 
+  bool get isHorizontal => orientation == ShuttleTopologyOrientation.horizontal;
   double get outerLeft => outerRect.left;
   double get outerRight => outerRect.right;
   double get outerTop => outerRect.top;
@@ -1475,12 +1799,23 @@ class _TopologyGeometry {
   double get innerTop => innerRect.top;
   double get innerBottom => innerRect.bottom;
   double get centerX => outerRect.center.dx;
-  double get bridgeY => rowYs[3];
+  double get centerY => outerRect.center.dy;
+  double get bridgeY => isHorizontal ? centerY : rowYs[3];
+  double get bridgeX => isHorizontal ? colXs[3] : centerX;
   double get innerCorridorWidth => math.max(0.0, innerRight - innerLeft);
+  double get colSpacing => colXs.length >= 2 ? (colXs[1] - colXs[0]).abs() : 84;
   Path get peakPath => _peakPath;
 
   /// 普通环线第 [seg] 段（0..13）在画布上的近似弧长（逻辑像素）。
   double regularSegmentLength(int seg) {
+    if (isHorizontal) {
+      if (seg == 6 || seg == 13) {
+        final vert = math.max(0.0, outerRect.height - 2 * outerRadius);
+        final stub = math.max(0.0, colXs[0] - (outerLeft + outerRadius));
+        return 2 * stub + math.pi * outerRadius + vert;
+      }
+      return colSpacing;
+    }
     if (seg == 6 || seg == 13) {
       final horiz = math.max(0.0, outerRect.width - 2 * outerRadius);
       final stub = math.max(0.0, rowYs[0] - (outerTop + outerRadius));
@@ -1491,6 +1826,17 @@ class _TopologyGeometry {
 
   /// 高峰线第 [seg] 段（0..9）在画布上的近似弧长（逻辑像素）。
   double peakSegmentLength(int seg) {
+    if (isHorizontal) {
+      if (seg == 0 || seg == 9) {
+        final vert = math.max(0.0, innerRect.height - 2 * innerRadius);
+        final stub = math.max(0.0, colXs[0] - (innerLeft + innerRadius));
+        return 2 * stub + math.pi * innerRadius + vert;
+      }
+      if (seg == 4 || seg == 5) {
+        return math.max(1.0, (innerBottom - innerTop) / 2.0);
+      }
+      return colSpacing;
+    }
     if (seg == 0 || seg == 9) {
       final horiz = math.max(0.0, innerRect.width - 2 * innerRadius);
       final stub = math.max(0.0, rowYs[0] - (innerTop + innerRadius));
@@ -1502,14 +1848,51 @@ class _TopologyGeometry {
     return (rowYs[1] - rowYs[0]).abs();
   }
 
-  static _TopologyGeometry compute({required Size size}) {
+  static _TopologyGeometry computeHorizontal({required Size size}) {
+    final width = size.width;
+    const outerLeft = 32.0;
+    final outerRight = math.max(outerLeft + 360.0, width - 32.0);
+    const outerTop = 82.0;
+    const outerBottom = 214.0;
+    final outerRect = Rect.fromLTRB(
+      outerLeft,
+      outerTop,
+      outerRight,
+      outerBottom,
+    );
+    const outerRadius = 24.0;
+    final innerRect = outerRect.deflate(_kTrackGap);
+    const innerRadius = outerRadius - _kTrackGap; // 11.0
+
+    final firstColX = outerLeft + 44.0;
+    final lastColX = outerRight - 44.0;
+    final colXs = List<double>.generate(
+      7,
+      (i) => firstColX + (lastColX - firstColX) * (i / 6.0),
+    );
+
+    return _TopologyGeometry(
+      orientation: ShuttleTopologyOrientation.horizontal,
+      size: size,
+      outerRect: outerRect,
+      innerRect: innerRect,
+      outerRadius: outerRadius,
+      innerRadius: innerRadius,
+      rowYs: const [],
+      colXs: colXs,
+      labelWidth: 63.0,
+      labelGap: 14.0,
+      isCompact: false,
+    );
+  }
+
+  static _TopologyGeometry computeVertical({required Size size}) {
     final width = size.width;
     final height = size.height;
     final isCompact = width < 330.0;
     final maxContentWidth = width >= 520.0 ? 480.0 : width;
     final outerPad = isCompact ? 4.0 : 6.0;
-    // 紧扣外框最大外缘 6.70 + 1.10 = 7.80dp，15.5dp 轨心净距可保证放大后仍留 7.7dp 纯白留白
-    final labelGap = isCompact ? 13.0 : 15.5;
+    final labelGap = isCompact ? 14.5 : 17.5;
     final available = (maxContentWidth - outerPad * 2 - labelGap * 2).clamp(
       176.0,
       480.0,
@@ -1532,7 +1915,7 @@ class _TopologyGeometry {
 
     const outerRadius = 26.0;
     final innerRect = outerRect.deflate(_kTrackGap);
-    const innerRadius = outerRadius - _kTrackGap; // 13.0，四角严格同心
+    const innerRadius = outerRadius - _kTrackGap; // 13.0
 
     final firstRowY = outerTop + outerRadius + 16.0;
     final lastRowY = outerBottom - outerRadius - 16.0;
@@ -1542,20 +1925,60 @@ class _TopologyGeometry {
     );
 
     return _TopologyGeometry(
+      orientation: ShuttleTopologyOrientation.vertical,
       size: size,
       outerRect: outerRect,
       innerRect: innerRect,
       outerRadius: outerRadius,
       innerRadius: innerRadius,
       rowYs: rowYs,
+      colXs: const [],
       labelWidth: labelWidth,
       labelGap: labelGap,
       isCompact: isCompact,
     );
   }
 
-  /// 构建高峰线 S 形路径：行政楼南 → 东 U 弯 → 行政楼北..明德楼 → 中央风云剧场桥 → 中苑老食堂..滨江楼 → 西 U 弯 → 滨江食堂。
-  Path _buildPeakPath() {
+  /// 横版高峰线 S 形路径：行政楼南(右下) → 东 U 弯 → 行政楼北..明德楼(上排) → 中央竖桥风云剧场 → 中苑老食堂..滨江楼(下排) → 西 U 弯 → 滨江食堂(左上)。
+  Path _buildHorizontalPeakPath() {
+    const br = 10.0;
+    final xm = colXs[3];
+    final p = Path();
+    p.moveTo(colXs[6], innerBottom);
+    p.lineTo(innerRight - innerRadius, innerBottom);
+    p.arcToPoint(
+      Offset(innerRight, innerBottom - innerRadius),
+      radius: Radius.circular(innerRadius),
+      clockwise: false,
+    );
+    p.lineTo(innerRight, innerTop + innerRadius);
+    p.arcToPoint(
+      Offset(innerRight - innerRadius, innerTop),
+      radius: Radius.circular(innerRadius),
+      clockwise: false,
+    );
+    p.lineTo(xm + br, innerTop);
+    p.quadraticBezierTo(xm, innerTop, xm, innerTop + br);
+    p.lineTo(xm, innerBottom - br);
+    p.quadraticBezierTo(xm, innerBottom, xm - br, innerBottom);
+    p.lineTo(innerLeft + innerRadius, innerBottom);
+    p.arcToPoint(
+      Offset(innerLeft, innerBottom - innerRadius),
+      radius: Radius.circular(innerRadius),
+      clockwise: true,
+    );
+    p.lineTo(innerLeft, innerTop + innerRadius);
+    p.arcToPoint(
+      Offset(innerLeft + innerRadius, innerTop),
+      radius: Radius.circular(innerRadius),
+      clockwise: true,
+    );
+    p.lineTo(colXs[0], innerTop);
+    return p;
+  }
+
+  /// 竖版高峰线 S 形路径。
+  Path _buildVerticalPeakPath() {
     const br = 10.0;
     final p = Path();
     p.moveTo(innerRight, rowYs[0]);
@@ -1593,6 +2016,15 @@ class _TopologyGeometry {
 
   /// 站点在普通环线外轨（或中央桥）上的中心锚点。
   Offset stationCenter(ShuttleTopologyStation station) {
+    if (isHorizontal) {
+      if (station.side == ShuttleTopologySide.centerPeakBridge) {
+        return Offset(colXs[3], centerY);
+      }
+      final x = colXs[6 - station.sideOrder.clamp(0, 6)];
+      return station.side == ShuttleTopologySide.leftNorthRoad
+          ? Offset(x, outerTop)
+          : Offset(x, outerBottom);
+    }
     final y = rowYs[station.sideOrder.clamp(0, 6)];
     return switch (station.side) {
       ShuttleTopologySide.leftNorthRoad => Offset(outerLeft, y),
@@ -1603,6 +2035,15 @@ class _TopologyGeometry {
 
   /// 站点在高峰线内轨（或中央桥）上的锚点。
   Offset peakAnchor(ShuttleTopologyStation station) {
+    if (isHorizontal) {
+      if (station.side == ShuttleTopologySide.centerPeakBridge) {
+        return Offset(colXs[3], centerY);
+      }
+      final x = colXs[6 - station.sideOrder.clamp(0, 6)];
+      return station.side == ShuttleTopologySide.leftNorthRoad
+          ? Offset(x, innerTop)
+          : Offset(x, innerBottom);
+    }
     final y = rowYs[station.sideOrder.clamp(0, 6)];
     return switch (station.side) {
       ShuttleTopologySide.leftNorthRoad => Offset(innerLeft, y),
@@ -1612,7 +2053,244 @@ class _TopologyGeometry {
   }
 
   /// 将普通环线连续站序 `pos ∈ [0, 14)` 映射到外轨点与顺时针切线角。
-  _TrackSample sampleRegularLoop(double rawPos) {
+  _TrackSample sampleRegularLoop(double rawPos) => isHorizontal
+      ? _sampleHorizontalRegular(rawPos)
+      : _sampleVerticalRegular(rawPos);
+
+  /// 将高峰线连续站序 `pos ∈ [0, 10]` 映射到紫轨 S 形路径点与正向切线角。
+  _TrackSample samplePeakTrack(double rawPos) => isHorizontal
+      ? _sampleHorizontalPeak(rawPos)
+      : _sampleVerticalPeak(rawPos);
+
+  _TrackSample _sampleHorizontalRegular(double rawPos) {
+    final pos = _normalizeRegularPosition(rawPos);
+    final r = outerRadius;
+    final stubLen = math.max(0.0, colXs[0] - (outerLeft + r));
+    final vertLen = math.max(0.0, outerRect.height - 2 * r);
+    final arcLen = (math.pi / 2) * r;
+    final curveTotal = 2 * stubLen + 2 * arcLen + vertLen;
+
+    // 0..6: 下排南路（东→西：col 6 -> col 0）
+    if (pos < 6.0) {
+      final seg = pos.floor().clamp(0, 5);
+      final frac = pos - seg;
+      final x = colXs[6 - seg] + (colXs[5 - seg] - colXs[6 - seg]) * frac;
+      return _TrackSample(point: Offset(x, outerBottom), angleRad: math.pi);
+    }
+    // 6..7: 左端西 U 弯（滨江楼 -> 滨江食堂，顺时针向上）
+    if (pos < 7.0) {
+      var d = (pos - 6.0) * curveTotal;
+      if (d <= stubLen) {
+        return _TrackSample(
+          point: Offset(colXs[0] - d, outerBottom),
+          angleRad: math.pi,
+        );
+      }
+      d -= stubLen;
+      if (d <= arcLen) {
+        final theta = math.pi / 2 + d / r;
+        return _TrackSample(
+          point: Offset(
+            outerLeft + r + r * math.cos(theta),
+            outerBottom - r + r * math.sin(theta),
+          ),
+          angleRad: theta + math.pi / 2,
+        );
+      }
+      d -= arcLen;
+      if (d <= vertLen) {
+        return _TrackSample(
+          point: Offset(outerLeft, (outerBottom - r) - d),
+          angleRad: -math.pi / 2,
+        );
+      }
+      d -= vertLen;
+      if (d <= arcLen) {
+        final theta = math.pi + d / r;
+        return _TrackSample(
+          point: Offset(
+            outerLeft + r + r * math.cos(theta),
+            outerTop + r + r * math.sin(theta),
+          ),
+          angleRad: theta + math.pi / 2,
+        );
+      }
+      d -= arcLen;
+      return _TrackSample(
+        point: Offset(outerLeft + r + d, outerTop),
+        angleRad: 0.0,
+      );
+    }
+    // 7..13: 上排北路（西→东：col 0 -> col 6）
+    if (pos < 13.0) {
+      final local = pos - 7.0;
+      final seg = local.floor().clamp(0, 5);
+      final frac = local - seg;
+      final x = colXs[seg] + (colXs[seg + 1] - colXs[seg]) * frac;
+      return _TrackSample(point: Offset(x, outerTop), angleRad: 0.0);
+    }
+    // 13..14: 右端东 U 弯（行政楼北 -> 行政楼南，顺时针向下）
+    var d = (pos - 13.0) * curveTotal;
+    if (d <= stubLen) {
+      return _TrackSample(point: Offset(colXs[6] + d, outerTop), angleRad: 0.0);
+    }
+    d -= stubLen;
+    if (d <= arcLen) {
+      final theta = -math.pi / 2 + d / r;
+      return _TrackSample(
+        point: Offset(
+          outerRight - r + r * math.cos(theta),
+          outerTop + r + r * math.sin(theta),
+        ),
+        angleRad: theta + math.pi / 2,
+      );
+    }
+    d -= arcLen;
+    if (d <= vertLen) {
+      return _TrackSample(
+        point: Offset(outerRight, outerTop + r + d),
+        angleRad: math.pi / 2,
+      );
+    }
+    d -= vertLen;
+    if (d <= arcLen) {
+      final theta = d / r;
+      return _TrackSample(
+        point: Offset(
+          outerRight - r + r * math.cos(theta),
+          outerBottom - r + r * math.sin(theta),
+        ),
+        angleRad: theta + math.pi / 2,
+      );
+    }
+    d -= arcLen;
+    return _TrackSample(
+      point: Offset((outerRight - r) - d, outerBottom),
+      angleRad: math.pi,
+    );
+  }
+
+  _TrackSample _sampleHorizontalPeak(double rawPos) {
+    final pos = rawPos.clamp(0.0, _kPeakMaxPosition).toDouble();
+    final r = innerRadius;
+    final stubLen = math.max(0.0, (innerRight - r) - colXs[6]);
+    final vertLen = math.max(0.0, innerRect.height - 2 * r);
+    final arcLen = (math.pi / 2) * r;
+    final curveTotal = 2 * stubLen + 2 * arcLen + vertLen;
+
+    // 0..1: 右端东 U 弯（行政楼南 -> 行政楼北，逆时针向上）
+    if (pos < 1.0) {
+      var d = pos * curveTotal;
+      if (d <= stubLen) {
+        return _TrackSample(
+          point: Offset(colXs[6] + d, innerBottom),
+          angleRad: 0.0,
+        );
+      }
+      d -= stubLen;
+      if (d <= arcLen) {
+        final theta = math.pi / 2 - d / r;
+        return _TrackSample(
+          point: Offset(
+            innerRight - r + r * math.cos(theta),
+            innerBottom - r + r * math.sin(theta),
+          ),
+          angleRad: theta - math.pi / 2,
+        );
+      }
+      d -= arcLen;
+      if (d <= vertLen) {
+        return _TrackSample(
+          point: Offset(innerRight, (innerBottom - r) - d),
+          angleRad: -math.pi / 2,
+        );
+      }
+      d -= vertLen;
+      if (d <= arcLen) {
+        final theta = -d / r;
+        return _TrackSample(
+          point: Offset(
+            innerRight - r + r * math.cos(theta),
+            innerTop + r + r * math.sin(theta),
+          ),
+          angleRad: theta - math.pi / 2,
+        );
+      }
+      d -= arcLen;
+      return _TrackSample(
+        point: Offset((innerRight - r) - d, innerTop),
+        angleRad: math.pi,
+      );
+    }
+    // 1..4: 上排右到左（行政楼北 -> 明德楼）
+    if (pos < 4.0) {
+      final local = pos - 1.0;
+      final seg = local.floor().clamp(0, 2);
+      final frac = local - seg;
+      final x = colXs[6 - seg] + (colXs[5 - seg] - colXs[6 - seg]) * frac;
+      return _TrackSample(point: Offset(x, innerTop), angleRad: math.pi);
+    }
+    // 4..6: 中央竖桥（明德楼 -> 风云剧场 -> 中苑老食堂）
+    if (pos < 6.0) {
+      final u = (pos - 4.0) / 2.0;
+      return _TrackSample(
+        point: Offset(colXs[3], innerTop + (innerBottom - innerTop) * u),
+        angleRad: math.pi / 2,
+      );
+    }
+    // 6..9: 下排右到左（中苑老食堂 -> 滨江楼）
+    if (pos < 9.0) {
+      final local = pos - 6.0;
+      final seg = local.floor().clamp(0, 2);
+      final frac = local - seg;
+      final x = colXs[3 - seg] + (colXs[2 - seg] - colXs[3 - seg]) * frac;
+      return _TrackSample(point: Offset(x, innerBottom), angleRad: math.pi);
+    }
+    // 9..10: 左端西 U 弯（滨江楼 -> 滨江食堂，顺时针向上）
+    var d = (pos - 9.0) * curveTotal;
+    if (d <= stubLen) {
+      return _TrackSample(
+        point: Offset(colXs[0] - d, innerBottom),
+        angleRad: math.pi,
+      );
+    }
+    d -= stubLen;
+    if (d <= arcLen) {
+      final theta = math.pi / 2 + d / r;
+      return _TrackSample(
+        point: Offset(
+          innerLeft + r + r * math.cos(theta),
+          innerBottom - r + r * math.sin(theta),
+        ),
+        angleRad: theta + math.pi / 2,
+      );
+    }
+    d -= arcLen;
+    if (d <= vertLen) {
+      return _TrackSample(
+        point: Offset(innerLeft, (innerBottom - r) - d),
+        angleRad: -math.pi / 2,
+      );
+    }
+    d -= vertLen;
+    if (d <= arcLen) {
+      final theta = math.pi + d / r;
+      return _TrackSample(
+        point: Offset(
+          innerLeft + r + r * math.cos(theta),
+          innerTop + r + r * math.sin(theta),
+        ),
+        angleRad: theta + math.pi / 2,
+      );
+    }
+    d -= arcLen;
+    return _TrackSample(
+      point: Offset(innerLeft + r + d, innerTop),
+      angleRad: 0.0,
+    );
+  }
+
+  _TrackSample _sampleVerticalRegular(double rawPos) {
     final pos = _normalizeRegularPosition(rawPos);
     final r = outerRadius;
     final straightTop = outerTop + r;
@@ -1726,8 +2404,7 @@ class _TopologyGeometry {
     );
   }
 
-  /// 将高峰线连续站序 `pos ∈ [0, 10]` 映射到紫轨 S 形路径点与正向切线角。
-  _TrackSample samplePeakTrack(double rawPos) {
+  _TrackSample _sampleVerticalPeak(double rawPos) {
     final pos = rawPos.clamp(0.0, _kPeakMaxPosition).toDouble();
     final r = innerRadius;
     final horizLen = math.max(0.0, innerRect.width - 2 * r);
@@ -1927,9 +2604,9 @@ class _ShuttleTopologyPainter extends CustomPainter {
       return _StationShape(
         isCapsule: true,
         x1: math.min(outer.dx, inner.dx),
-        y1: outer.dy,
+        y1: math.min(outer.dy, inner.dy),
         x2: math.max(outer.dx, inner.dx),
-        y2: outer.dy,
+        y2: math.max(outer.dy, inner.dy),
         radius: rad,
       );
     }
@@ -1943,13 +2620,15 @@ class _ShuttleTopologyPainter extends CustomPainter {
         ? _kSingleTrackDualHalfOffset * p.clamp(0.0, 1.0)
         : 0.0;
     if (dualSpan > 0.2) {
-      final isHoriz = station.side == ShuttleTopologySide.centerPeakBridge;
+      final dualAlongX = geometry.isHorizontal
+          ? station.side != ShuttleTopologySide.centerPeakBridge
+          : station.side == ShuttleTopologySide.centerPeakBridge;
       return _StationShape(
         isCapsule: true,
-        x1: isHoriz ? center.dx - dualSpan : center.dx,
-        y1: isHoriz ? center.dy : center.dy - dualSpan,
-        x2: isHoriz ? center.dx + dualSpan : center.dx,
-        y2: isHoriz ? center.dy : center.dy + dualSpan,
+        x1: dualAlongX ? center.dx - dualSpan : center.dx,
+        y1: dualAlongX ? center.dy : center.dy - dualSpan,
+        x2: dualAlongX ? center.dx + dualSpan : center.dx,
+        y2: dualAlongX ? center.dy : center.dy + dualSpan,
         radius: rad,
       );
     }
@@ -1970,6 +2649,21 @@ class _ShuttleTopologyPainter extends CustomPainter {
       fontWeight: FontWeight.w800,
       height: 1.0,
     );
+    if (geometry.isHorizontal) {
+      _paintVerticalCaption(
+        canvas,
+        text: '西·滨江',
+        style: style,
+        center: Offset(13.0, geometry.centerY),
+      );
+      _paintVerticalCaption(
+        canvas,
+        text: '东·行政楼',
+        style: style,
+        center: Offset(geometry.size.width - 13.0, geometry.centerY),
+      );
+      return;
+    }
     _paintCenteredText(
       canvas,
       text: '东 · 行政楼',
@@ -2010,6 +2704,45 @@ class _ShuttleTopologyPainter extends CustomPainter {
     canvas.drawPath(geometry.peakPath, peakPaint);
   }
 
+  /// 绘制行驶态车辆的轨内弯曲微尾流（位于轨道表面、车站标记下方，严控在 11dp 轨宽内）。
+  void _drawTrackWakes(Canvas canvas) {
+    final pulse = reduceMotion ? 0.85 : (0.76 + 0.24 * math.sin(nowSec * 4.0));
+    for (final item in vehicles) {
+      final pts = item.wakePoints;
+      if (pts.length < 2) continue;
+      final effectiveK =
+          item.kineticP * (1.0 - item.inStationP.clamp(0.0, 1.0));
+      if (effectiveK <= 0.04) continue;
+      final ringColor = mtrPalette.ringColorFor(item.shuttle.direction);
+      final wakeCoreColor = Color.lerp(ringColor, Colors.white, 0.50)!;
+      final segCount = pts.length - 1;
+      for (var i = 0; i < segCount; i++) {
+        final frac = i / segCount;
+        final fade = math.pow(1.0 - frac, 1.85).toDouble() * effectiveK * pulse;
+        if (fade <= 0.01) continue;
+        final width = 4.0 + (0.9 - 4.0) * frac;
+        canvas.drawLine(
+          pts[i],
+          pts[i + 1],
+          Paint()
+            ..color = ringColor.withValues(alpha: (0.28 * fade).clamp(0.0, 1.0))
+            ..strokeWidth = width
+            ..strokeCap = StrokeCap.round,
+        );
+        canvas.drawLine(
+          pts[i],
+          pts[i + 1],
+          Paint()
+            ..color = wakeCoreColor.withValues(
+              alpha: (0.16 * fade).clamp(0.0, 1.0),
+            )
+            ..strokeWidth = math.max(0.5, width * 0.28)
+            ..strokeCap = StrokeCap.round,
+        );
+      }
+    }
+  }
+
   void _drawDockRipples(Canvas canvas) {
     if (reduceMotion) return;
     for (final s in shuttleTopologyStations) {
@@ -2025,7 +2758,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
       final p1 = nowSec % 1.55;
       final p2 = (nowSec + 0.77) % 1.55;
       _drawMeniscusWave(canvas, shape, st.ringColor, p1, strength);
-      _drawMeniscusWave(canvas, shape, st.ringColor, p2, strength * 0.62);
+      _drawMeniscusWave(canvas, shape, st.ringColor, p2, strength * 0.58);
     }
   }
 
@@ -2043,49 +2776,24 @@ class _ShuttleTopologyPainter extends CustomPainter {
     final strength =
         intensity * _ramp(p / 0.16) * math.pow(1.0 - p, 1.35).toDouble();
     if (strength <= 0.01) return;
-    final bandW = 1.9 * (1.0 - 0.55 * travel) + 0.55;
-
-    if (shape.isCapsule) {
-      final rrect = shape.toRRect(expand);
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..color = color.withValues(alpha: (0.34 * strength).clamp(0.0, 1.0))
-          ..strokeWidth = bandW * 1.45,
-      );
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..color = Colors.white.withValues(
-            alpha: (0.68 * strength).clamp(0.0, 1.0),
-          )
-          ..strokeWidth = math.max(0.65, bandW * 0.45),
-      );
-    } else {
-      final center = Offset(shape.cx, shape.cy);
-      final rad = shape.radius + expand;
-      final outerR = rad + bandW;
-      final innerRatio = math.max(0.0, (rad - bandW) / outerR);
-      double stop(double f) => innerRatio + (1.0 - innerRatio) * f;
-      final gradient = RadialGradient(
-        colors: [
-          color.withValues(alpha: 0.0),
-          color.withValues(alpha: (0.24 * strength).clamp(0.0, 1.0)),
-          Colors.white.withValues(alpha: (0.74 * strength).clamp(0.0, 1.0)),
-          color.withValues(alpha: (0.58 * strength).clamp(0.0, 1.0)),
-          color.withValues(alpha: 0.0),
-        ],
-        stops: [stop(0.0), stop(0.35), stop(0.60), stop(0.82), 1.0],
-      );
-      final bounds = Rect.fromCircle(center: center, radius: outerR);
-      canvas.drawCircle(
-        center,
-        outerR,
-        Paint()..shader = gradient.createShader(bounds),
-      );
-    }
+    final bandW = 1.8 * (1.0 - 0.55 * travel) + 0.5;
+    final rrect = shape.toRRect(expand);
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = color.withValues(alpha: (0.30 * strength).clamp(0.0, 1.0))
+        ..strokeWidth = bandW * 1.4,
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = Colors.white.withValues(
+          alpha: (0.45 * strength).clamp(0.0, 1.0),
+        )
+        ..strokeWidth = math.max(0.6, bandW * 0.4),
+    );
   }
 
   void _drawStations(Canvas canvas) {
@@ -2104,7 +2812,7 @@ class _ShuttleTopologyPainter extends CustomPainter {
       final strokeColor = isSel
           ? mtrPalette.innerRingInk
           : Color.lerp(mtrPalette.stationStroke, st.inkColor, _ramp(clampedP))!;
-      final strokeWidth = isSel ? 2.35 : (2.10 + 0.10 * clampedP);
+      final strokeWidth = isSel ? 2.35 : (2.10 + 0.15 * clampedP);
 
       if (shape.isCapsule) {
         final rrect = shape.toRRect();
@@ -2113,7 +2821,6 @@ class _ShuttleTopologyPainter extends CustomPainter {
           Paint()..color = mtrPalette.stationFill.withValues(alpha: alpha),
         );
 
-        // 双车同时停靠时在胶囊正中绘制 1dp 极轻分隔微线，视觉均衡对称
         if (st.dualDocked && clampedP > 0.3) {
           final halfLen = math.max(2.0, shape.radius - strokeWidth * 0.5 - 1.6);
           final p1 = shape.isVertical
@@ -2159,57 +2866,18 @@ class _ShuttleTopologyPainter extends CustomPainter {
     }
   }
 
-  /// 绘制行驶态车辆的轨内弯曲微尾流（位于轨道表面、车站标记下方，严控在 11dp 轨宽内）。
-  void _drawTrackWakes(Canvas canvas) {
-    final pulse = reduceMotion ? 0.85 : (0.76 + 0.24 * math.sin(nowSec * 4.4));
-    for (final item in vehicles) {
-      final pts = item.wakePoints;
-      if (pts.length < 2) continue;
-      final effectiveK =
-          item.kineticP * (1.0 - item.inStationP.clamp(0.0, 1.0));
-      if (effectiveK <= 0.04) continue;
-      final ringColor = mtrPalette.ringColorFor(item.shuttle.direction);
-      final wakeCoreColor = Color.lerp(ringColor, Colors.white, 0.50)!;
-      final segCount = pts.length - 1;
-      for (var i = 0; i < segCount; i++) {
-        final frac = i / segCount;
-        final fade = math.pow(1.0 - frac, 1.85).toDouble() * effectiveK * pulse;
-        if (fade <= 0.01) continue;
-        final width = 4.0 + (0.9 - 4.0) * frac;
-        canvas.drawLine(
-          pts[i],
-          pts[i + 1],
-          Paint()
-            ..color = ringColor.withValues(alpha: (0.28 * fade).clamp(0.0, 1.0))
-            ..strokeWidth = width
-            ..strokeCap = StrokeCap.round,
-        );
-        canvas.drawLine(
-          pts[i],
-          pts[i + 1],
-          Paint()
-            ..color = wakeCoreColor.withValues(
-              alpha: (0.18 * fade).clamp(0.0, 1.0),
-            )
-            ..strokeWidth = math.max(0.5, width * 0.28)
-            ..strokeCap = StrokeCap.round,
-        );
-      }
-    }
-  }
-
   void _drawVehicles(Canvas canvas) {
     for (final item in vehicles) {
-      _drawEnamelVehicleRing(canvas, item);
+      _drawTopDownBus(canvas, item);
     }
   }
 
-  /// 紧扣态在白/暗底上的高对比珐琅色（浅色外环黄提纯为琥珀金，避免白底泛淡）。
-  Color _cradleRingColor(ShuttleLoopDirection direction) {
+  /// 俯视顺轨小巴车身主色（蓝 = 内环、黄 = 外环、灰 = 方向待判定）。
+  Color _busBodyColor(ShuttleLoopDirection direction) {
     if (appPalette.isDark) {
       return switch (direction) {
-        ShuttleLoopDirection.inner => const Color(0xFF38BDF8),
-        ShuttleLoopDirection.outer => const Color(0xFFFACC15),
+        ShuttleLoopDirection.inner => const Color(0xFF0EA5E9),
+        ShuttleLoopDirection.outer => const Color(0xFFEAB308),
         ShuttleLoopDirection.unknown => mtrPalette.unknownRing,
       };
     }
@@ -2220,145 +2888,159 @@ class _ShuttleTopologyPainter extends CustomPainter {
     };
   }
 
-  /// ② 珐琅光学透镜环（支持正圆 ↔ 同心椭圆胶囊环平滑形变，行驶态叠加前缘航向迎光月牙弧）。
-  void _drawEnamelVehicleRing(Canvas canvas, _RenderedVehicle item) {
+  /// 样式 B：俯视顺轨小巴图标（车宽 9.0dp 严控在 11dp 轨宽内，车头挡风玻璃指示行进方向）。
+  void _drawTopDownBus(Canvas canvas, _RenderedVehicle item) {
     final isDark = appPalette.isDark;
     final p = item.inStationP.clamp(0.0, 1.0);
     final k = item.kineticP.clamp(0.0, 1.0) * (1.0 - p);
-    final speedNorm = (item.shuttle.speedKmh / 18.0).clamp(0.0, 1.0).toDouble();
-    final breathFreq = 1.15 + (2.05 - 1.15) * k * speedNorm;
-    final breathe = reduceMotion
-        ? 0.5
-        : 0.5 + 0.5 * math.sin(nowSec * math.pi * breathFreq);
-
-    final trackColor = mtrPalette.ringColorFor(item.shuttle.direction);
-    final cradleColor = _cradleRingColor(item.shuttle.direction);
-    final ringColor = Color.lerp(trackColor, cradleColor, p)!;
-
-    final halfSpan = (item.rightCx - item.leftCx).abs() / 2.0;
-    const outerR = _kBusOuterRadius;
-    final strokeW = 2.05 + 0.15 * p;
-    final strokeR = outerR - strokeW * 0.5;
-
-    RRect stadium(double rad) => RRect.fromRectAndRadius(
-      Rect.fromLTRB(-halfSpan - rad, -rad, halfSpan + rad, rad),
-      Radius.circular(rad),
-    );
+    final bodyColor = _busBodyColor(item.shuttle.direction);
+    final roofColor = Color.lerp(bodyColor, Colors.white, 0.32)!;
+    final glassColor = isDark
+        ? const Color(0xFF0F172A)
+        : const Color(0xFF172540);
+    const len = _kBusLength;
+    const wid = _kBusWidth;
 
     canvas.save();
     canvas.translate(item.drawPoint.dx, item.drawPoint.dy);
+    canvas.rotate(item.headingAngle);
 
     if (item.isSelected) {
       canvas.drawRRect(
-        stadium(outerR + 3.0),
+        RRect.fromRectAndRadius(
+          const Rect.fromLTRB(
+            -len / 2 - 2.6,
+            -wid / 2 - 2.6,
+            len / 2 + 2.6,
+            wid / 2 + 2.6,
+          ),
+          const Radius.circular(5.5),
+        ),
         Paint()
           ..style = PaintingStyle.stroke
-          ..color = ringColor.withValues(alpha: 0.92)
+          ..color = bodyColor.withValues(alpha: 0.92)
           ..strokeWidth = 1.4,
       );
     }
 
-    // 1. 轨面暗底护垫：进站进入纯白/纯暗套环后完全褪去，消除灰边
-    final backingAlpha = (isDark ? 0.28 : 0.25) * (1.0 - p);
-    if (backingAlpha > 0.008) {
-      canvas.drawRRect(
-        stadium(outerR),
-        Paint()
-          ..color = const Color(0xFF0C101C).withValues(alpha: backingAlpha),
+    // 1. 行驶态极轻前车灯光锥（柔和克制，辅助区分车头朝向与运动状态）
+    if (k > 0.08) {
+      final beamRect = const Rect.fromLTRB(
+        len / 2 - 1.0,
+        -wid * 0.52,
+        len / 2 + 6.5,
+        wid * 0.52,
       );
+      final beamShader = LinearGradient(
+        begin: Alignment.centerLeft,
+        end: Alignment.centerRight,
+        colors: [
+          Colors.white.withValues(alpha: (0.28 * k).clamp(0.0, 1.0)),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(beamRect);
+      final beamPath = Path()
+        ..moveTo(len / 2 - 0.5, -wid * 0.34)
+        ..lineTo(len / 2 + 6.5, -wid * 0.52)
+        ..lineTo(len / 2 + 6.5, wid * 0.52)
+        ..lineTo(len / 2 - 0.5, wid * 0.34)
+        ..close();
+      canvas.drawPath(beamPath, Paint()..shader = beamShader);
     }
 
-    // 2. 清透玻璃内芯
-    final coreTrackAlpha = 0.15 + 0.10 * breathe;
-    final coreCradleAlpha = isDark
-        ? (0.18 + 0.08 * breathe)
-        : (0.12 + 0.07 * breathe);
-    final coreAlpha = coreTrackAlpha + (coreCradleAlpha - coreTrackAlpha) * p;
-    canvas.drawRRect(
-      stadium(strokeR),
-      Paint()..color = ringColor.withValues(alpha: coreAlpha),
-    );
-
-    // 3. 主体清透釉环（外缘 = 5.00dp，与 5.60dp 站框内壁精准留白 0.60dp）
-    final strokeAlpha =
-        (0.84 + 0.14 * breathe) +
-        ((0.96 + 0.04 * breathe) - (0.84 + 0.14 * breathe)) * p;
-    canvas.drawRRect(
-      stadium(strokeR),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..color = ringColor.withValues(alpha: strokeAlpha.clamp(0.0, 1.0))
-        ..strokeWidth = strokeW,
-    );
-
-    // 4. 4 段对角高光釉边（顺行驶方向轻柔扫光，内收于 outerR 内不侵占扣缝）
-    final sweepFreq = 2.0 + (3.2 - 2.0) * k;
-    final sweepA =
-        item.headingAngle -
-        0.8 +
-        (reduceMotion ? 0.0 : math.sin(nowSec * sweepFreq) * 0.45);
-    final gradR = outerR + halfSpan;
-    final lx = math.cos(sweepA) * gradR;
-    final ly = math.sin(sweepA) * outerR;
-    final hiAlpha = 0.56 + ((isDark ? 0.62 : 0.48) - 0.56) * p;
-    final lipShader = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [
-        Colors.white.withValues(alpha: 0.10 * hiAlpha),
-        Colors.white.withValues(alpha: hiAlpha),
-        Colors.white.withValues(alpha: 0.03),
-        const Color(0xFF0F172A).withValues(alpha: 0.14),
-        Colors.white.withValues(alpha: 0.24 * hiAlpha),
-      ],
-      stops: const [0.0, 0.28, 0.55, 0.84, 1.0],
-    ).createShader(Rect.fromPoints(Offset(-lx, -ly), Offset(lx, ly)));
-    canvas.drawRRect(
-      stadium(outerR - 0.42),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..shader = lipShader
-        ..strokeWidth = 0.72,
-    );
-
-    // 5. 行驶态前缘柔光釉弧（与车环本色融合，克制指示行进方向，不出现生硬白点）
-    if (k > 0.04 && halfSpan < 0.5) {
-      final arcSpan = 0.48 + (0.78 - 0.48) * speedNorm;
-      final shimmer = reduceMotion
-          ? 0.82
-          : (0.72 + 0.28 * math.sin(nowSec * 3.8));
-      final leadColor = Color.lerp(ringColor, Colors.white, 0.65)!;
-      final leadR = outerR - 0.56;
-      canvas.drawArc(
-        Rect.fromCircle(center: Offset.zero, radius: leadR),
-        item.headingAngle - arcSpan,
-        arcSpan * 2.0,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..color = leadColor.withValues(
-            alpha: (0.46 * k * shimmer).clamp(0.0, 1.0),
-          )
-          ..strokeWidth = 0.88
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-
-    // 6. 进站中央光学芯标（单站为圆点，胶囊舒展时同步拉伸为对称短光条）
-    if (p > 0.04) {
-      final coreHalfSpan = halfSpan * 0.38;
-      final dotR = (1.35 + 0.18 * breathe) * _ramp(p);
+    // 2. 轨道护边（在红/紫轨道上用净白/暗底护边清晰分离，进站后自动褪淡融入站框）
+    final rimAlpha = 0.95 * (1.0 - p);
+    if (rimAlpha > 0.02) {
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTRB(-coreHalfSpan - dotR, -dotR, coreHalfSpan + dotR, dotR),
-          Radius.circular(dotR),
+          const Rect.fromLTRB(
+            -len / 2 - 0.9,
+            -wid / 2 - 0.9,
+            len / 2 + 0.9,
+            wid / 2 + 0.9,
+          ),
+          const Radius.circular(4.3),
         ),
         Paint()
-          ..color = (isDark ? Colors.white : cradleColor).withValues(
-            alpha: 0.92 * p,
-          ),
+          ..color = (isDark ? const Color(0xFF1C1D21) : Colors.white)
+              .withValues(alpha: rimAlpha),
       );
     }
+
+    // 3. 车身主体
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(-len / 2, -wid / 2, len / 2, wid / 2),
+        const Radius.circular(3.6),
+      ),
+      Paint()..color = bodyColor,
+    );
+
+    // 4. 前挡风玻璃（车头 +X 侧，深色弧形窗明确指示行驶方向）
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(
+          len / 2 - 4.0,
+          -wid / 2 + 1.2,
+          len / 2 - 1.3,
+          wid / 2 - 1.2,
+        ),
+        const Radius.circular(1.1),
+      ),
+      Paint()..color = glassColor.withValues(alpha: 0.86),
+    );
+
+    // 5. 车顶浅色顶盖与双段天窗/空调包
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(
+          -len / 2 + 2.2,
+          -wid / 2 + 1.7,
+          len / 2 - 4.6,
+          wid / 2 - 1.7,
+        ),
+        const Radius.circular(1.6),
+      ),
+      Paint()..color = roofColor.withValues(alpha: 0.85),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(
+          -len / 2 + 3.2,
+          -wid / 2 + 2.5,
+          -len / 2 + 5.6,
+          wid / 2 - 2.5,
+        ),
+        const Radius.circular(0.7),
+      ),
+      Paint()..color = Colors.white.withValues(alpha: 0.65),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(
+          -len / 2 + 6.5,
+          -wid / 2 + 2.5,
+          -len / 2 + 8.6,
+          wid / 2 - 2.5,
+        ),
+        const Radius.circular(0.7),
+      ),
+      Paint()..color = Colors.white.withValues(alpha: 0.65),
+    );
+
+    // 6. 后窗细线
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(
+          -len / 2 + 0.9,
+          -wid / 2 + 1.8,
+          -len / 2 + 1.8,
+          wid / 2 - 1.8,
+        ),
+        const Radius.circular(0.4),
+      ),
+      Paint()..color = glassColor.withValues(alpha: 0.55),
+    );
 
     canvas.restore();
   }
@@ -2380,9 +3062,29 @@ class _ShuttleTopologyPainter extends CustomPainter {
     );
   }
 
+  void _paintVerticalCaption(
+    Canvas canvas, {
+    required String text,
+    required TextStyle style,
+    required Offset center,
+  }) {
+    final chars = text.runes.map(String.fromCharCode).toList(growable: false);
+    const step = 13.5;
+    final startY = center.dy - ((chars.length - 1) * step) / 2.0;
+    for (var i = 0; i < chars.length; i++) {
+      _paintCenteredText(
+        canvas,
+        text: chars[i],
+        style: style,
+        center: Offset(center.dx, startY + i * step),
+      );
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _ShuttleTopologyPainter oldDelegate) =>
       oldDelegate.nowSec != nowSec ||
+      oldDelegate.geometry.orientation != geometry.orientation ||
       oldDelegate.filter != filter ||
       oldDelegate.selectedStationId != selectedStationId ||
       oldDelegate.vehicles != vehicles ||

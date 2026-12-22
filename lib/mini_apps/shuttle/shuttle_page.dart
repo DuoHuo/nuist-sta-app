@@ -37,6 +37,8 @@ class ShuttlePage extends StatefulWidget {
 class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
   late final ShuttleMiniController _controller;
   bool _routeActive = true;
+  ShuttleTopologyOrientation _orientation =
+      ShuttleTopologyOrientation.horizontal;
 
   @override
   void initState() {
@@ -150,22 +152,45 @@ class _ShuttlePageState extends State<ShuttlePage> with WidgetsBindingObserver {
                 const SizedBox(height: 6),
                 _LineFilterRow(
                   current: c.filter,
+                  orientation: _orientation,
                   palette: palette,
                   mtr: mtr,
                   onChanged: c.setFilter,
+                  onToggleOrientation: () => setState(() {
+                    _orientation =
+                        _orientation == ShuttleTopologyOrientation.horizontal
+                        ? ShuttleTopologyOrientation.vertical
+                        : ShuttleTopologyOrientation.horizontal;
+                  }),
                 ),
                 if (c.hasError) ...[
                   const SizedBox(height: 8),
                   _ErrorRetryBar(
                     hasLoaded: c.hasLoaded,
-                    trackedCount: c.trackedVehicles.length,
                     palette: palette,
                     onRetry: () => unawaited(c.refreshNow()),
+                  ),
+                ] else if (!c.hasLoaded) ...[
+                  const SizedBox(height: 8),
+                  _StatusNoticeBar(
+                    dotColor: palette.accent,
+                    message: '正在获取车辆位置…',
+                    palette: palette,
+                  ),
+                ] else if (c.trackedVehicles.isEmpty) ...[
+                  const SizedBox(height: 8),
+                  _StatusNoticeBar(
+                    dotColor: palette.warning,
+                    message: c.onlineVehicleCount > 0
+                        ? '校园环路当前暂无车辆进入'
+                        : '暂无投入运行车辆',
+                    palette: palette,
                   ),
                 ],
                 const SizedBox(height: 10),
                 _TopologyPlate(
                   controller: c,
+                  orientation: _orientation,
                   palette: palette,
                   mtr: mtr,
                   onVehicleTap: _openVehicleSheet,
@@ -193,28 +218,6 @@ class _InkStoneHeader extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onRefresh;
 
-  String _statusSubtitle() {
-    final trackedCount = controller.trackedVehicles.length;
-    final offLoopOnline = (controller.onlineVehicleCount - trackedCount).clamp(
-      0,
-      999,
-    );
-    if (!controller.hasLoaded && controller.hasError) {
-      return '位置获取失败';
-    }
-    if (!controller.hasLoaded) {
-      return '正在获取位置…';
-    }
-    if (controller.hasError) {
-      return '更新中断 · 运行中 $trackedCount 辆';
-    }
-    if (trackedCount == 0) {
-      return offLoopOnline > 0 ? '环路暂无车辆 · $offLoopOnline 辆未入环' : '暂无投入运行车辆';
-    }
-    final extra = offLoopOnline > 0 ? ' · $offLoopOnline 辆未入环' : '';
-    return '运行中 $trackedCount 辆$extra';
-  }
-
   @override
   Widget build(BuildContext context) {
     return Row(
@@ -232,34 +235,17 @@ class _InkStoneHeader extends StatelessWidget {
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _statusSubtitle(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                    color: controller.hasError ? palette.warning : palette.hint,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  '小公交',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    color: palette.titleText,
-                  ),
-                ),
-              ],
+            child: Text(
+              '小公交',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                color: palette.titleText,
+              ),
             ),
           ),
         ),
@@ -322,31 +308,87 @@ class _CircularHeaderButton extends StatelessWidget {
 class _LineFilterRow extends StatelessWidget {
   const _LineFilterRow({
     required this.current,
+    required this.orientation,
     required this.palette,
     required this.mtr,
     required this.onChanged,
+    required this.onToggleOrientation,
   });
 
   final ShuttleLineFilter current;
+  final ShuttleTopologyOrientation orientation;
   final AppPalette palette;
   final ShuttleMtrPalette mtr;
   final ValueChanged<ShuttleLineFilter> onChanged;
+  final VoidCallback onToggleOrientation;
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 20,
-      runSpacing: 4,
+    final isHorizontal = orientation == ShuttleTopologyOrientation.horizontal;
+    final nextLabel = isHorizontal ? '竖版' : '横版';
+    return Row(
       children: [
-        for (final mode in ShuttleLineFilter.values)
-          _FilterTabItem(
-            mode: mode,
-            selected: current == mode,
-            palette: palette,
-            mtr: mtr,
-            onTap: () => onChanged(mode),
+        Expanded(
+          child: Wrap(
+            alignment: WrapAlignment.start,
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              for (final mode in ShuttleLineFilter.values)
+                _FilterTabItem(
+                  mode: mode,
+                  selected: current == mode,
+                  palette: palette,
+                  mtr: mtr,
+                  onTap: () => onChanged(mode),
+                ),
+            ],
           ),
+        ),
+        const SizedBox(width: 8),
+        Semantics(
+          button: true,
+          label: '切换为$nextLabel线路图',
+          child: Material(
+            color: palette.surface,
+            borderRadius: BorderRadius.circular(999),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('shuttle-orientation-toggle'),
+              onTap: onToggleOrientation,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 34),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isHorizontal
+                            ? Icons.stay_current_portrait_rounded
+                            : Icons.stay_current_landscape_rounded,
+                        size: 14,
+                        color: palette.labelText,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        nextLabel,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: palette.labelText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
@@ -415,24 +457,59 @@ class _FilterTabItem extends StatelessWidget {
   }
 }
 
+class _StatusNoticeBar extends StatelessWidget {
+  const _StatusNoticeBar({
+    required this.dotColor,
+    required this.message,
+    required this.palette,
+  });
+
+  final Color dotColor;
+  final String message;
+  final AppPalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(fontSize: 12.5, color: palette.labelText),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ErrorRetryBar extends StatelessWidget {
   const _ErrorRetryBar({
     required this.hasLoaded,
-    required this.trackedCount,
     required this.palette,
     required this.onRetry,
   });
 
   final bool hasLoaded;
-  final int trackedCount;
   final AppPalette palette;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final message = hasLoaded
-        ? '更新中断，当前保留上次位置（运行中 $trackedCount 辆）'
-        : '车辆位置获取失败，请检查网络后重试';
+    final message = hasLoaded ? '位置更新中断，当前保留上次结果' : '车辆位置获取失败，请检查网络后重试';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
@@ -474,6 +551,7 @@ class _ErrorRetryBar extends StatelessWidget {
 class _TopologyPlate extends StatelessWidget {
   const _TopologyPlate({
     required this.controller,
+    required this.orientation,
     required this.palette,
     required this.mtr,
     required this.onVehicleTap,
@@ -481,6 +559,7 @@ class _TopologyPlate extends StatelessWidget {
   });
 
   final ShuttleMiniController controller;
+  final ShuttleTopologyOrientation orientation;
   final AppPalette palette;
   final ShuttleMtrPalette mtr;
   final ValueChanged<TrackedShuttle> onVehicleTap;
@@ -502,6 +581,7 @@ class _TopologyPlate extends StatelessWidget {
             child: ShuttleTopologyView(
               vehicles: controller.trackedVehicles,
               filter: controller.filter,
+              orientation: orientation,
               selectedVehicleId: controller.selectedVehicleId,
               selectedStationId: controller.selectedStationId,
               onVehicleTap: onVehicleTap,
@@ -513,13 +593,13 @@ class _TopologyPlate extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
             child: Row(
               children: [
-                _DirectionLegendDot(
+                _DirectionLegendBus(
                   color: mtr.innerRingInk,
                   label: '内环',
                   textColor: palette.labelText,
                 ),
                 const SizedBox(width: 14),
-                _DirectionLegendDot(
+                _DirectionLegendBus(
                   color: mtr.outerRingInk,
                   label: '外环',
                   textColor: palette.labelText,
@@ -547,8 +627,8 @@ class _TopologyPlate extends StatelessWidget {
   }
 }
 
-class _DirectionLegendDot extends StatelessWidget {
-  const _DirectionLegendDot({
+class _DirectionLegendBus extends StatelessWidget {
+  const _DirectionLegendBus({
     required this.color,
     required this.label,
     required this.textColor,
@@ -564,11 +644,22 @@ class _DirectionLegendDot extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 10,
-          height: 10,
+          width: 16,
+          height: 11,
           decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: color, width: 2.2),
+            color: color,
+            borderRadius: BorderRadius.circular(3.5),
+          ),
+          child: Align(
+            alignment: const Alignment(0.55, 0),
+            child: Container(
+              width: 3.5,
+              height: 6.5,
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.48),
+                borderRadius: BorderRadius.circular(1),
+              ),
+            ),
           ),
         ),
         const SizedBox(width: 5),

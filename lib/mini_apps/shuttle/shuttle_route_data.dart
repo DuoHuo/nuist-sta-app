@@ -20,6 +20,15 @@ enum ShuttleLineFilter {
   final String label;
 }
 
+/// 拓扑图展示方向（默认贴合校园东西走向的横版，可一键切换竖版）。
+enum ShuttleTopologyOrientation {
+  /// 横版布局：西·滨江在左、东·行政楼在右，中央竖桥为风云剧场。
+  horizontal,
+
+  /// 竖版布局：东·行政楼在上、西·滨江在下，竖屏一屏纵览全线。
+  vertical,
+}
+
 /// 小公交运行方向标识。
 ///
 /// - 普通环线上：[inner] 为顺时针内环（蓝色圆环），[outer] 为逆时针外环（黄色圆环）；

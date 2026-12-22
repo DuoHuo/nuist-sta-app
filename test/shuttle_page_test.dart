@@ -98,8 +98,26 @@ void main() {
     expect(find.text('风云剧场'), findsOneWidget);
     expect(find.text('人才公寓新南门'), findsOneWidget);
     expect(find.text('普通 14 站 · 高峰 11 站'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('shuttle-horizontal-scroll')),
+      findsOneWidget,
+    );
     expect(find.textContaining('A线'), findsNothing);
     expect(find.textContaining('B线'), findsNothing);
+
+    // 切换竖版后整幅展示，取消横滑容器；再切回横版
+    await tester.tap(find.byKey(const ValueKey('shuttle-orientation-toggle')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('shuttle-horizontal-scroll')),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('shuttle-orientation-toggle')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('shuttle-horizontal-scroll')),
+      findsOneWidget,
+    );
 
     // 取消预测性返回手势后页面保留
     expect(await _backGesture(tester, 'startBackGesture'), isTrue);
@@ -191,7 +209,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 700));
 
-    expect(find.textContaining('运行中 5 辆'), findsOneWidget);
+    // 顶栏保持纯静态，不展示动态运行车辆计数
+    expect(find.textContaining('运行中'), findsNothing);
     expect(find.textContaining('进站 · NXD06'), findsOneWidget);
     expect(find.textContaining('进站 · NXD13'), findsNothing);
     expect(find.textContaining('进站 · 2 辆'), findsOneWidget);
@@ -203,7 +222,9 @@ void main() {
     await tester.tap(find.text('全部').first);
     await tester.pump(const Duration(milliseconds: 150));
 
-    await tester.tap(find.byKey(const ValueKey('shuttle-vehicle-NXD12')));
+    final nxd12Target = find.byKey(const ValueKey('shuttle-vehicle-NXD12'));
+    await tester.ensureVisible(nxd12Target);
+    await tester.tap(nxd12Target);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('16.5'), findsOneWidget);

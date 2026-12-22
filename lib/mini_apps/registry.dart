@@ -26,7 +26,6 @@ final appRegistry = AppRegistry([
   electricityManifest,
   freeClassroomManifest,
   campusMapManifest,
-  shuttleManifest,
   timetableManifest,
   // 考试安排：课表考试在主页的直观入口（issue #30），数据复用课表。
   examScheduleManifest,
@@ -40,6 +39,7 @@ final appRegistry = AppRegistry([
   chaoxingWorkManifest,
   physicalTestManifest,
   puManifest,
+  shuttleManifest,
   // H5 小程序示例：给 url 即可，由通用 WebView 页承载。
   // AppManifest(id: 'demo-web', label: '网页示例', color: Color(0xFF8B5CF6),
   //     glyph: '网', url: 'https://example.com'),
