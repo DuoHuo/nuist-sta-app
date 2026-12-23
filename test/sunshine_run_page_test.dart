@@ -265,62 +265,65 @@ void main() {
 
   testWidgets('首页卡片读取中与存储降级复用中性占位样式且不露出状态胶囊', (tester) async {
     final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
-    final pendingRead = Completer<SunshineRunStoreReadResult>();
-    final restoringController = SunshineRunController.forTesting(
-      read: () => pendingRead.future,
-      save: (_, {bool replaceCorrupt = false}) async => true,
-    );
-    addTearDown(restoringController.dispose);
+    try {
+      final pendingRead = Completer<SunshineRunStoreReadResult>();
+      final restoringController = SunshineRunController.forTesting(
+        read: () => pendingRead.future,
+        save: (_, {bool replaceCorrupt = false}) async => true,
+      );
+      addTearDown(restoringController.dispose);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: appLightTheme(),
-        home: Scaffold(
-          body: Column(
-            children: [
-              SizedBox.square(
-                dimension: 173,
-                child: SunshineRunHomeCard(
-                  controller: restoringController,
-                  size: HomeCardSize.compact,
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                SizedBox.square(
+                  dimension: 173,
+                  child: SunshineRunHomeCard(
+                    controller: restoringController,
+                    size: HomeCardSize.compact,
+                  ),
                 ),
-              ),
-              SunshineRunHomeCard(
-                controller: restoringController,
-                size: HomeCardSize.full,
-              ),
-            ],
+                SunshineRunHomeCard(
+                  controller: restoringController,
+                  size: HomeCardSize.full,
+                ),
+              ],
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('--'), findsNWidgets(2));
-    expect(find.text('-- 次'), findsNWidgets(2));
-    expect(find.text('正在恢复本机记录…'), findsOneWidget);
-    expect(find.text('正在恢复本机跑步记录…'), findsOneWidget);
-    expect(find.text('进行中'), findsNothing);
+      );
+      await tester.pump();
+      expect(find.text('--'), findsNWidgets(2));
+      expect(find.text('-- 次'), findsNWidgets(2));
+      expect(find.text('正在恢复本机记录…'), findsOneWidget);
+      expect(find.text('正在恢复本机跑步记录…'), findsOneWidget);
+      expect(find.text('进行中'), findsNothing);
 
-    pendingRead.complete(
-      const SunshineRunStoreReadResult(
-        warning: '本地跑步记录损坏，原文件已保留，当前计算仍可使用',
-        corrupt: true,
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('未保存'), findsNWidgets(2));
-    expect(find.text('记录暂未保存 · 点此查看'), findsOneWidget);
-    expect(find.text('本机记录暂未保存 · 点击进入详情页处理'), findsOneWidget);
-    expect(find.text('进行中'), findsNothing);
-    expect(find.text('已满分'), findsNothing);
-    final cards = find.byKey(const Key('sunshine_home_card_tap'));
-    final compactSemantics = tester.getSemantics(cards.first).label;
-    final fullSemantics = tester.getSemantics(cards.last).label;
-    expect(compactSemantics, contains('本机跑步记录暂未保存'));
-    expect(compactSemantics, isNot(contains('正在读取本机跑步记录')));
-    expect(fullSemantics, contains('本机跑步记录暂未保存'));
-    expect(fullSemantics, isNot(contains('正在读取本机跑步记录')));
+      pendingRead.complete(
+        const SunshineRunStoreReadResult(
+          warning: '本地跑步记录损坏，原文件已保留，当前计算仍可使用',
+          corrupt: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('未保存'), findsNWidgets(2));
+      expect(find.text('记录暂未保存 · 点此查看'), findsOneWidget);
+      expect(find.text('本机记录暂未保存 · 点击进入详情页处理'), findsOneWidget);
+      expect(find.text('进行中'), findsNothing);
+      expect(find.text('已满分'), findsNothing);
+      final cards = find.byKey(const Key('sunshine_home_card_tap'));
+      final compactSemantics = tester.getSemantics(cards.first).label;
+      final fullSemantics = tester.getSemantics(cards.last).label;
+      expect(compactSemantics, contains('本机跑步记录暂未保存'));
+      expect(compactSemantics, isNot(contains('正在读取本机跑步记录')));
+      expect(fullSemantics, contains('本机跑步记录暂未保存'));
+      expect(fullSemantics, isNot(contains('正在读取本机跑步记录')));
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('首页卡片 320px 两倍字号深色模式下双尺寸无溢出', (tester) async {
