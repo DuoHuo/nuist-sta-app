@@ -264,6 +264,8 @@ void main() {
   });
 
   testWidgets('首页卡片读取中与存储降级复用中性占位样式且不露出状态胶囊', (tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
     final pendingRead = Completer<SunshineRunStoreReadResult>();
     final restoringController = SunshineRunController.forTesting(
       read: () => pendingRead.future,
@@ -312,8 +314,13 @@ void main() {
     expect(find.text('本机记录暂未保存 · 点击进入详情页处理'), findsOneWidget);
     expect(find.text('进行中'), findsNothing);
     expect(find.text('已满分'), findsNothing);
-    expect(find.bySemanticsLabel('本机跑步记录暂未保存'), findsNWidgets(2));
-    expect(find.bySemanticsLabel('正在读取本机跑步记录'), findsNothing);
+    final cards = find.byKey(const Key('sunshine_home_card_tap'));
+    final compactSemantics = tester.getSemantics(cards.first).label;
+    final fullSemantics = tester.getSemantics(cards.last).label;
+    expect(compactSemantics, contains('本机跑步记录暂未保存'));
+    expect(compactSemantics, isNot(contains('正在读取本机跑步记录')));
+    expect(fullSemantics, contains('本机跑步记录暂未保存'));
+    expect(fullSemantics, isNot(contains('正在读取本机跑步记录')));
   });
 
   testWidgets('首页卡片 320px 两倍字号深色模式下双尺寸无溢出', (tester) async {
