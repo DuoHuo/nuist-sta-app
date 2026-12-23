@@ -1586,17 +1586,17 @@ void main() {
       expect(sunshineRunStatusDetail(freshmanMissingMorning), '距达标还差 晨跑 4 次');
       expect(sunshineRunCompactGap(freshmanMissingMorning), '距达标差 4 次晨跑');
 
-      final freshmanPassed = _baseline(10, 12, grade: 1).calculate();
-      expect(sunshineRunStatusDetail(freshmanPassed), '距满分还差 26 次总次数');
-      expect(sunshineRunCompactGap(freshmanPassed), '距满分差 26 次');
+      final freshmanPassed = _baseline(12, 12, grade: 1).calculate();
+      expect(sunshineRunStatusDetail(freshmanPassed), '距满分还差 24 次总次数');
+      expect(sunshineRunCompactGap(freshmanPassed), '距满分差 24 次');
 
       final halfExemptGap = _baseline(
         8,
-        10,
+        5,
         exemption: SunshineRunExemption.half,
       ).calculate();
-      expect(sunshineRunStatusDetail(halfExemptGap), '距达标还差 总次数 4 次、晨跑 5 次');
-      expect(sunshineRunCompactGap(halfExemptGap), '差总 4 · 晨 5');
+      expect(sunshineRunStatusDetail(halfExemptGap), '距达标还差 总次数 4 次、晨跑 10 次');
+      expect(sunshineRunCompactGap(halfExemptGap), '差总 4 · 晨 10');
 
       final halfExemptPassed = _baseline(
         18,
