@@ -9,8 +9,11 @@ import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import 'sunshine_run_controller.dart';
 import 'sunshine_run_models.dart';
+import 'sunshine_run_visuals.dart';
 
 part 'sunshine_run_dialogs.dart';
+
+typedef _RunColors = SunshineRunColors;
 
 /// 阳光跑原生计算器：活动场次与已有次数独立保存，明暗随应用主题变化。
 class SunshineRunPage extends StatefulWidget {
@@ -423,103 +426,6 @@ abstract final class _RunSpacing {
   static const section = 16.0;
 }
 
-/// 从应用色板派生操作色、渐变和背景，跟随应用的明暗设置。
-class _RunColors {
-  _RunColors(this.palette);
-  final AppPalette palette;
-  Color get action => appSnackBarActionColor(palette);
-  Color get hint => Color.lerp(palette.hint, palette.labelText, 0.38)!;
-  Color get sun => Color.lerp(
-    palette.warning,
-    palette.titleText,
-    palette.isDark ? 0.18 : 0.3,
-  )!;
-  Color get success => Color.lerp(
-    palette.success,
-    palette.titleText,
-    palette.isDark ? 0.3 : 0.36,
-  )!;
-  Color get danger => Color.lerp(
-    palette.danger,
-    palette.titleText,
-    palette.isDark ? 0.15 : 0.2,
-  )!;
-  Color get accentSoft => Color.alphaBlend(
-    palette.accent.withValues(alpha: palette.isDark ? 0.14 : 0.09),
-    palette.surface,
-  );
-  Color get sunSoft => Color.alphaBlend(
-    palette.warning.withValues(alpha: palette.isDark ? 0.14 : 0.1),
-    palette.surface,
-  );
-  Color get successSoft => Color.alphaBlend(
-    palette.success.withValues(alpha: palette.isDark ? 0.12 : 0.08),
-    palette.surface,
-  );
-  Color get dangerSoft => Color.alphaBlend(
-    palette.danger.withValues(alpha: palette.isDark ? 0.14 : 0.08),
-    palette.surface,
-  );
-  Color get onGradient => palette.isDark ? palette.pageBg : palette.surface;
-
-  // 从应用语义色派生柔亮的蓝橙渐变，深色下保持清晰的环带。
-  Color _ringTint(Color base, int red, int green, int blue) => Color.from(
-    alpha: base.a,
-    red: (base.r + red / 255).clamp(0.0, 1.0),
-    green: (base.g + green / 255).clamp(0.0, 1.0),
-    blue: (base.b + blue / 255).clamp(0.0, 1.0),
-    colorSpace: base.colorSpace,
-  );
-
-  (Color, Color) get ringBlue => palette.isDark
-      ? (
-          _ringTint(palette.accent, 22, 25, 10),
-          _ringTint(palette.accent, 10, -7, 10),
-        )
-      : (
-          Color.lerp(
-            _ringTint(palette.accent, 46, 46, 5),
-            palette.surface,
-            0.4,
-          )!,
-          Color.lerp(
-            _ringTint(palette.accent, 59, 20, -6),
-            palette.surface,
-            0.2,
-          )!,
-        );
-  (Color, Color) get ringSun => palette.isDark
-      ? (
-          _ringTint(palette.warning, 0, 48, 83),
-          _ringTint(palette.warning, 0, 8, 47),
-        )
-      : (
-          Color.lerp(
-            _ringTint(palette.warning, -24, 56, 115),
-            palette.surface,
-            0.25,
-          )!,
-          Color.lerp(
-            _ringTint(palette.warning, -29, 23, 74),
-            palette.surface,
-            0.12,
-          )!,
-        );
-  (Color, Color) get ringGreen => palette.isDark
-      ? (
-          _ringTint(palette.success, 113, 50, 117),
-          _ringTint(palette.success, 39, 26, 80),
-        )
-      : (
-          _ringTint(palette.success, 83, 41, 107),
-          _ringTint(palette.success, 27, 8, 70),
-        );
-  Color get ringTrack => Color.alphaBlend(
-    palette.accent.withValues(alpha: palette.isDark ? 0.04 : 0.065),
-    Color.lerp(palette.pageBg, palette.surface, palette.isDark ? 0.7 : 0.3)!,
-  );
-}
-
 class _RunCard extends StatelessWidget {
   const _RunCard({required this.child});
   final Widget child;
@@ -642,41 +548,14 @@ class _RunSummary extends StatelessWidget {
   const _RunSummary({required this.result});
   final SunshineRunResult result;
 
-  String get _detail {
-    switch (result.status) {
-      case SunshineRunStatus.exempt:
-        return '无需跑步，已录入的记录继续保留';
-      case SunshineRunStatus.full:
-        final extra = result.total - result.fullTotal;
-        return extra > 0 ? '总次数与晨跑均已满足满分（超出 $extra 次）' : '总次数与晨跑均已满足满分要求';
-      case SunshineRunStatus.passed:
-        return '距满分还差 ${result.remainingFullTotal} 次总次数';
-      case SunshineRunStatus.incomplete:
-        if (result.total >= result.fullTotal) {
-          return '总次数已满，还差 ${result.remainingMorning} 次晨跑即可满分';
-        }
-        final gaps = [
-          if (result.remainingPassingTotal > 0)
-            '总次数 ${result.remainingPassingTotal} 次',
-          if (result.remainingMorning > 0) '晨跑 ${result.remainingMorning} 次',
-        ];
-        return '距达标还差 ${gaps.join('、')}';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = _RunColors(palette);
+    final style = resolveSunshineRunStatusStyle(result, palette, colors);
     final exempt = result.status == SunshineRunStatus.exempt;
-    final totalColors = result.status == SunshineRunStatus.passed
-        ? colors.ringGreen
-        : colors.ringBlue;
-    final morningColors = exempt
-        ? colors.ringBlue
-        : result.remainingMorning == 0
-        ? colors.ringGreen
-        : colors.ringSun;
+    final totalColors = style.totalColors;
+    final morningColors = style.morningColors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -783,7 +662,7 @@ class _RunSummary extends StatelessWidget {
         ),
         const SizedBox(height: _RunSpacing.group),
         Text(
-          _detail,
+          sunshineRunStatusDetail(result),
           key: const ValueKey('sunshine-status-detail'),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 11, height: 1.4, color: colors.hint),
@@ -888,27 +767,13 @@ class _DualRunRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = _RunColors(palette);
-    final totalColors = result.status == SunshineRunStatus.passed
-        ? colors.ringGreen
-        : colors.ringBlue;
-    final morningColors = result.status == SunshineRunStatus.exempt
-        ? colors.ringBlue
-        : result.remainingMorning == 0
-        ? colors.ringGreen
-        : colors.ringSun;
-    final (statusText, statusColor, statusBg) = switch (result.status) {
-      SunshineRunStatus.incomplete => (
-        result.percentage == 100 ? '未达标' : '进行中',
-        colors.sun,
-        colors.sunSoft,
-      ),
-      SunshineRunStatus.passed => ('已达标', colors.success, colors.successSoft),
-      SunshineRunStatus.full => ('已满分', colors.action, colors.accentSoft),
-      SunshineRunStatus.exempt => ('已全免', colors.action, colors.accentSoft),
-    };
-    final labelColor = result.status == SunshineRunStatus.passed
-        ? palette.success
-        : palette.accent;
+    final style = resolveSunshineRunStatusStyle(result, palette, colors);
+    final totalColors = style.totalColors;
+    final morningColors = style.morningColors;
+    final statusText = style.statusText;
+    final statusColor = style.badgeColor;
+    final statusBg = style.badgeBg;
+    final labelColor = style.labelColor;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: palette.surface.withValues(alpha: palette.isDark ? 0.7 : 0.86),
@@ -936,7 +801,7 @@ class _DualRunRing extends StatelessWidget {
           child: SizedBox.square(
             dimension: size,
             child: CustomPaint(
-              painter: _RunRingPainter(
+              painter: SunshineRunRingPainter(
                 totalProgress: result.percentage / 100,
                 morningProgress: result.morningPercentage / 100,
                 totalColor: totalColors.$1,
@@ -1025,7 +890,7 @@ class _DualRunRing extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          _Pill(
+                          SunshineRunStatusPill(
                             key: const ValueKey('sunshine-status'),
                             label: statusText,
                             color: statusColor,
@@ -1043,129 +908,6 @@ class _DualRunRing extends StatelessWidget {
       ),
     );
   }
-}
-
-class _RunRingPainter extends CustomPainter {
-  const _RunRingPainter({
-    required this.totalProgress,
-    required this.morningProgress,
-    required this.totalColor,
-    required this.totalEndColor,
-    required this.morningColor,
-    required this.morningEndColor,
-    required this.trackColor,
-  });
-  final double totalProgress;
-  final double morningProgress;
-  final Color totalColor;
-  final Color totalEndColor;
-  final Color morningColor;
-  final Color morningEndColor;
-  final Color trackColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final scale = size.shortestSide / 128;
-    final track = Paint()
-      ..color = trackColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 21 * scale;
-    canvas.drawCircle(center, 53.5 * scale, track);
-
-    void ring(
-      double radius,
-      double width,
-      double progress,
-      List<Color> colors,
-    ) {
-      if (progress <= 0) return;
-      final rect = Rect.fromCircle(center: center, radius: radius);
-      final arc = Paint()
-        ..shader = _fadedGradient(progress, colors).createShader(rect)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = width;
-      canvas.drawCircle(center, radius, arc);
-    }
-
-    // 对应 HTML 的 128px 双环遮罩，两条环带在半径 53px 处相接。
-    ring(58.5 * scale, 11 * scale, totalProgress, [totalColor, totalEndColor]);
-    ring(48 * scale, 10 * scale, morningProgress, [
-      morningColor,
-      morningEndColor,
-    ]);
-  }
-
-  SweepGradient _fadedGradient(double progress, List<Color> colors) {
-    if (progress >= 1) {
-      return SweepGradient(
-        colors: [colors.first, colors.last, colors.first],
-        stops: const [0, 0.5, 1],
-        transform: const GradientRotation(-math.pi / 2),
-      );
-    }
-    final degrees = math.max(4.0, progress * 360);
-    double rounded(double value) => (value * 10).round() / 10;
-    final startFade = rounded(math.min(18.0, degrees * 0.24));
-    final endFade = rounded(
-      math.max(startFade, degrees - math.min(26.0, degrees * 0.3)),
-    );
-    // 原稿以透明度淡入、淡出端点，不添加圆角端头或额外环间空隙。
-    return SweepGradient(
-      colors: [
-        colors.first.withValues(alpha: 0),
-        colors.first,
-        colors.last,
-        colors.last.withValues(alpha: 0),
-        colors.last.withValues(alpha: 0),
-      ],
-      stops: [0, startFade / 360, endFade / 360, rounded(degrees) / 360, 1],
-      transform: const GradientRotation(-math.pi / 2),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_RunRingPainter oldDelegate) =>
-      totalProgress != oldDelegate.totalProgress ||
-      morningProgress != oldDelegate.morningProgress ||
-      totalColor != oldDelegate.totalColor ||
-      totalEndColor != oldDelegate.totalEndColor ||
-      morningColor != oldDelegate.morningColor ||
-      morningEndColor != oldDelegate.morningEndColor ||
-      trackColor != oldDelegate.trackColor;
-}
-
-class _Pill extends StatelessWidget {
-  const _Pill({
-    super.key,
-    required this.label,
-    required this.color,
-    required this.background,
-  });
-  final String label;
-  final Color color;
-  final Color background;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(
-      horizontal: _RunSpacing.peer,
-      vertical: _RunSpacing.tight,
-    ),
-    decoration: BoxDecoration(
-      color: background,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Text(
-      label,
-      style: TextStyle(
-        fontSize: 10,
-        height: 1.2,
-        fontWeight: FontWeight.w600,
-        color: color,
-      ),
-    ),
-  );
 }
 
 class _SectionHeading extends StatelessWidget {

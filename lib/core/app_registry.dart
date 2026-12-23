@@ -13,6 +13,23 @@ class AppRegistry {
       if (!ids.add(app.id)) {
         throw ArgumentError.value(app.id, 'manifests', '小程序 id 重复');
       }
+      final homeCard = app.effectiveHomeCard;
+      if (homeCard != null) {
+        if (homeCard.supportedSizes.isEmpty) {
+          throw ArgumentError.value(
+            homeCard.supportedSizes,
+            'manifests',
+            '${app.id} 的 homeCardContribution.supportedSizes 不能为空',
+          );
+        }
+        if (!homeCard.supportedSizes.contains(homeCard.defaultSize)) {
+          throw ArgumentError.value(
+            homeCard.defaultSize,
+            'manifests',
+            '${app.id} 的 homeCardContribution.defaultSize 必须包含在 supportedSizes 中',
+          );
+        }
+      }
     }
     final studyApps = apps.where((app) => app.studyCard != null).toList()
       ..sort((a, b) {

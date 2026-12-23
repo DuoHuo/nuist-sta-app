@@ -6,6 +6,7 @@ import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/colors.dart';
 import 'package:nuist_sta_app/core/home/home_card_layout_store.dart';
+import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_manifest.dart';
 import 'package:nuist_sta_app/shell/home/home_edit_widgets.dart';
 import 'package:nuist_sta_app/shell/home/home_page.dart';
 
@@ -190,6 +191,52 @@ void main() {
       final moved = base.movingCardToSectionIndex(apps, 'bulletin', 3);
       expect(moved.sections[1], isNot(const HomeFullCardSection('bulletin')));
       expect(base.sections[1], const HomeFullCardSection('bulletin'));
+    });
+
+    test('AppRegistry 拒绝空 supportedSizes 或不包含 defaultSize 的首页卡片', () {
+      expect(
+        () => AppRegistry([
+          _cardApp(
+            id: 'empty-sizes',
+            label: '空尺寸',
+            supportedSizes: const {},
+            defaultSize: HomeCardSize.full,
+          ),
+        ]),
+        throwsArgumentError,
+      );
+      expect(
+        () => AppRegistry([
+          _cardApp(
+            id: 'mismatch-default',
+            label: '尺寸不匹配',
+            supportedSizes: const {HomeCardSize.compact},
+            defaultSize: HomeCardSize.full,
+          ),
+        ]),
+        throwsArgumentError,
+      );
+    });
+
+    test('真实 sunshineRunManifest 经 AppRegistry 校验并默认放入 hiddenCards', () async {
+      final registry = AppRegistry([...apps, sunshineRunManifest]);
+      final reconciled = HomeCardLayout.defaultFor(apps)
+          .reconcile(registry.apps);
+      expect(reconciled.visibleCardIds, isNot(contains('sunshine-run')));
+      expect(reconciled.hiddenCards, const [
+        HiddenHomeCard(id: 'sunshine-run', preferredSize: HomeCardSize.compact),
+      ]);
+
+      final store = HomeCardLayoutStore(
+        fileProvider: () async => null,
+        initialLayout: reconciled,
+      );
+      await store.restoreCardAt(registry.apps, 'sunshine-run');
+      expect(store.value.visibleSizeOf('sunshine-run'), HomeCardSize.compact);
+      expect(store.value.hiddenCards, isEmpty);
+
+      await store.toggleCardSize(registry.apps, 'sunshine-run');
+      expect(store.value.visibleSizeOf('sunshine-run'), HomeCardSize.full);
     });
   });
 
