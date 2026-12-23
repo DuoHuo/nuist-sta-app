@@ -251,6 +251,10 @@ void main() {
     expect(find.text('已全免'), findsNWidgets(2));
     expect(find.text('100%'), findsNWidgets(2));
     expect(find.text('免跑完成'), findsOneWidget);
+    expect(find.text('总 24 次'), findsOneWidget);
+    expect(find.text('晨 12 次'), findsOneWidget);
+    expect(find.text('总 24/48'), findsNothing);
+    expect(find.text('晨 12/15'), findsNothing);
 
     await tester.tap(find.byKey(const Key('sunshine_home_card_tap')).first);
     await tester.pumpAndSettle();

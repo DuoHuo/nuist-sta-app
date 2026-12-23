@@ -16,8 +16,12 @@ class SunshineRunColors {
   /// 主操作强调色。
   Color get action => appSnackBarActionColor(palette);
 
-  /// 辅助说明文字色（浅深色均提升可读性）。
-  Color get hint => Color.lerp(palette.hint, palette.labelText, 0.38)!;
+  /// 辅助说明文字色（浅深色均保证在卡片表面对比度 ≥ 4.5:1）。
+  Color get hint => Color.lerp(
+    palette.hint,
+    palette.labelText,
+    palette.isDark ? 0.38 : 0.54,
+  )!;
 
   /// 橙色状态前景（浅色适当加深以确保柔和底色上对比度 ≥ 4.5:1）。
   Color get sun => Color.lerp(
@@ -164,7 +168,6 @@ class SunshineRunStatusStyle {
 /// 根据计算结果与当前主题派生统一的状态文案及双环配色。
 SunshineRunStatusStyle resolveSunshineRunStatusStyle(
   SunshineRunResult result,
-  AppPalette palette,
   SunshineRunColors colors,
 ) {
   final totalColors = result.status == SunshineRunStatus.passed

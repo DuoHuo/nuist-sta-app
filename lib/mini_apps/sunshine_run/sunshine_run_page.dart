@@ -552,7 +552,7 @@ class _RunSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = _RunColors(palette);
-    final style = resolveSunshineRunStatusStyle(result, palette, colors);
+    final style = resolveSunshineRunStatusStyle(result, colors);
     final exempt = result.status == SunshineRunStatus.exempt;
     final totalColors = style.totalColors;
     final morningColors = style.morningColors;
@@ -767,7 +767,7 @@ class _DualRunRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = _RunColors(palette);
-    final style = resolveSunshineRunStatusStyle(result, palette, colors);
+    final style = resolveSunshineRunStatusStyle(result, colors);
     final totalColors = style.totalColors;
     final morningColors = style.morningColors;
     final statusText = style.statusText;

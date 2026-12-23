@@ -101,8 +101,9 @@ class _CompactSunshineRunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = SunshineRunColors(palette);
-    final style = resolveSunshineRunStatusStyle(result, palette, colors);
+    final style = resolveSunshineRunStatusStyle(result, colors);
     final showPlaceholder = restoring || storageWarning;
+    final exempt = result.status == SunshineRunStatus.exempt;
     final footerText = restoring
         ? '正在恢复本机记录…'
         : storageWarning
@@ -227,6 +228,7 @@ class _CompactSunshineRunCard extends StatelessWidget {
                                           prefix: '总 ',
                                           value: result.total,
                                           target: result.fullTotal,
+                                          exempt: exempt,
                                           fontSize: isNarrow ? 10.5 : 12,
                                           colors: colors,
                                         ),
@@ -235,6 +237,7 @@ class _CompactSunshineRunCard extends StatelessWidget {
                                           prefix: '晨 ',
                                           value: result.morning,
                                           target: result.requiredMorning,
+                                          exempt: exempt,
                                           fontSize: isNarrow ? 10.5 : 12,
                                           colors: colors,
                                         ),
@@ -295,6 +298,7 @@ class _CompactCountLine extends StatelessWidget {
     required this.prefix,
     required this.value,
     required this.target,
+    required this.exempt,
     required this.fontSize,
     required this.colors,
   });
@@ -302,6 +306,7 @@ class _CompactCountLine extends StatelessWidget {
   final String prefix;
   final int value;
   final int target;
+  final bool exempt;
   final double fontSize;
   final SunshineRunColors colors;
 
@@ -326,7 +331,7 @@ class _CompactCountLine extends StatelessWidget {
               ),
             ),
             TextSpan(
-              text: '/$target',
+              text: exempt ? ' 次' : '/$target',
               style: TextStyle(color: colors.hint),
             ),
           ],
@@ -363,7 +368,7 @@ class _FullSunshineRunCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final colors = SunshineRunColors(palette);
-    final style = resolveSunshineRunStatusStyle(result, palette, colors);
+    final style = resolveSunshineRunStatusStyle(result, colors);
     final textScaler = MediaQuery.textScalerOf(context);
     final showPlaceholder = restoring || storageWarning;
     final metaLabel =
@@ -415,10 +420,8 @@ class _FullSunshineRunCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
+                    child: stacked
+                        ? Text(
                             '阳光跑',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -427,22 +430,33 @@ class _FullSunshineRunCard extends StatelessWidget {
                               fontWeight: FontWeight.w600,
                               color: palette.titleText,
                             ),
+                          )
+                        : Row(
+                            children: [
+                              Text(
+                                '阳光跑',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.titleText,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  metaLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: colors.hint,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Text(
-                            metaLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: colors.hint,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                   if (!showPlaceholder) ...[
                     const SizedBox(width: 6),
@@ -524,6 +538,15 @@ class _FullSunshineRunCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     header,
+                    if (stacked) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        metaLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: colors.hint),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     if (stacked)
                       Column(
@@ -561,10 +584,11 @@ class _FullSunshineRunCard extends StatelessWidget {
                                 const SizedBox(height: 12),
                                 Text(
                                   detailText,
-                                  maxLines: 1,
+                                  maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 11.5,
+                                    height: 1.35,
                                     color: colors.hint,
                                   ),
                                 ),

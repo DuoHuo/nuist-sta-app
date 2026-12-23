@@ -1581,6 +1581,30 @@ void main() {
       ).calculate();
       expect(sunshineRunStatusDetail(exempt), '无需跑步，已录入的记录继续保留');
       expect(sunshineRunCompactGap(exempt), '无需跑步 · 保留记录');
+
+      final freshmanMissingMorning = _baseline(10, 8, grade: 1).calculate();
+      expect(sunshineRunStatusDetail(freshmanMissingMorning), '距达标还差 晨跑 4 次');
+      expect(sunshineRunCompactGap(freshmanMissingMorning), '距达标差 4 次晨跑');
+
+      final freshmanPassed = _baseline(10, 12, grade: 1).calculate();
+      expect(sunshineRunStatusDetail(freshmanPassed), '距满分还差 26 次总次数');
+      expect(sunshineRunCompactGap(freshmanPassed), '距满分差 26 次');
+
+      final halfExemptGap = _baseline(
+        8,
+        10,
+        exemption: SunshineRunExemption.half,
+      ).calculate();
+      expect(sunshineRunStatusDetail(halfExemptGap), '距达标还差 总次数 4 次、晨跑 5 次');
+      expect(sunshineRunCompactGap(halfExemptGap), '差总 4 · 晨 5');
+
+      final halfExemptPassed = _baseline(
+        18,
+        15,
+        exemption: SunshineRunExemption.half,
+      ).calculate();
+      expect(sunshineRunStatusDetail(halfExemptPassed), '距满分还差 6 次总次数');
+      expect(sunshineRunCompactGap(halfExemptPassed), '距满分差 6 次');
     });
 
     test('明暗主题下状态胶囊文字对比度均达到 WCAG AA (4.5:1)', () {
@@ -1606,8 +1630,13 @@ void main() {
       ];
       for (final palette in [AppPalette.light, AppPalette.dark]) {
         final colors = SunshineRunColors(palette);
+        expect(
+          contrast(colors.hint, palette.surface),
+          greaterThanOrEqualTo(4.5),
+          reason: '${palette.brightness} 辅助文字对比度不足',
+        );
         for (final result in cases) {
-          final style = resolveSunshineRunStatusStyle(result, palette, colors);
+          final style = resolveSunshineRunStatusStyle(result, colors);
           expect(
             contrast(style.badgeColor, style.badgeBg),
             greaterThanOrEqualTo(4.5),
