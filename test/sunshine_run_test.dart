@@ -2,14 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_directories.dart';
+import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/auth/student_academic_info.dart';
+import 'package:nuist_sta_app/core/colors.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_controller.dart';
+import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_manifest.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_models.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_store.dart';
+import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_visuals.dart';
 
 SunshineRunState _baseline(
   int total,
@@ -1514,6 +1520,135 @@ void main() {
       expect(notifications2, beforeDispose);
       expect(h2.saved, isEmpty);
       expect(source2.reads, 1);
+    });
+  });
+
+  group('SunshineRun 首页卡片配置与状态文案', () {
+    test('manifest 仅通过 homeCardContribution 注册双尺寸离线卡片且默认隐藏', () {
+      expect(sunshineRunManifest.homeCard, isNull);
+      expect(sunshineRunManifest.onHomeRefresh, isNull);
+      final contribution = sunshineRunManifest.effectiveHomeCard!;
+      expect(contribution.supportedSizes, {
+        HomeCardSize.compact,
+        HomeCardSize.full,
+      });
+      expect(contribution.defaultSize, HomeCardSize.compact);
+      expect(contribution.defaultOrder, 40);
+      expect(contribution.defaultVisible, isFalse);
+      expect(contribution.onRefresh, isNull);
+      expect(sunshineRunManifest.onPortalBindingChanged, isNotNull);
+    });
+
+    test('状态摘要、紧凑缺口文案、年级与减免文案覆盖全部状态', () {
+      expect(sunshineRunGradeLabel(1), '大一');
+      expect(sunshineRunGradeLabel(2), '大二');
+      expect(sunshineRunExemptionLabel(SunshineRunExemption.none), '无减免');
+      expect(sunshineRunExemptionLabel(SunshineRunExemption.half), '半免');
+      expect(sunshineRunExemptionLabel(SunshineRunExemption.full), '全免');
+
+      final bothGaps = _baseline(10, 5).calculate();
+      expect(sunshineRunStatusDetail(bothGaps), '距达标还差 总次数 14 次、晨跑 10 次');
+      expect(sunshineRunCompactGap(bothGaps), '差总 14 · 晨 10');
+
+      final onlyMorningGap = _baseline(30, 12).calculate();
+      expect(sunshineRunStatusDetail(onlyMorningGap), '距达标还差 晨跑 3 次');
+      expect(sunshineRunCompactGap(onlyMorningGap), '距达标差 3 次晨跑');
+
+      final onlyTotalGap = _baseline(20, 15).calculate();
+      expect(sunshineRunStatusDetail(onlyTotalGap), '距达标还差 总次数 4 次');
+      expect(sunshineRunCompactGap(onlyTotalGap), '距达标差 4 次');
+
+      final fullMissingMorning = _baseline(48, 12).calculate();
+      expect(sunshineRunStatusDetail(fullMissingMorning), '总次数已满，还差 3 次晨跑即可满分');
+      expect(sunshineRunCompactGap(fullMissingMorning), '还差 3 次晨跑');
+
+      final passed = _baseline(30, 15).calculate();
+      expect(sunshineRunStatusDetail(passed), '距满分还差 18 次总次数');
+      expect(sunshineRunCompactGap(passed), '距满分差 18 次');
+
+      final fullExact = _baseline(48, 15).calculate();
+      expect(sunshineRunStatusDetail(fullExact), '总次数与晨跑均已满足满分要求');
+      expect(sunshineRunCompactGap(fullExact), '已满足满分要求');
+
+      final fullExtra = _baseline(52, 16).calculate();
+      expect(sunshineRunStatusDetail(fullExtra), '总次数与晨跑均已满足满分（超出 4 次）');
+      expect(sunshineRunCompactGap(fullExtra), '已满分 · 超出 4 次');
+
+      final exempt = _baseline(
+        5,
+        2,
+        exemption: SunshineRunExemption.full,
+      ).calculate();
+      expect(sunshineRunStatusDetail(exempt), '无需跑步，已录入的记录继续保留');
+      expect(sunshineRunCompactGap(exempt), '无需跑步 · 保留记录');
+
+      final freshmanMissingMorning = _baseline(10, 8, grade: 1).calculate();
+      expect(sunshineRunStatusDetail(freshmanMissingMorning), '距达标还差 晨跑 4 次');
+      expect(sunshineRunCompactGap(freshmanMissingMorning), '距达标差 4 次晨跑');
+
+      final freshmanPassed = _baseline(12, 12, grade: 1).calculate();
+      expect(sunshineRunStatusDetail(freshmanPassed), '距满分还差 24 次总次数');
+      expect(sunshineRunCompactGap(freshmanPassed), '距满分差 24 次');
+
+      final halfExemptGap = _baseline(
+        8,
+        5,
+        exemption: SunshineRunExemption.half,
+      ).calculate();
+      expect(sunshineRunStatusDetail(halfExemptGap), '距达标还差 总次数 4 次、晨跑 10 次');
+      expect(sunshineRunCompactGap(halfExemptGap), '差总 4 · 晨 10');
+
+      final halfExemptPassed = _baseline(
+        18,
+        15,
+        exemption: SunshineRunExemption.half,
+      ).calculate();
+      expect(sunshineRunStatusDetail(halfExemptPassed), '距满分还差 6 次总次数');
+      expect(sunshineRunCompactGap(halfExemptPassed), '距满分差 6 次');
+    });
+
+    test('明暗主题下状态胶囊文字对比度均达到 WCAG AA (4.5:1)', () {
+      double lum(Color c) {
+        double ch(double v) => v <= 0.03928
+            ? v / 12.92
+            : math.pow((v + 0.055) / 1.055, 2.4).toDouble();
+        return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+      }
+
+      double contrast(Color a, Color b) {
+        final la = lum(a);
+        final lb = lum(b);
+        return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+      }
+
+      final cases = [
+        _baseline(10, 5).calculate(),
+        _baseline(48, 12).calculate(),
+        _baseline(30, 15).calculate(),
+        _baseline(48, 15).calculate(),
+        _baseline(5, 2, exemption: SunshineRunExemption.full).calculate(),
+      ];
+      for (final palette in [AppPalette.light, AppPalette.dark]) {
+        final colors = SunshineRunColors(palette);
+        expect(
+          contrast(colors.hint, palette.surface),
+          greaterThanOrEqualTo(4.5),
+          reason: '${palette.brightness} 辅助文字对比度不足',
+        );
+        for (final result in cases) {
+          final style = resolveSunshineRunStatusStyle(result, colors);
+          expect(
+            contrast(style.badgeColor, style.badgeBg),
+            greaterThanOrEqualTo(4.5),
+            reason: '${palette.brightness} ${style.statusText} 胶囊对比度不足',
+          );
+          expect(
+            contrast(style.labelColor, palette.surface),
+            greaterThanOrEqualTo(4.5),
+            reason: '${palette.brightness} ${style.statusText} 中心百分比对比度不足',
+          );
+        }
+      }
     });
   });
 }

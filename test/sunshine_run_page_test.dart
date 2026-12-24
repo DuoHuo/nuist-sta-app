@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_controller.dart';
+import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_home_card.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_models.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_page.dart';
 import 'package:nuist_sta_app/mini_apps/sunshine_run/sunshine_run_store.dart';
@@ -185,6 +190,197 @@ void main() {
     expect(tester.takeException(), isNull);
     await _tap(tester, find.byKey(const ValueKey('sunshine-rules')));
     await _tap(tester, find.widgetWithText(FilledButton, '知道了'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('首页卡片 2×2 与 4×2 展示状态流转，点击跳转阳光跑详情页', (tester) async {
+    final controller = _controller(
+      initial: SunshineRunState.initial().withBaseline(24, 12),
+    );
+    addTearDown(controller.dispose);
+    await controller.ensureStarted();
+
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) => Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  SizedBox.square(
+                    dimension: 173,
+                    child: SunshineRunHomeCard(
+                      controller: controller,
+                      size: HomeCardSize.compact,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SunshineRunHomeCard(
+                    controller: controller,
+                    size: HomeCardSize.full,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        GoRoute(
+          path: '/apps/sunshine-run',
+          builder: (_, _) => const Scaffold(body: Text('已进入阳光跑详情')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp.router(theme: appLightTheme(), routerConfig: router),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('50%'), findsNWidgets(2));
+    expect(find.text('进行中'), findsNWidgets(2));
+    expect(find.text('差总 0 · 晨 3'), findsNothing);
+    expect(find.text('距达标差 3 次晨跑'), findsOneWidget);
+    expect(find.text('距达标还差 晨跑 3 次'), findsOneWidget);
+    expect(find.text('大二 · 无减免'), findsOneWidget);
+
+    await controller.toggleExemption(SunshineRunExemption.full);
+    await tester.pumpAndSettle();
+    expect(find.text('已全免'), findsNWidgets(2));
+    expect(find.text('100%'), findsNWidgets(2));
+    expect(find.text('免跑完成'), findsOneWidget);
+    expect(find.text('总 24 次'), findsOneWidget);
+    expect(find.text('晨 12 次'), findsOneWidget);
+    expect(find.text('总 24/48'), findsNothing);
+    expect(find.text('晨 12/15'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('sunshine_home_card_tap')).first);
+    await tester.pumpAndSettle();
+    expect(find.text('已进入阳光跑详情'), findsOneWidget);
+
+    router.pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sunshine_home_card_tap')).last);
+    await tester.pumpAndSettle();
+    expect(find.text('已进入阳光跑详情'), findsOneWidget);
+  });
+
+  testWidgets('首页卡片读取中与存储降级复用中性占位样式且不露出状态胶囊', (tester) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final pendingRead = Completer<SunshineRunStoreReadResult>();
+      final restoringController = SunshineRunController.forTesting(
+        read: () => pendingRead.future,
+        save: (_, {bool replaceCorrupt = false}) async => true,
+      );
+      addTearDown(restoringController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appLightTheme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                SizedBox.square(
+                  dimension: 173,
+                  child: SunshineRunHomeCard(
+                    controller: restoringController,
+                    size: HomeCardSize.compact,
+                  ),
+                ),
+                SunshineRunHomeCard(
+                  controller: restoringController,
+                  size: HomeCardSize.full,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('--'), findsNWidgets(2));
+      expect(find.text('-- 次'), findsNWidgets(2));
+      expect(find.text('正在恢复本机记录…'), findsOneWidget);
+      expect(find.text('正在恢复本机跑步记录…'), findsOneWidget);
+      expect(find.text('进行中'), findsNothing);
+
+      pendingRead.complete(
+        const SunshineRunStoreReadResult(
+          warning: '本地跑步记录损坏，原文件已保留，当前计算仍可使用',
+          corrupt: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('未保存'), findsNWidgets(2));
+      expect(find.text('记录暂未保存 · 点此查看'), findsOneWidget);
+      expect(find.text('本机记录暂未保存 · 点击进入详情页处理'), findsOneWidget);
+      expect(find.text('进行中'), findsNothing);
+      expect(find.text('已满分'), findsNothing);
+      final cards = find.byKey(const Key('sunshine_home_card_tap'));
+      final compactSemantics = tester.getSemantics(cards.first).label;
+      final fullSemantics = tester.getSemantics(cards.last).label;
+      expect(compactSemantics, contains('本机跑步记录暂未保存'));
+      expect(compactSemantics, isNot(contains('正在读取本机跑步记录')));
+      expect(fullSemantics, contains('本机跑步记录暂未保存'));
+      expect(fullSemantics, isNot(contains('正在读取本机跑步记录')));
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('首页卡片 320px 两倍字号深色模式下双尺寸无溢出', (tester) async {
+    final controller = _controller(
+      initial: SunshineRunState.initial().withBaseline(48, 12),
+    );
+    addTearDown(controller.dispose);
+    await controller.ensureStarted();
+
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appDarkTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SizedBox.square(
+                    dimension: 138,
+                    child: SunshineRunHomeCard(
+                      controller: controller,
+                      size: HomeCardSize.compact,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: 288,
+                  child: SunshineRunHomeCard(
+                    controller: controller,
+                    size: HomeCardSize.full,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }
