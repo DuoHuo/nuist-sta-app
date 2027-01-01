@@ -2,10 +2,13 @@
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nuist_sta_app/core/app_snack_bar.dart';
 import 'package:nuist_sta_app/core/colors.dart';
+import 'package:nuist_sta_app/core/platform_capabilities.dart';
+import 'package:nuist_sta_app/core/radii.dart';
 import 'package:nuist_sta_app/core/theme.dart';
 import 'package:nuist_sta_app/core/ui/system_bars.dart';
 import 'package:nuist_sta_app/mini_apps/timetable/timetable_colors.dart';
@@ -142,7 +145,7 @@ void main() {
       expect(light.lerp(null, 0.5), light);
     });
 
-    test('两套主题挂载对应色板扩展且保留品牌主色', () {
+    test('两套主题挂载对应色板与默认圆角扩展且保留品牌主色', () {
       final light = appLightTheme();
       final dark = appDarkTheme();
 
@@ -150,8 +153,140 @@ void main() {
       expect(dark.brightness, Brightness.dark);
       expect(light.extension<AppPalette>(), AppPalette.light);
       expect(dark.extension<AppPalette>(), AppPalette.dark);
+      expect(light.extension<AppRadii>(), AppRadii.defaults);
+      expect(dark.extension<AppRadii>(), AppRadii.defaults);
       expect(light.colorScheme.primary, AppColors.accent);
       expect(dark.colorScheme.primary, AppColorsDark.accent);
+    });
+  });
+
+  group('卡片与设置分组圆角', () {
+    test('默认值、复制、相等性与插值分别保留两类圆角', () {
+      const defaults = AppRadii.defaults;
+      expect(defaults.card, 12.0);
+      expect(defaults.settingsGroup, 16.0);
+      expect(AppRadii.dialog, 24.0);
+      expect(AppRadii.snackBar, 16.0);
+
+      final copy = defaults.copyWith();
+      expect(copy, defaults);
+      expect(copy.hashCode, defaults.hashCode);
+      final changed = defaults.copyWith(card: 20);
+      expect(changed, const AppRadii(card: 20, settingsGroup: 16));
+      expect(changed, isNot(defaults));
+      final target = changed.copyWith(settingsGroup: 22);
+      expect(target, isNot(changed));
+      expect(
+        defaults.lerp(target, 0.5),
+        const AppRadii(card: 16, settingsGroup: 19),
+      );
+      expect(defaults.lerp(null, 0.5), defaults);
+    });
+
+    test('没有屏幕圆角或所有横向半径均无效时不启用自适应', () {
+      expect(AppCardRadius.resolveAdaptiveRadius(null), isNull);
+      expect(AppCardRadius.resolveAdaptiveRadius(BorderRadius.zero), isNull);
+      const invalid = BorderRadius.only(
+        topLeft: Radius.elliptical(-8, 18),
+        topRight: Radius.circular(double.nan),
+        bottomRight: Radius.circular(double.infinity),
+        bottomLeft: Radius.circular(double.negativeInfinity),
+      );
+      expect(AppCardRadius.resolveAdaptiveRadius(invalid), isNull);
+    });
+
+    test('只取有效横向半径，单角和双角中位数保留小数', () {
+      const single = BorderRadius.only(
+        topLeft: Radius.circular(double.infinity),
+        topRight: Radius.circular(-4),
+        bottomRight: Radius.elliptical(17.25, 8),
+        bottomLeft: Radius.circular(double.nan),
+      );
+      const pair = BorderRadius.only(
+        topRight: Radius.circular(21.5),
+        bottomLeft: Radius.circular(14),
+      );
+      expect(AppCardRadius.resolveAdaptiveRadius(single), 17.25);
+      expect(AppCardRadius.resolveAdaptiveRadius(pair), 17.75);
+    });
+
+    test('三角和四角先排序取中位数，再限制范围，极大离群角不拉高中位数', () {
+      const three = BorderRadius.only(
+        topLeft: Radius.circular(19),
+        topRight: Radius.circular(double.maxFinite),
+        bottomLeft: Radius.circular(6),
+      );
+      const four = BorderRadius.only(
+        topLeft: Radius.circular(28),
+        topRight: Radius.circular(2),
+        bottomRight: Radius.circular(double.maxFinite),
+        bottomLeft: Radius.circular(10),
+      );
+      expect(AppCardRadius.resolveAdaptiveRadius(three), 19);
+      expect(AppCardRadius.resolveAdaptiveRadius(four), 19);
+      expect(AppCardRadius.resolveAdaptiveRadius(BorderRadius.circular(5)), 12);
+      expect(
+        AppCardRadius.resolveAdaptiveRadius(BorderRadius.circular(32)),
+        24,
+      );
+      expect(
+        AppCardRadius.resolveAdaptiveRadius(
+          BorderRadius.circular(double.maxFinite),
+        ),
+        24,
+      );
+    });
+
+    test('Windows、Android 关闭或无有效圆角时保留两个不同的默认值', () {
+      final corners = BorderRadius.circular(21);
+      expect(
+        AppCardRadius.resolve(
+          supported: false,
+          enabled: true,
+          displayCorners: corners,
+        ),
+        AppRadii.defaults,
+      );
+      expect(
+        AppCardRadius.resolve(
+          supported: true,
+          enabled: false,
+          displayCorners: corners,
+        ),
+        AppRadii.defaults,
+      );
+      for (final invalid in [null, BorderRadius.zero]) {
+        expect(
+          AppCardRadius.resolve(
+            supported: true,
+            enabled: true,
+            displayCorners: invalid,
+          ),
+          AppRadii.defaults,
+        );
+      }
+    });
+
+    test('Android 开启且有有效圆角时两类圆角统一，包括触及下限时', () {
+      AppRadii resolve(double radius) => AppCardRadius.resolve(
+        supported: true,
+        enabled: true,
+        displayCorners: BorderRadius.circular(radius),
+      );
+      expect(resolve(18.5), const AppRadii(card: 18.5, settingsGroup: 18.5));
+      expect(resolve(8), const AppRadii(card: 12, settingsGroup: 12));
+      expect(resolve(40), const AppRadii(card: 24, settingsGroup: 24));
+    });
+
+    test('仅原生 Android 支持自适应，切换目标平台后立即重新判断', () {
+      final original = debugDefaultTargetPlatformOverride;
+      addTearDown(() => debugDefaultTargetPlatformOverride = original);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      expect(PlatformCapabilities.supportsAdaptiveCardRadius, isFalse);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      expect(PlatformCapabilities.supportsAdaptiveCardRadius, !kIsWeb);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      expect(PlatformCapabilities.supportsAdaptiveCardRadius, isFalse);
     });
   });
 

@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'core/adaptive_card_radius_setting.dart';
 import 'core/windows_webview.dart';
 import 'core/auth/portal_http.dart';
 import 'core/config/campus_config.dart';
 import 'core/debug/debug_environment.dart';
 import 'core/logging/app_log.dart';
+import 'core/platform_capabilities.dart';
 import 'core/predictive_back_setting.dart';
 import 'core/privacy/privacy_consent.dart';
 import 'core/theme_mode.dart';
@@ -18,13 +20,14 @@ import 'mini_apps/pu/pu_models.dart';
 import 'mini_apps/pu/pu_store.dart';
 import 'shell/profile/about/native_licenses.dart';
 
-/// 首帧前并行预加载手动明暗设置、预测性返回开关与转场速度、隐私政策选择与系统栏全面屏配置，
-/// 各自独立限时放行、互不拖累。
+/// 首帧前并行预加载明暗设置、返回动效、隐私政策选择与系统栏全面屏配置。
+/// 仅原生 Android 加载屏幕圆角自适应开关，各项独立限时放行。
 @visibleForTesting
 Future<void> preloadBeforeFirstFrame({
   Future<void> Function()? loadThemeMode,
   Future<void> Function()? loadPredictiveBack,
   Future<void> Function()? loadBackAnimationSpeed,
+  Future<void> Function()? loadAdaptiveCardRadius,
   Future<void> Function()? loadPrivacyConsent,
   Future<void> Function()? initializeSystemBars,
   Duration timeout = const Duration(milliseconds: 300),
@@ -41,6 +44,11 @@ Future<void> preloadBeforeFirstFrame({
     timeout,
     onTimeout: () {},
   ),
+  if (PlatformCapabilities.supportsAdaptiveCardRadius)
+    (loadAdaptiveCardRadius ?? AppAdaptiveCardRadius.instance.load)().timeout(
+      timeout,
+      onTimeout: () {},
+    ),
   (loadPrivacyConsent ?? PrivacyConsent.instance.load)().timeout(
     timeout,
     onTimeout: () {},

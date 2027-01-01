@@ -4,6 +4,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../core/auth/passkey_transfer.dart';
 import '../../../core/colors.dart';
+import '../../../core/radii.dart';
 import '../../../core/ui/miuix_dialog.dart';
 
 /// 「我的」页那套圆角卡片，统一门户相关的几个页面共用；底色随主题明暗切换。
@@ -19,7 +20,7 @@ class PortalCard extends StatelessWidget {
     // 并随圆角裁剪。
     return Material(
       color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       clipBehavior: Clip.antiAlias,
       child: child,
     );

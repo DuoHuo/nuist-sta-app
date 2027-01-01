@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/adaptive_card_radius_setting.dart';
 import 'core/app_info.dart';
 import 'core/auth/portal_cookie_store.dart';
 import 'core/auth/student_academic_info.dart';
@@ -23,7 +24,9 @@ import 'core/privacy/privacy_consent.dart';
 import 'core/privacy/privacy_consent_dialog.dart';
 import 'core/navigation/app_navigation.dart';
 import 'core/schedule/weekly_classes.dart';
+import 'core/platform_capabilities.dart';
 import 'core/predictive_back_setting.dart';
+import 'core/radii.dart';
 import 'core/theme.dart';
 import 'core/theme_mode.dart';
 import 'core/ui/system_bars.dart';
@@ -145,6 +148,8 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
       AppThemeMode.instance,
       AppPredictiveBack.instance,
       AppBackAnimationSpeed.instance,
+      if (PlatformCapabilities.supportsAdaptiveCardRadius)
+        AppAdaptiveCardRadius.instance,
     ]);
     fetchPuCalendarEntries = fetchPuUpcomingEntries;
     applyPuCalendarEntries = TimetableController.instance.replacePuEvents;
@@ -180,6 +185,9 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     AppThemeMode.instance.load();
     AppPredictiveBack.instance.load();
     AppBackAnimationSpeed.instance.load();
+    if (PlatformCapabilities.supportsAdaptiveCardRadius) {
+      AppAdaptiveCardRadius.instance.load();
+    }
     AppHomeWeatherBanner.instance.load();
     PrivacyConsent.openPolicy = (context) => Navigator.of(
       context,
@@ -510,6 +518,57 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
     }
   }
 
+  CardThemeData _cardThemeWithRadius(CardThemeData cardTheme, double radius) {
+    final shape = cardTheme.shape ?? const RoundedRectangleBorder();
+    if (shape is! RoundedRectangleBorder) return cardTheme;
+    return cardTheme.copyWith(
+      shape: shape.copyWith(borderRadius: BorderRadius.circular(radius)),
+    );
+  }
+
+  PopupMenuThemeData _popupMenuThemeWithRadius(
+    PopupMenuThemeData popupMenuTheme,
+    double radius,
+  ) {
+    final shape = popupMenuTheme.shape ?? const RoundedRectangleBorder();
+    if (shape is! RoundedRectangleBorder) return popupMenuTheme;
+    return popupMenuTheme.copyWith(
+      shape: shape.copyWith(borderRadius: BorderRadius.circular(radius)),
+    );
+  }
+
+  Widget _withAdaptiveCardRadius(BuildContext context, Widget child) {
+    final supported = PlatformCapabilities.supportsAdaptiveCardRadius;
+    if (!supported) return child;
+    final enabled = AppAdaptiveCardRadius.instance.value;
+    if (!enabled) return child;
+
+    final radii = AppCardRadius.resolve(
+      supported: supported,
+      enabled: enabled,
+      displayCorners: MediaQuery.displayCornerRadiiOf(context),
+    );
+    if (radii == AppRadii.defaults) return child;
+
+    final theme = Theme.of(context);
+    return Theme(
+      data: theme.copyWith(
+        extensions: [
+          ...theme.extensions.values.where(
+            (extension) => extension is! AppRadii,
+          ),
+          radii,
+        ],
+        cardTheme: _cardThemeWithRadius(theme.cardTheme, radii.card),
+        popupMenuTheme: _popupMenuThemeWithRadius(
+          theme.popupMenuTheme,
+          radii.settingsGroup,
+        ),
+      ),
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 明暗模式、预测性返回与转场速度由「我的 → 设置」选择，
@@ -533,15 +592,18 @@ class _NuistAppState extends State<NuistApp> with WidgetsBindingObserver {
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
             value: AppSystemBars.of(context),
             child: TimetableLifecycleScope(
-              child: DebugEnvironment.enabled
-                  ? Banner(
-                      message: DebugEnvironment.startupError != null
-                          ? (DebugEnvironment.mixed ? '混合·离线' : '未连接')
-                          : (DebugEnvironment.mixed ? '混合' : 'SERVER'),
-                      location: BannerLocation.topEnd,
-                      child: child ?? const SizedBox.shrink(),
-                    )
-                  : child ?? const SizedBox.shrink(),
+              child: _withAdaptiveCardRadius(
+                context,
+                DebugEnvironment.enabled
+                    ? Banner(
+                        message: DebugEnvironment.startupError != null
+                            ? (DebugEnvironment.mixed ? '混合·离线' : '未连接')
+                            : (DebugEnvironment.mixed ? '混合' : 'SERVER'),
+                        location: BannerLocation.topEnd,
+                        child: child ?? const SizedBox.shrink(),
+                      )
+                    : child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         );

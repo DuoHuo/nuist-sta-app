@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_api.dart';
@@ -173,6 +174,7 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
         }
         final c = widget.controller;
         final colors = TimetableTheme.colorsOf(context);
+        final cardRadius = BorderRadius.circular(AppRadii.of(context).card);
         final accent = scheduleAccentOnWhite(c, e);
         final week = c.actualWeek(e.date);
         final dateLine = week != null && week >= 1 && week <= c.maxWeeks
@@ -292,7 +294,7 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                     Container(
                       decoration: BoxDecoration(
                         color: colors.pageBg,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: cardRadius,
                       ),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -322,7 +324,7 @@ class _ScheduleEventDetailSheetState extends State<ScheduleEventDetailSheet> {
                     const SizedBox(height: 10),
                     Material(
                       color: colors.pageBg,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: cardRadius,
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         onTap: () => _edit(e),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
 import '../../core/app_select.dart';
+import '../../core/radii.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_controller.dart';
@@ -65,10 +66,11 @@ class TimetableFormSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = TimetableTheme.colorsOf(context);
+    final radius = BorderRadius.circular(AppRadii.of(context).settingsGroup);
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: radius,
         border: Border.all(color: colors.divider.withValues(alpha: 0.65)),
       ),
       clipBehavior: Clip.antiAlias,
@@ -517,7 +519,7 @@ class _AddSlotSquareCard extends StatelessWidget {
     return Material(
       color: colors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         side: BorderSide(color: colors.divider),
       ),
       clipBehavior: Clip.antiAlias,
@@ -591,7 +593,7 @@ class CourseSlotSummaryCard extends StatelessWidget {
     return Material(
       color: colors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         side: BorderSide(
           color: isCurrent
               ? colors.accent.withValues(alpha: 0.7)

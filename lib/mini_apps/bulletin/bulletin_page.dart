@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_page.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import 'bulletin_controller.dart';
 import 'bulletin_detail_page.dart';
@@ -126,7 +127,10 @@ class _BulletinPageState extends State<BulletinPage> {
                   ),
                   const SizedBox(height: 12),
                   Container(
-                    decoration: _cardDecoration(palette),
+                    decoration: _cardDecoration(
+                      palette,
+                      AppRadii.of(context).settingsGroup,
+                    ),
                     child: SwitchListTile.adaptive(
                       value: enabled,
                       activeTrackColor: palette.accent,
@@ -452,7 +456,7 @@ class _IntroCard extends StatelessWidget {
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Row(
         children: [
@@ -548,12 +552,13 @@ class _BulletinTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final topics = bulletin.topics.take(3).toList();
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     return Material(
       color: palette.surface,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: radius,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: radius,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(15, 14, 12, 13),
           child: Column(
@@ -664,7 +669,7 @@ class _ErrorCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
-      decoration: _cardDecoration(palette),
+      decoration: _cardDecoration(palette, AppRadii.of(context).card),
       child: Row(
         children: [
           Icon(Icons.wifi_off, color: palette.warning, size: 18),
@@ -690,7 +695,10 @@ class _LoadingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     height: 150,
-    decoration: _cardDecoration(AppPalette.of(context)),
+    decoration: _cardDecoration(
+      AppPalette.of(context),
+      AppRadii.of(context).card,
+    ),
     alignment: Alignment.center,
     child: const CircularProgressIndicator(strokeWidth: 2),
   );
@@ -712,7 +720,7 @@ class _EmptyCard extends StatelessWidget {
     final palette = AppPalette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
-      decoration: _cardDecoration(palette),
+      decoration: _cardDecoration(palette, AppRadii.of(context).card),
       child: Column(
         children: [
           Icon(icon, size: 32, color: palette.hint),
@@ -737,7 +745,8 @@ class _EmptyCard extends StatelessWidget {
 }
 
 /// 页内各种占位卡的统一外观，底色随主题。
-BoxDecoration _cardDecoration(AppPalette palette) => BoxDecoration(
-  color: palette.surface,
-  borderRadius: BorderRadius.circular(14),
-);
+BoxDecoration _cardDecoration(AppPalette palette, double radius) =>
+    BoxDecoration(
+      color: palette.surface,
+      borderRadius: BorderRadius.circular(radius),
+    );

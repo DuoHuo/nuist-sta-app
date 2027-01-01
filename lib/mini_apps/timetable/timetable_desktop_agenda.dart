@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_course_color.dart';
 import 'timetable_course_detail_sheet.dart';
@@ -70,7 +71,7 @@ class _TimetableDesktopAgendaState extends State<TimetableDesktopAgenda> {
     return Material(
       color: p.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         side: BorderSide(color: p.divider),
       ),
       child: Padding(

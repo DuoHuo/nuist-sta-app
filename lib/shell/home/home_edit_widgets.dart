@@ -4,13 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 
 /// 绘制圆角虚线矩形边框。
 class DashedRRectPainter extends CustomPainter {
   const DashedRRectPainter({
     required this.color,
     this.strokeWidth = 1.4,
-    this.radius = 12,
+    this.radius = AppRadii.cardDefault,
     this.dashLength = 5.5,
     this.gapLength = 4.5,
   });
@@ -124,7 +125,11 @@ class DashedPlusBadge extends StatelessWidget {
 
 /// 拖拽原位置的幽灵占位槽：精确保持原卡片高度，内部透明，外围绘强调色虚线框。
 class HomeDragGhostBox extends StatelessWidget {
-  const HomeDragGhostBox({super.key, required this.child, this.radius = 12});
+  const HomeDragGhostBox({
+    super.key,
+    required this.child,
+    this.radius = AppRadii.cardDefault,
+  });
 
   final Widget child;
   final double radius;
@@ -451,6 +456,7 @@ class HomeHalfSlotPlaceholder extends StatelessWidget {
       return const AspectRatio(aspectRatio: 1, child: SizedBox.shrink());
     }
     final palette = AppPalette.of(context);
+    final r = AppRadii.of(context).card;
     final baseAlpha = hasHiddenCompactCards
         ? (palette.isDark ? 0.34 : 0.36)
         : (palette.isDark ? 0.24 : 0.26);
@@ -467,10 +473,10 @@ class HomeHalfSlotPlaceholder extends StatelessWidget {
     final box = DecoratedBox(
       decoration: BoxDecoration(
         color: fillColor,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(r),
       ),
       child: CustomPaint(
-        painter: DashedRRectPainter(color: strokeColor, radius: 12),
+        painter: DashedRRectPainter(color: strokeColor, radius: r),
         child: Center(child: DashedPlusBadge(color: strokeColor)),
       ),
     );
@@ -483,7 +489,7 @@ class HomeHalfSlotPlaceholder extends StatelessWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(r),
             onTap: onTapAdd,
             child: box,
           ),
@@ -507,6 +513,7 @@ class HomeBottomAddPlaceholder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final r = AppRadii.of(context).card;
     final baseAlpha = hasHiddenItems
         ? (palette.isDark ? 0.36 : 0.38)
         : (palette.isDark ? 0.22 : 0.24);
@@ -524,7 +531,7 @@ class HomeBottomAddPlaceholder extends StatelessWidget {
         type: MaterialType.transparency,
         child: InkWell(
           key: const Key('home_bottom_add_placeholder'),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(r),
           onTap: onTap,
           child: SizedBox(
             width: double.infinity,
@@ -532,10 +539,10 @@ class HomeBottomAddPlaceholder extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 color: fillColor,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(r),
               ),
               child: CustomPaint(
-                painter: DashedRRectPainter(color: strokeColor, radius: 12),
+                painter: DashedRRectPainter(color: strokeColor, radius: r),
                 child: Center(
                   child: DashedPlusBadge(
                     color: strokeColor,

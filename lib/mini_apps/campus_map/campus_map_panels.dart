@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import '../../core/radii.dart';
 import '../../core/schedule/weekly_classes.dart';
 import 'campus_map_data.dart';
 import 'campus_map_navigation.dart';
@@ -611,7 +612,7 @@ class _ExploreCard extends StatelessWidget {
       width: 148,
       child: Material(
         color: colors.panel,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -739,9 +740,10 @@ class _PlaceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = MapPalette.of(context);
     final color = categoryColor(place.category);
+    final cardRadius = AppRadii.of(context).card;
     final radius = BorderRadius.vertical(
-      top: Radius.circular(first ? 18 : 0),
-      bottom: Radius.circular(last ? 18 : 0),
+      top: Radius.circular(first ? cardRadius : 0),
+      bottom: Radius.circular(last ? cardRadius : 0),
     );
     return Material(
       color: colors.panel,
@@ -1130,7 +1132,6 @@ class CampusPlacePanel extends StatelessWidget {
       const SizedBox(height: 14),
       if (place.hasIndoor && place.floors.isNotEmpty)
         MapSurface(
-          radius: 18,
           child: ListTile(
             leading: Icon(Icons.layers_outlined, color: colors.blue),
             title: const Text(
@@ -1244,7 +1245,7 @@ class _WeekClassesCardState extends State<_WeekClassesCard> {
       padding: const EdgeInsets.only(bottom: 16),
       child: Material(
         color: colors.panel,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1935,9 +1936,10 @@ class _FacilityRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = MapPalette.of(context);
+    final cardRadius = AppRadii.of(context).card;
     final radius = BorderRadius.vertical(
-      top: Radius.circular(first ? 16 : 0),
-      bottom: Radius.circular(last ? 16 : 0),
+      top: Radius.circular(first ? cardRadius : 0),
+      bottom: Radius.circular(last ? cardRadius : 0),
     );
     return Material(
       color: colors.panel,
@@ -2031,7 +2033,7 @@ class MapEmptyState extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 23),
       decoration: BoxDecoration(
         color: colors.panel,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Column(
         children: [
@@ -2292,7 +2294,7 @@ class _CampusRoutePlannerState extends State<CampusRoutePlanner> {
               color: colors.panel,
               clipBehavior: Clip.antiAlias,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(AppRadii.of(context).card),
                 side: BorderSide(color: colors.line),
               ),
               child: Column(
@@ -2491,7 +2493,6 @@ class CampusRouteHeader extends StatelessWidget {
       ),
     );
     return MapSurface(
-      radius: 20,
       padding: const EdgeInsets.fromLTRB(4, 8, 12, 8),
       child: Row(
         children: [
@@ -2673,7 +2674,6 @@ class CampusRoutePreview extends StatelessWidget {
         const SizedBox(height: 22),
         const MapSectionTitle('路线详情'),
         MapSurface(
-          radius: 18,
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
           child: CampusRouteTimeline(
             route: route,

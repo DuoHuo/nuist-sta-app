@@ -78,7 +78,6 @@ class TimetableSettingsPage extends StatelessWidget {
 
   /// 滑块行左侧标题的固定宽度（「格子不透明度」「格子高度」共用）。
   static const double sliderLabelWidth = 88;
-  static const double cardRadius = TimetableTheme.cardRadius;
 
   /// 「恢复教务课程」二次确认文案（§14.3，含考试覆盖）。
   static const restoreConfirmText = '恢复所有教务课程和考试？你的修改、删除和调课都会清除。';

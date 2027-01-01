@@ -1218,7 +1218,6 @@ class _CampusMapPageState extends State<CampusMapPage>
                       left: wide ? 392 : 16,
                       right: 80,
                       child: MapSurface(
-                        radius: 14,
                         padding: const EdgeInsets.all(12),
                         child: Row(
                           children: [

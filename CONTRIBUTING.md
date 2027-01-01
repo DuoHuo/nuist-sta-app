@@ -82,6 +82,7 @@ lib/
 
 - 格式遵循 `dart format` 默认风格；`lib/` 内部用相对路径 import；注释和公开 API 文档写中文，公开类与方法加 `///`。
 - 取色一律用 `AppPalette.of(context)`，不要直接引用 `AppColors` / `AppColorsDark`，也不要假定界面一定是浅色。
+- 普通卡片与设置分组分别取 `AppRadii.of(context)` 的 `card` 和 `settingsGroup`（默认 `12dp`、`16dp`，Windows 始终用默认值）。Android 自适应生效时两者取同一值。固定语义常量只用 `AppRadii.dialog` 和 `AppRadii.snackBar`。无特殊设计要求不得自行管理圆角，见[全局卡片圆角与屏幕自适应](docs/architecture.md#全局卡片圆角与屏幕自适应)。
 - Controller 用 `ChangeNotifier` 单例和幂等的 `ensureStarted()`；API 层管网络和解析，Store 层管本地 JSON，页面层只管展示和交互。
 - 日志统一用 `AppLog`，不要直接调 `print`、`debugPrint` 或 `developer.log`。
 - 不引入遥测、崩溃上报或统计 SDK；除学校系统和现有非学校出口（社团自有服务、校园地图后端、小公交公开服务）外，新增外联先和维护者确认，且非学校出口不能带凭据、Cookie 或学号。

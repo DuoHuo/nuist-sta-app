@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_exam_detail_sheet.dart';
 import 'timetable_exam_parser.dart';
@@ -56,9 +57,7 @@ class TimetableUpcomingExamCard extends StatelessWidget {
       showWeek: displaySettings.showExamWeek,
     );
     final note = event.note.trim();
-    const cardRadius = BorderRadius.all(
-      Radius.circular(TimetableTheme.cardRadius),
-    );
+    final cardRadius = BorderRadius.circular(AppRadii.of(context).card);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),

@@ -6,6 +6,7 @@ import '../../core/refresh/refresh_feedback.dart';
 import '../../core/app_select.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/time_format.dart';
 import 'score_card.dart' show kScoreColor;
 import 'score_controller.dart';
@@ -156,6 +157,7 @@ class _OverviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     return _Card(
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
         child: Column(
@@ -414,6 +416,7 @@ class _CourseSection extends StatelessWidget {
       final palette = AppPalette.of(context);
       return SliverToBoxAdapter(
         child: _Card(
+          borderRadius: BorderRadius.circular(AppRadii.of(context).card),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Text(
@@ -450,7 +453,7 @@ class _ScoreListCard extends StatelessWidget {
     return DecoratedSliver(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       sliver: SliverList.builder(
         itemCount: rowCount + 1,
@@ -617,10 +620,12 @@ class _StateCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final color = isError ? palette.danger : kScoreColor;
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     return _Card(
+      borderRadius: radius,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: radius,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -673,8 +678,9 @@ class _StateCard extends StatelessWidget {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.child});
+  const _Card({required this.borderRadius, required this.child});
 
+  final BorderRadius borderRadius;
   final Widget child;
 
   @override
@@ -683,7 +689,7 @@ class _Card extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: borderRadius,
       ),
       clipBehavior: Clip.antiAlias,
       child: child,

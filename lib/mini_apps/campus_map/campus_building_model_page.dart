@@ -110,7 +110,6 @@ class _CampusBuildingModelEntryState extends State<CampusBuildingModelEntry> {
 
   @override
   Widget build(BuildContext context) => MapSurface(
-    radius: 18,
     child: ListTile(
       minVerticalPadding: 12,
       leading: Icon(Icons.view_in_ar_outlined, color: colors.blue),

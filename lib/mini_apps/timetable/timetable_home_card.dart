@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_course_color.dart';
 import 'timetable_desktop_agenda.dart';
@@ -144,6 +145,7 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
         final showTomorrowCard = snapshot.showTomorrowCard;
 
         if (compact) {
+          final radius = BorderRadius.circular(AppRadii.of(context).card);
           final tomorrowDate = DateTime(today.year, today.month, today.day + 1);
           final sourceEntries = showTomorrowCard
               ? snapshot.visibleTomorrowEntries
@@ -185,13 +187,13 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
 
           return Material(
             color: colors.surface,
-            borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+            borderRadius: radius,
             child: InkWell(
               key: const Key('home_card_tap'),
               onTap: needsLogin ? _openLogin : _openTimetable,
               splashFactory: NoSplash.splashFactory,
               overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-              borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+              borderRadius: radius,
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
@@ -396,15 +398,16 @@ class _TimetableHomeCardState extends State<TimetableHomeCard> {
       }
     }
 
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     return Material(
       color: colors.surface,
-      borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+      borderRadius: radius,
       child: InkWell(
         key: const Key('home_card_tap'),
         onTap: _openTimetable,
         splashFactory: NoSplash.splashFactory,
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-        borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+        borderRadius: radius,
         child: Padding(
           // 设计师 10/20：顶仍 12；底内边距 12→8；标题到第一项见下方 SizedBox。
           padding: const EdgeInsets.fromLTRB(

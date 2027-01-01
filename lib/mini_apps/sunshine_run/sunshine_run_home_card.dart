@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_manifest.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import 'sunshine_run_controller.dart';
 import 'sunshine_run_models.dart';
 import 'sunshine_run_visuals.dart';
@@ -113,7 +114,7 @@ class _CompactSunshineRunCard extends StatelessWidget {
         !showPlaceholder && result.status == SunshineRunStatus.passed
         ? colors.success
         : colors.hint;
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
 
     return Material(
       color: palette.surface,
@@ -386,7 +387,7 @@ class _FullSunshineRunCard extends StatelessWidget {
         ? '本机记录暂未保存 · 点击进入详情页处理'
         : sunshineRunStatusDetail(result);
     final exempt = result.status == SunshineRunStatus.exempt;
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
 
     return Material(
       color: palette.surface,

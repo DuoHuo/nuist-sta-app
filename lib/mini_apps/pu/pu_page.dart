@@ -8,6 +8,7 @@ import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/schedule/pu_calendar.dart';
@@ -471,7 +472,7 @@ class _PuPageState extends State<PuPage> {
   }) {
     return Material(
       color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
         child: Row(
@@ -537,7 +538,6 @@ class _PuSettingsDialogContent extends StatefulWidget {
 }
 
 class _PuSettingsDialogContentState extends State<_PuSettingsDialogContent> {
-  static const _cardRadius = 16.0;
   static const _rowMargin = EdgeInsets.symmetric(horizontal: 14, vertical: 12);
 
   bool _saving = false;
@@ -545,6 +545,7 @@ class _PuSettingsDialogContentState extends State<_PuSettingsDialogContent> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final cardRadius = AppRadii.of(context).settingsGroup;
     final miuix = MiuixTheme.of(context);
     final hiddenCount = hiddenPuCalendarCount?.call() ?? 0;
     final cardTheme = miuix.copyWith(
@@ -569,8 +570,8 @@ class _PuSettingsDialogContentState extends State<_PuSettingsDialogContent> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ClipPath(
-          clipper: const ShapeBorderClipper(
-            shape: MiuixSquircleBorder(cornerRadius: _cardRadius),
+          clipper: ShapeBorderClipper(
+            shape: MiuixSquircleBorder(cornerRadius: cardRadius),
           ),
           child: Material(
             color: palette.pageBg,
@@ -625,11 +626,11 @@ class _PuSettingsDialogContentState extends State<_PuSettingsDialogContent> {
         MiuixTheme(
           data: cardTheme,
           child: ClipPath(
-            clipper: const ShapeBorderClipper(
-              shape: MiuixSquircleBorder(cornerRadius: _cardRadius),
+            clipper: ShapeBorderClipper(
+              shape: MiuixSquircleBorder(cornerRadius: cardRadius),
             ),
             child: MiuixCard(
-              cornerRadius: _cardRadius,
+              cornerRadius: cardRadius,
               colors: MiuixCardColors(
                 color: palette.pageBg,
                 contentColor: palette.titleText,
@@ -733,12 +734,12 @@ class _ActivityCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(5),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
           child: Text(
             value.label,
             style: TextStyle(
-              fontSize: 11,
-              height: 1.15,
+              fontSize: 10.5,
+              height: 1.1,
               color: style.foreground,
               fontWeight: FontWeight.w500,
             ),
@@ -760,8 +761,8 @@ class _ActivityCard extends StatelessWidget {
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 10.5,
-              height: 1.15,
+              fontSize: 10,
+              height: 1.1,
               color: style.foreground,
             ),
           ),
@@ -769,14 +770,15 @@ class _ActivityCard extends StatelessWidget {
       );
     }
 
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     return Material(
       color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: radius,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: radius,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -789,10 +791,10 @@ class _ActivityCard extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: 13.5,
                         color: palette.titleText,
                         fontWeight: FontWeight.w600,
-                        height: 1.25,
+                        height: 1.2,
                       ),
                     ),
                   ),
@@ -802,10 +804,10 @@ class _ActivityCard extends StatelessWidget {
                   ],
                 ],
               ),
-              const SizedBox(height: 5),
+              const SizedBox(height: 3),
               Row(
                 children: [
-                  Icon(Icons.schedule_outlined, size: 13, color: palette.hint),
+                  Icon(Icons.schedule_outlined, size: 12, color: palette.hint),
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
@@ -816,8 +818,8 @@ class _ActivityCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.2,
+                        fontSize: 11,
+                        height: 1.15,
                         color: palette.hint,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
@@ -828,8 +830,8 @@ class _ActivityCard extends StatelessWidget {
                     Text(
                       '$hours 学时',
                       style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.2,
+                        fontSize: 11,
+                        height: 1.15,
                         fontWeight: FontWeight.w600,
                         color: accent,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -839,7 +841,7 @@ class _ActivityCard extends StatelessWidget {
                 ],
               ),
               if (hasMetaRow) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Row(
                   children: [
                     if (category != null) categoryBadge(category),
@@ -848,7 +850,7 @@ class _ActivityCard extends StatelessWidget {
                     if (address.isNotEmpty) ...[
                       Icon(
                         Icons.location_on_outlined,
-                        size: 13,
+                        size: 12,
                         color: palette.hint,
                       ),
                       const SizedBox(width: 3),
@@ -858,8 +860,8 @@ class _ActivityCard extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 11.5,
-                            height: 1.2,
+                            fontSize: 11,
+                            height: 1.15,
                             color: palette.labelText,
                           ),
                         ),

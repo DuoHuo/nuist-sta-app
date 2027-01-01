@@ -13,6 +13,7 @@ import '../../../core/auth/passkey_store.dart';
 import '../../../core/auth/passkey_transfer.dart';
 import '../../../core/colors.dart';
 import '../../../core/logging/app_log.dart';
+import '../../../core/radii.dart';
 import 'portal_bind_widgets.dart';
 
 /// 导出通行密钥：设置 PIN → 生成加密文本 → 以二维码 / 复制 / 文件三种方式给出。
@@ -204,7 +205,7 @@ class _PortalExportPageState extends State<PortalExportPage> {
       // 浅色色板，保证在这块固定白底上有对比度。
       Material(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.all(16),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_select.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/time_format.dart';
@@ -272,7 +273,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
             sliver: DecoratedSliver(
               decoration: BoxDecoration(
                 color: palette.surface,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               ),
               sliver: SliverList.builder(
                 itemCount:
@@ -519,7 +520,7 @@ class _PuHoursPageState extends State<PuHoursPage> {
 
   Widget _card({required Widget child}) => Material(
     color: AppPalette.of(context).surface,
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(AppRadii.of(context).card),
     clipBehavior: Clip.antiAlias,
     child: child,
   );

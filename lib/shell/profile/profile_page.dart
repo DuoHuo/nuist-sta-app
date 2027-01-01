@@ -7,6 +7,7 @@ import '../../core/auth/student_id_mask.dart';
 import '../../core/colors.dart';
 import '../../core/layout/centered_content.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import 'profile_list_tile.dart';
 import 'user_card.dart';
 
@@ -92,7 +93,7 @@ class _ProfilePageState extends State<ProfilePage> {
             const SizedBox(height: 10),
             Material(
               color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 
 /// 空教室小程序的主色。
 ///
@@ -38,7 +39,8 @@ class ClassroomCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: AppPalette.of(context).surface,
-      borderRadius: borderRadius ?? BorderRadius.circular(12),
+      borderRadius:
+          borderRadius ?? BorderRadius.circular(AppRadii.of(context).card),
       clipBehavior: Clip.antiAlias,
       child: child,
     );

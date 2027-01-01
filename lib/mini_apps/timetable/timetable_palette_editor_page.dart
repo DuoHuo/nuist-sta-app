@@ -9,6 +9,7 @@ import 'package:flutter_miuix/miuix.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/radii.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_color_picker.dart';
 import 'timetable_colors.dart';
@@ -210,7 +211,7 @@ class _TimetablePaletteEditorPageState
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: _previewBgColor(_backgroundColor, _previewDark),
-              borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+              borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               border: Border.all(color: colors.divider),
             ),
             child: Wrap(

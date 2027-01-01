@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'library_book_cover.dart';
 import 'library_models.dart';
 
@@ -123,7 +124,7 @@ class LibraryBookInfoCard extends StatelessWidget {
       margin: EdgeInsets.zero,
       color: palette.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         side: BorderSide(color: palette.divider),
       ),
       clipBehavior: Clip.antiAlias,

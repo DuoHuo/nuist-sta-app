@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/navigation/app_page.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/silent_refresh.dart';
 import 'pu_controller.dart';
 import 'pu_login_page.dart';
@@ -43,13 +44,14 @@ class _PuStudyCardState extends State<PuStudyCard> {
       ]),
       builder: (context, _) {
         final palette = AppPalette.of(context);
+        final radius = BorderRadius.circular(AppRadii.of(context).card);
         final session = PuController.instance.session.value;
         final hours = PuController.instance.hours.value;
         return Material(
           color: palette.surface,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: radius,
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: radius,
             splashFactory: NoSplash.splashFactory,
             highlightColor: Colors.transparent,
             onTap: session == null

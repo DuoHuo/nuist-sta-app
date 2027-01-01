@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:nuist_sta_app/app.dart';
+import 'package:nuist_sta_app/core/adaptive_card_radius_setting.dart';
 import 'package:nuist_sta_app/core/app_manifest.dart';
 import 'package:nuist_sta_app/core/app_registry.dart';
 import 'package:nuist_sta_app/core/layout/app_pane_layout.dart';
@@ -388,12 +389,20 @@ void main() {
     await tester.pumpAndSettle();
     final themeMode = find.byKey(const Key('settings_theme_mode'));
     expect(
+      find.byKey(const Key('settings_adaptive_card_radius')),
+      findsNothing,
+    );
+    expect(
       MediaQuery.sizeOf(tester.element(themeMode)).width,
       AppPaneLayout.desktopMaxWidth,
     );
     tester.view.physicalSize = const Size(800, 640);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('settings_theme_mode')), findsOneWidget);
+    expect(
+      find.byKey(const Key('settings_adaptive_card_radius')),
+      findsNothing,
+    );
     // 窄屏窗口（< 840dp）仍保留桌面顶栏，切为首页/学习/我的三标签。
     expect(find.text('学习'), findsOneWidget);
     tester.view.physicalSize = const Size(1120, 720);
@@ -408,6 +417,22 @@ void main() {
     expect(find.byTooltip('切换浅色'), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Android 从我的页进入设置并切换圆角自适应', (tester) async {
+    final setting = AppAdaptiveCardRadius.instance;
+    addTearDown(() => setting.resetForTest());
+    await _openSettings(tester);
+
+    final toggle = find.byKey(const Key('settings_adaptive_card_radius'));
+    final initial = setting.value;
+    expect(find.text('圆角自适应'), findsOneWidget);
+    expect(tester.widget<MiuixSwitchPreference>(toggle).value, initial);
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(setting.value, !initial);
+    expect(tester.widget<MiuixSwitchPreference>(toggle).value, !initial);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('我的页进入设置并切换深色模式', (WidgetTester tester) async {
     addTearDown(() => AppThemeMode.instance.value = ThemeMode.system);

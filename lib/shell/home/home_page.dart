@@ -9,6 +9,7 @@ import '../../core/colors.dart';
 import '../../core/home/home_card_layout_store.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../core/ui/miuix_dialog.dart';
 import '../../core/weather/weather_alert_banner.dart';
@@ -351,7 +352,7 @@ class _HomePageState extends State<HomePage>
           child: IgnorePointer(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadii.of(context).card),
                 border: Border.all(
                   color: palette.isDark
                       ? Colors.white.withValues(alpha: 0.09)
@@ -405,7 +406,12 @@ class _HomePageState extends State<HomePage>
             showPlaceholderWhenEmpty: true,
           ),
         ),
-        child: isDragged ? HomeDragGhostBox(child: rawBanner) : rawBanner,
+        child: isDragged
+            ? HomeDragGhostBox(
+                radius: AppRadii.of(context).card,
+                child: rawBanner,
+              )
+            : rawBanner,
       ),
     );
 
@@ -487,7 +493,12 @@ class _HomePageState extends State<HomePage>
         onEnterEdit: _enterEditMode,
         feedbackBuilder: (overlayContext, _) =>
             IgnorePointer(child: contribution.builder(overlayContext, size)),
-        child: isDragged ? HomeDragGhostBox(child: rawCard) : rawCard,
+        child: isDragged
+            ? HomeDragGhostBox(
+                radius: AppRadii.of(context).card,
+                child: rawCard,
+              )
+            : rawCard,
       ),
     );
     if (size == HomeCardSize.compact) {
@@ -609,7 +620,7 @@ class _HomePageState extends State<HomePage>
         padding: const EdgeInsets.fromLTRB(14, 9, 14, 16),
         decoration: BoxDecoration(
           color: palette.surface,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadii.of(context).card),
           border: _editing && !forFeedback
               ? Border.all(
                   color: palette.isDark
@@ -704,7 +715,7 @@ class _HomePageState extends State<HomePage>
     final surface = buildCardSurface(forFeedback: false);
     final isDragged = _dragCoordinator.isGridSectionDragging;
     final visual = isDragged
-        ? HomeDragGhostBox(child: surface)
+        ? HomeDragGhostBox(radius: AppRadii.of(context).card, child: surface)
         : HomeWiggleBox(
             itemId: 'section:${HomeDragCoordinator.gridSectionId}',
             paused: isDragged || _dragCoordinator.isDragging,

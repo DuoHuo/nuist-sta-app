@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/radii.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_theme.dart';
 
@@ -13,44 +14,47 @@ class TimetableSettingsGroup extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (title != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: Semantics(
-              header: true,
-              child: Text(
-                title!,
-                style:
-                    TimetableTheme.bodyStyle(
-                      color: TimetableTheme.colorsOf(context).labelText,
-                    ).copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
-                    ),
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(AppRadii.of(context).settingsGroup);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title!,
+                  style:
+                      TimetableTheme.bodyStyle(
+                        color: TimetableTheme.colorsOf(context).labelText,
+                      ).copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        height: 1.4,
+                      ),
+                ),
+              ),
+            ),
+          Material(
+            color: TimetableTheme.colorsOf(context).surface,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: _SettingsGroupScope(
+              title: title ?? '',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
               ),
             ),
           ),
-        Material(
-          color: TimetableTheme.colorsOf(context).surface,
-          borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
-          clipBehavior: Clip.antiAlias,
-          child: _SettingsGroupScope(
-            title: title ?? '',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class _SettingsGroupScope extends InheritedWidget {

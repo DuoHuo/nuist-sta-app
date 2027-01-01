@@ -10,6 +10,7 @@ import '../../../core/colors.dart';
 import '../../../core/debug/debug_environment.dart';
 import '../../../core/debug/debug_server_client.dart';
 import '../../../core/debug/debug_tools.dart';
+import '../../../core/radii.dart';
 import '../../../mini_apps/timetable/timetable_notify_bridge.dart';
 
 const _modes = {DebugMode.real: '真实环境', DebugMode.server: '调试服务器'};
@@ -195,7 +196,7 @@ class _DebugEnvironmentPageState extends State<DebugEnvironmentPage> {
       padding: const EdgeInsets.only(bottom: 16),
       child: Material(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).settingsGroup),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -273,6 +274,9 @@ class _DebugEnvironmentPageState extends State<DebugEnvironmentPage> {
           label: module.label,
           child: DropdownButton<T>(
             isExpanded: true,
+            borderRadius: BorderRadius.circular(
+              AppRadii.of(context).settingsGroup,
+            ),
             value: selected,
             items: [
               const DropdownMenuItem(child: Text('跟随默认')),
@@ -432,6 +436,7 @@ class _DebugEnvironmentPageState extends State<DebugEnvironmentPage> {
   Widget _notifications() => _card('测试通知', [
     DropdownButton<DebugNotification>(
       isExpanded: true,
+      borderRadius: BorderRadius.circular(AppRadii.of(context).settingsGroup),
       value: _notification,
       items: [
         for (final type in DebugNotification.values)

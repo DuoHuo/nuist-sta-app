@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'campus_bus_api.dart';
 import 'campus_bus_fonts.dart';
 import 'campus_bus_controller.dart';
@@ -475,7 +476,7 @@ class _StatusNoticeBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Row(
         children: [
@@ -515,7 +516,7 @@ class _ErrorRetryBar extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Row(
         children: [
@@ -571,7 +572,7 @@ class _TopologyPlate extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

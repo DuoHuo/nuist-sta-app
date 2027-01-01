@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_page.dart';
+import '../../core/radii.dart';
 import 'timetable_change_format.dart';
 import 'timetable_controller.dart';
 import 'timetable_copy.dart';
@@ -91,7 +92,9 @@ class _TimetableChangeLogPageState extends State<TimetableChangeLogPage> {
                     DecoratedBox(
                       decoration: BoxDecoration(
                         color: colors.surface,
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(
+                          AppRadii.of(context).card,
+                        ),
                       ),
                       child: Column(
                         children: [

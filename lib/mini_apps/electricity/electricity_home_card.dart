@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_manifest.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'electricity_controller.dart';
 import 'electricity_format.dart';
 
@@ -50,6 +51,7 @@ class _ElectricityHomeCardState extends State<ElectricityHomeCard> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     final textScaler = MediaQuery.textScalerOf(context);
     final elec = ElecColors.of(palette);
     final compact = widget.size == HomeCardSize.compact;
@@ -116,10 +118,10 @@ class _ElectricityHomeCardState extends State<ElectricityHomeCard> {
         if (compact) {
           return Material(
             color: palette.surface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: radius,
             child: InkWell(
               onTap: onTap,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: radius,
               child: Padding(
                 padding: const EdgeInsets.all(13),
                 child: Column(
@@ -341,10 +343,10 @@ class _ElectricityHomeCardState extends State<ElectricityHomeCard> {
 
         return Material(
           color: palette.surface,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: radius,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: radius,
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: minHeight),
               child: Padding(

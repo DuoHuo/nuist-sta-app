@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_page.dart';
+import '../../core/radii.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_color_picker.dart';
 import 'timetable_colors.dart';
@@ -193,6 +194,7 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
             periodHeight: _draftPeriodHeight ?? s.periodHeight,
           );
           final colors = TimetableTheme.colorsOf(context);
+          final cardRadius = BorderRadius.circular(AppRadii.of(context).card);
           final previewPalette = c.paletteForScheme(
             previewSettings.paletteScheme,
           );
@@ -240,16 +242,12 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                         child: Material(
                           color: colors.surface,
-                          borderRadius: BorderRadius.circular(
-                            TimetableTheme.cardRadius,
-                          ),
+                          borderRadius: cardRadius,
                           child: InkWell(
                             key: const Key(
                               'tt_appearance_preview_collapse_bar',
                             ),
-                            borderRadius: BorderRadius.circular(
-                              TimetableTheme.cardRadius,
-                            ),
+                            borderRadius: cardRadius,
                             onTap: () => setState(
                               () => _previewExpanded = !_previewExpanded,
                             ),
@@ -298,9 +296,7 @@ class _TimetableAppearancePageState extends State<TimetableAppearancePage> {
                           child: Material(
                             key: const Key('tt_appearance_preview'),
                             color: Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              TimetableTheme.cardRadius,
-                            ),
+                            borderRadius: cardRadius,
                             clipBehavior: Clip.antiAlias,
                             child: DecoratedBox(
                               decoration: previewBgSpec.backgroundDecoration,

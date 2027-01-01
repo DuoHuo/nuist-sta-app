@@ -6,6 +6,7 @@ import '../../core/colors.dart';
 import '../../core/layout/study_card_density.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/silent_refresh.dart';
 import '../../mini_apps/registry.dart';
 import '../deferred_while_hidden.dart';
@@ -73,7 +74,9 @@ class StudyPage extends StatelessWidget {
                 color: p.surface,
                 clipBehavior: Clip.antiAlias,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(
+                    AppRadii.of(context).card,
+                  ),
                   side: BorderSide(color: p.divider),
                 ),
                 child: StudyCardDensityScope(

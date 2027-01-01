@@ -204,6 +204,7 @@ class _BulletinOfficeViewState extends State<BulletinOfficeView> {
 
   Widget _buildSlide(BulletinOfficeSection slide, AppPalette palette) => Card(
     color: palette.surface,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     margin: const EdgeInsets.only(bottom: 12),
     child: Padding(
       padding: const EdgeInsets.all(16),

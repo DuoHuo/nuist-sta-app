@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/adaptive_card_radius_setting.dart';
 import '../../../core/layout/centered_content.dart';
 import '../../../core/navigation/app_navigation.dart';
 import '../../../core/navigation/app_page.dart';
@@ -18,9 +19,11 @@ import '../../../core/logging/app_log.dart';
 import '../../../core/logging/log_export_service.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import '../../../core/logging/log_store.dart';
+import '../../../core/platform_capabilities.dart';
 import '../../../core/predictive_back_setting.dart';
 import '../../../core/privacy/privacy_consent.dart';
 import '../../../core/privacy/privacy_consent_dialog.dart';
+import '../../../core/radii.dart';
 import '../../../core/theme_mode.dart';
 import 'app_icon_controller.dart';
 
@@ -91,6 +94,17 @@ class SettingsPage extends StatelessWidget {
                             AppThemeMode.instance.set(modes[index].key),
                       ),
                 ),
+                if (PlatformCapabilities.supportsAdaptiveCardRadius)
+                  ValueListenableBuilder<bool>(
+                    valueListenable: AppAdaptiveCardRadius.instance,
+                    builder: (context, enabled, _) => MiuixSwitchPreference(
+                      key: const Key('settings_adaptive_card_radius'),
+                      title: '圆角自适应',
+                      insideMargin: _settingsRowMargin,
+                      value: enabled,
+                      onChanged: AppAdaptiveCardRadius.instance.set,
+                    ),
+                  ),
               ],
             ),
             if (showPredictiveBack) ...[
@@ -228,17 +242,16 @@ class _SettingsCard extends StatelessWidget {
 
   final List<Widget> children;
 
-  static const _radius = 16.0;
-
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final radius = AppRadii.of(context).settingsGroup;
     return ClipPath(
-      clipper: const ShapeBorderClipper(
-        shape: MiuixSquircleBorder(cornerRadius: _radius),
+      clipper: ShapeBorderClipper(
+        shape: MiuixSquircleBorder(cornerRadius: radius),
       ),
       child: MiuixCard(
-        cornerRadius: _radius,
+        cornerRadius: radius,
         colors: MiuixCardColors(
           color: palette.surface,
           contentColor: palette.titleText,

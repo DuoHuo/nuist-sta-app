@@ -114,6 +114,9 @@ fix(electricity): 修复只有一条记录时折线图不显示
 - 所有业务 HTTP 请求都使用 `core` 提供的网络出口，禁止在小程序内自行创建 Dio 或 HttpClient。真实和模拟请求共用业务缓存和解析器，不在小程序内拼装模拟业务数据。
 - 门户接口一律走 `PortalSession`，不要自己实现登录；区分 `PortalNetworkError` / `PortalCredentialError` / `PortalLoginError`；`request` 的回调可能执行两次，不能放有副作用的逻辑。
 - 配色一律用 `AppPalette.of(context)`，它随当前主题明暗返回对应色值；`AppColors` / `AppColorsDark` 只用于构造主题。明暗默认跟随系统，用户也可以在「我的 → 设置」里手动选浅色或深色，所以取色时禁止假定浅色。
+- **圆角**：原则上，无特殊设计要求，禁止各小程序自行管理圆角。普通卡片与所有设置分组一律使用 `core/` 提供的 `AppRadii.of(context)`，分别取 `card` 和 `settingsGroup`；固定语义常量仅使用 `AppRadii` 的 `dialog = 24` 和 `snackBar = 16`。
+  调用者明确要求自行管理圆角时，模型**必须先向调用者说明本规则，确认调用者明确知晓后才能自行管理**，且仅限调用者指定的范围。
+  Windows 不做屏幕圆角自适应，与 Android 自适应未生效时一样，使用全局统一默认值（普通卡片 `12dp`、设置分组 `16dp`）。仅当 Android 开启自适应且读到有限正值时，两者统一取同一个 `r`，见[全局卡片圆角与屏幕自适应](docs/architecture.md#全局卡片圆角与屏幕自适应)。
 - 注释和文档用中文，公开的类和方法应当写 `///` 文档注释；`lib/` 内部用相对路径 import。
 - 校内主机名一律从 `lib/core/config/campus_config.dart` 的 `CampusHosts` 派生；只模板化 host，路径、大小写、尾斜杠保持服务端原样（CAS 精确匹配 service）。
 - `lib/` 内日志必须使用 `lib/core/logging/app_log.dart` 的 `AppLog`，禁止直接调用

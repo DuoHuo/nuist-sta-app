@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_models.dart';
 import 'timetable_notify_bridge.dart';
@@ -194,7 +195,7 @@ class TimetableKeepAliveGuidePage extends StatelessWidget {
       ),
       child: Material(
         color: colors.surface,
-        borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         child: Padding(padding: const EdgeInsets.all(16), child: child),
       ),
     );

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/radii.dart';
 import 'sunshine_run_controller.dart';
 import 'sunshine_run_models.dart';
 import 'sunshine_run_visuals.dart';
@@ -436,7 +437,7 @@ class _RunCard extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         border: Border.all(color: palette.divider.withValues(alpha: 0.65)),
       ),
       child: child,
@@ -562,7 +563,7 @@ class _RunSummary extends StatelessWidget {
         DecoratedBox(
           key: const ValueKey('sunshine-summary'),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(AppRadii.of(context).card),
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
@@ -698,7 +699,9 @@ class _RunMetric extends StatelessWidget {
       padding: const EdgeInsets.all(_RunSpacing.group),
       decoration: BoxDecoration(
         color: palette.surface.withValues(alpha: palette.isDark ? 0.65 : 0.76),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(
+          math.min(12.0, math.max(8.0, AppRadii.of(context).card - 4.0)),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1180,6 +1183,7 @@ class _AddActivityTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = _RunColors(AppPalette.of(context));
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -1188,10 +1192,10 @@ class _AddActivityTile extends StatelessWidget {
         message: '添加其他活动',
         child: Material(
           color: colors.accentSoft,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: radius,
           child: InkWell(
             onTap: onPressed,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: radius,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 154),
               child: Center(

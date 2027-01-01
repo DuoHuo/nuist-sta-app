@@ -699,7 +699,10 @@ abstract final class TimetableTheme {
 
   // ---- 间距与圆角（dp）----
   static const double pagePaddingH = 16;
+
+  /// 仅用于 4×6 周课表小组件预览，不随应用卡片圆角变化。
   static const double cardRadius = 12;
+
   static const double cardPaddingH = 16;
   static const double cardPaddingV = 12;
   static const double listRowHeight = 52;
