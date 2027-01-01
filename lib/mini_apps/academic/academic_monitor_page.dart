@@ -6,6 +6,7 @@ import '../../core/app_select.dart';
 import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import 'academic_monitor_controller.dart';
 import 'academic_monitor_models.dart';
@@ -261,7 +262,7 @@ class _SummaryCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -415,7 +416,7 @@ class _ModuleCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       clipBehavior: Clip.antiAlias,
       child: _ModuleNodeTile(
@@ -658,7 +659,7 @@ class _TermCreditsCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Column(
         children: [
@@ -786,7 +787,7 @@ class _NoticeBanner extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Row(
         children: [
@@ -828,7 +829,7 @@ class _StateCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Column(
         children: [
