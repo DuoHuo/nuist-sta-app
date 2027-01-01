@@ -11,8 +11,8 @@ import '../../core/refresh/refresh_feedback.dart';
 import 'academic_controller.dart';
 import 'academic_models.dart';
 
-/// 学习页的「学业概览」卡片：顶部标题 + 更新时间 + 刷新，中间三个主要指标
-/// （平均绩点 / GPA / 平均分），然后是学分进度条，底部四个次要指标。
+/// 学习页的「学业概览」卡片：顶部标题，中间三个主要指标（平均绩点 / GPA /
+/// 平均分），然后是学分进度条，底部四个次要指标，整卡可点击进入学业监测详情。
 ///
 /// 未绑定门户 / 从未拉到数据时只显示一行提示，不撑出空表格。
 class AcademicSummaryCard extends StatefulWidget {
@@ -87,57 +87,78 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
           body = AcademicSummaryBody(summary: summary);
         }
 
-        return Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 16),
-          decoration: BoxDecoration(
-            color: palette.surface,
-            borderRadius: BorderRadius.circular(AppRadii.of(context).card),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (!compact) ...[
-                    Icon(Icons.school, size: 18, color: palette.accent),
-                    const SizedBox(width: 4),
+        final radius = BorderRadius.circular(AppRadii.of(context).card);
+        return InkWell(
+          onTap: c.portalBound
+              ? () => AppNavigation.push(context, '/apps/academic')
+              : null,
+          borderRadius: radius,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
+            decoration: BoxDecoration(
+              color: palette.surface,
+              borderRadius: radius,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (!compact) ...[
+                      Icon(Icons.school, size: 18, color: palette.accent),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      '学业概览',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: palette.titleText,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (compact && c.portalBound && summary != null)
+                      TextButton(
+                        onPressed: () => setState(() => _expanded = !_expanded),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(_expanded ? '收起' : '全部指标'),
+                      ),
+                    // 学习页不再显示刷新时间与刷新按钮（作者意见：全部删去）。
+                    const SizedBox(height: 32),
                   ],
-                  Text(
-                    '学业概览',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: palette.titleText,
-                    ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      body,
+                      if (c.portalBound && summary != null) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '查看详情',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: palette.labelText,
+                                ),
+                              ),
+                            ),
+                            Icon(Icons.chevron_right, color: palette.chevron),
+                          ],
+                        ),
+                      ],
+                    ],
                   ),
-                  const Spacer(),
-                  if (compact && c.portalBound && summary != null)
-                    TextButton(
-                      onPressed: () => setState(() => _expanded = !_expanded),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(_expanded ? '收起' : '全部指标'),
-                    ),
-                  if (c.portalBound)
-                    TextButton(
-                      onPressed: () =>
-                          AppNavigation.push(context, '/apps/academic'),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: const Text('查看详情'),
-                    ),
-                  // 学习页不再显示刷新时间与刷新按钮（作者意见：全部删去）。
-                  const SizedBox(height: 32),
-                ],
-              ),
-              Padding(padding: const EdgeInsets.only(right: 8), child: body),
-            ],
+                ),
+              ],
+            ),
           ),
         );
       },
