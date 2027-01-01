@@ -113,7 +113,23 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
                   if (compact && c.portalBound && summary != null)
                     TextButton(
                       onPressed: () => setState(() => _expanded = !_expanded),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       child: Text(_expanded ? '收起' : '全部指标'),
+                    ),
+                  if (c.portalBound)
+                    TextButton(
+                      onPressed: () =>
+                          AppNavigation.push(context, '/apps/academic'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('查看详情'),
                     ),
                   // 学习页不再显示刷新时间与刷新按钮（作者意见：全部删去）。
                   const SizedBox(height: 32),

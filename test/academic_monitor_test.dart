@@ -3,17 +3,19 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:nuist_sta_app/core/auth/portal_exceptions.dart';
 import 'package:nuist_sta_app/core/auth/service_auth_spec.dart';
 import 'package:nuist_sta_app/core/auth/session_executor.dart';
 import 'package:nuist_sta_app/core/colors.dart';
-import 'package:nuist_sta_app/core/layout/study_card_density.dart';
 import 'package:nuist_sta_app/core/logging/diagnostic_error.dart';
-import 'package:nuist_sta_app/mini_apps/academic_monitor/academic_monitor_api.dart';
-import 'package:nuist_sta_app/mini_apps/academic_monitor/academic_monitor_card.dart';
-import 'package:nuist_sta_app/mini_apps/academic_monitor/academic_monitor_controller.dart';
-import 'package:nuist_sta_app/mini_apps/academic_monitor/academic_monitor_models.dart';
-import 'package:nuist_sta_app/mini_apps/academic_monitor/academic_monitor_page.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_controller.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_models.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_monitor_api.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_monitor_controller.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_monitor_models.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_monitor_page.dart';
+import 'package:nuist_sta_app/mini_apps/academic/academic_summary_card.dart';
 
 class _FakeExecutor extends Fake implements SessionExecutor {
   _FakeExecutor(this.handler);
@@ -312,7 +314,6 @@ void main() {
         restored.root.children[1].children.first.children.first.name,
         '公共艺术类',
       );
-      // 缓存中不包含真实或模拟学号等身份字段。
       expect(jsonEncode(report.toJson()), isNot(contains('202512340001')));
     });
 
@@ -324,7 +325,6 @@ void main() {
     });
 
     test('actualFailedCredits 扣除被教务重复计入的未录成绩学分', () {
-      // 真实响应场景：未录 14 学分被一并计入 BJGXF=14
       const allUngraded = MonitorTermCredit(
         termCode: '2026-2027-1',
         termLabel: '2026-2027-1学期',
@@ -335,7 +335,6 @@ void main() {
       );
       expect(allUngraded.actualFailedCredits, 0);
 
-      // 混合场景：缺口 14 中未录 11、真实不及格 3，教务返回 BJGXF=14
       const mixedDoubleCounted = MonitorTermCredit(
         termCode: '2026-2027-1',
         termLabel: '2026-2027-1学期',
@@ -346,7 +345,6 @@ void main() {
       );
       expect(mixedDoubleCounted.actualFailedCredits, 3);
 
-      // 若未来服务端分开统计（BJGXF+WLCJXF <= YXXF-YHXF），保持原值
       const separated = MonitorTermCredit(
         termCode: '2026-2027-2',
         termLabel: '2026-2027-2学期',
@@ -357,7 +355,6 @@ void main() {
       );
       expect(separated.actualFailedCredits, 2);
 
-      // 无未录成绩时的真实不及格
       const pureFail = MonitorTermCredit(
         termCode: '2025-2026-1',
         termLabel: '2025-2026-1学期',
@@ -586,6 +583,31 @@ void main() {
       expect(controller.recalculateHint, isNull);
     });
 
+    test('门户换绑仅清理旧缓存和内存状态，不主动发教务请求', () async {
+      var fetches = 0;
+      var clears = 0;
+      final todayReport = _buildReport(fetchedAt: DateTime.now());
+      final controller = AcademicMonitorController.forTesting(
+        readCache: () async => todayReport,
+        saveCache: (_) async {},
+        clearCache: () async => clears++,
+        fetch: ({programCode}) async {
+          fetches++;
+          return todayReport;
+        },
+        bindingCheck: () async => true,
+      );
+
+      await controller.ensureStarted();
+      expect(controller.report, isNotNull);
+
+      await controller.onPortalBindingChanged(true);
+      expect(fetches, 0);
+      expect(clears, 1);
+      expect(controller.report, isNull);
+      expect(controller.portalBound, isTrue);
+    });
+
     test('凭据失效时保留错误提示供界面展示', () async {
       final controller = AcademicMonitorController.forTesting(
         readCache: () async => null,
@@ -601,9 +623,78 @@ void main() {
     });
   });
 
-  group('AcademicMonitor Widget 行为', () {
-    testWidgets('未绑定门户时卡片和详情页展示绑定引导', (tester) async {
-      final controller = AcademicMonitorController.forTesting(
+  group('学业概览卡片入口与学业监测详情页行为', () {
+    testWidgets('学业概览卡片点击查看详情进入 /apps/academic，外部卡片不拉取教务', (tester) async {
+      var monitorFetches = 0;
+      final summary = AcademicSummary.fromJson(const {
+        'XH': '202512340001',
+        'GPA': '3.60',
+        'PJJD': '3.60',
+        'PJF': '86.0',
+        'YXXF': '120',
+        'YINGXXF': '155',
+      }, fetchedAt: DateTime.now());
+      final summaryController = AcademicController.forTesting(
+        readCache: () async => summary,
+        saveCache: (_) async {},
+        fetch: () async => summary,
+        bindingCheck: () async => true,
+      );
+      final monitorController = AcademicMonitorController.forTesting(
+        readCache: () async => null,
+        saveCache: (_) async {},
+        fetch: ({programCode}) async {
+          monitorFetches++;
+          return _buildReport(fetchedAt: DateTime.now());
+        },
+        bindingCheck: () async => true,
+      );
+
+      final router = GoRouter(
+        routes: [
+          GoRoute(
+            path: '/',
+            builder: (_, _) => Scaffold(
+              body: AcademicSummaryCard(controller: summaryController),
+            ),
+          ),
+          GoRoute(
+            path: '/apps/academic',
+            builder: (_, _) =>
+                AcademicMonitorPage(controller: monitorController),
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp.router(
+          theme: ThemeData.light().copyWith(extensions: [AppPalette.light]),
+          routerConfig: router,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 仅展示外部卡片时不请求教务接口
+      expect(find.text('查看详情'), findsOneWidget);
+      expect(monitorFetches, 0);
+
+      // 点击查看详情后再按需请求教务拉取学业监测
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      expect(monitorFetches, 1);
+      expect(find.text('学业监测'), findsOneWidget);
+      expect(find.text('手动更新'), findsNothing);
+    });
+
+    testWidgets('未绑定门户时详情页展示绑定引导，外部卡片不展示查看详情', (tester) async {
+      final summaryController = AcademicController.forTesting(
+        readCache: () async => null,
+        saveCache: (_) async {},
+        fetch: () async =>
+            AcademicSummary.fromJson(const {}, fetchedAt: DateTime.now()),
+        bindingCheck: () async => false,
+      );
+      final monitorController = AcademicMonitorController.forTesting(
         readCache: () async => null,
         saveCache: (_) async {},
         fetch: ({programCode}) async => _buildReport(),
@@ -613,17 +704,19 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData.light().copyWith(extensions: [AppPalette.light]),
-          home: Scaffold(body: AcademicMonitorCard(controller: controller)),
+          home: Scaffold(
+            body: AcademicSummaryCard(controller: summaryController),
+          ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('请先绑定统一门户'), findsOneWidget);
+      expect(find.text('查看详情'), findsNothing);
       expect(find.text('去绑定'), findsOneWidget);
 
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData.light().copyWith(extensions: [AppPalette.light]),
-          home: AcademicMonitorPage(controller: controller),
+          home: AcademicMonitorPage(controller: monitorController),
         ),
       );
       await tester.pumpAndSettle();
@@ -631,7 +724,7 @@ void main() {
       expect(find.text('去绑定'), findsOneWidget);
     });
 
-    testWidgets('窄屏紧凑行和详情页多级折叠、筛选、深色主题无溢出', (tester) async {
+    testWidgets('详情页筛选顺序为全部/已达标/未达标，支持多级折叠与未录成绩不误报不及格', (tester) async {
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -647,36 +740,31 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData.dark().copyWith(extensions: [AppPalette.dark]),
-          home: Scaffold(
-            body: StudyCardDensityScope(
-              compact: true,
-              child: AcademicMonitorCard(controller: controller),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('127.75/155 学分'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData.dark().copyWith(extensions: [AppPalette.dark]),
           home: AcademicMonitorPage(controller: controller),
         ),
       );
       await tester.pumpAndSettle();
 
+      // 确认「已达标」排在「未达标」前面
+      final metPos = tester.getTopLeft(find.text('已达标 (1)')).dx;
+      final unmetPos = tester.getTopLeft(find.text('未达标 (1)')).dx;
+      expect(metPos, lessThan(unmetPos));
+
       expect(find.text('专业选修课程'), findsOneWidget);
       expect(find.text('通识教育课程'), findsOneWidget);
 
-      // 筛选未达标模块
+      // 筛选已达标模块
+      await tester.tap(find.text('已达标 (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('专业选修课程'), findsOneWidget);
+      expect(find.text('通识教育课程'), findsNothing);
+
+      // 筛选未达标模块并展开两层模块树
       await tester.tap(find.text('未达标 (1)'));
       await tester.pumpAndSettle();
       expect(find.text('专业选修课程'), findsNothing);
       expect(find.text('通识教育课程'), findsOneWidget);
 
-      // 展开两层模块树，验证子模块和课程可见
       await tester.tap(find.text('通识教育课程'));
       await tester.pumpAndSettle();
       expect(find.text('一般通识课'), findsOneWidget);
@@ -685,7 +773,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('公共艺术类'), findsOneWidget);
       expect(find.text('示例在读课程'), findsOneWidget);
-      // 2026-2027-1 样本中未录 14 学分被计入 BJGXF=14，界面不应误报不及格
+
       await tester.scrollUntilVisible(
         find.text('未录成绩 14'),
         200,

@@ -481,7 +481,6 @@ void main() {
       expect(groups['student-info'], StudyCardGroup.header);
       expect(groups['academic'], StudyCardGroup.academicSummary);
       expect(groups['scores'], StudyCardGroup.academicSummary);
-      expect(groups['academic-monitor'], StudyCardGroup.academicSummary);
       expect(groups['innovation-credit'], StudyCardGroup.academicSummary);
       expect(groups['labor-score'], StudyCardGroup.academicSummary);
       expect(groups['pu'], StudyCardGroup.standard);
@@ -560,12 +559,11 @@ void main() {
       expect(() => registry.byId.clear(), throwsUnsupportedError);
     });
 
-    test('学习页注册七张卡片，第二课堂同时提供首页入口和详情', () {
+    test('学习页注册六张卡片，第二课堂同时提供首页入口和详情', () {
       expect(appRegistry.studyApps.map((app) => app.id), [
         'student-info',
         'academic',
         'scores',
-        'academic-monitor',
         'innovation-credit',
         'labor-score',
         'pu',
@@ -577,10 +575,9 @@ void main() {
       );
       expect(appRegistry.homeGridApps.last.id, 'campus-bus');
       expect(appRegistry.byId.containsKey('student-info'), isFalse);
-      expect(appRegistry.byId.containsKey('academic'), isFalse);
       for (final id in [
+        'academic',
         'scores',
-        'academic-monitor',
         'innovation-credit',
         'labor-score',
         'pu',

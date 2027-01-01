@@ -7,17 +7,17 @@ import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/refresh/refresh_feedback.dart';
-import 'academic_monitor_card.dart' show kAcademicMonitorColor;
 import 'academic_monitor_controller.dart';
 import 'academic_monitor_models.dart';
 
-enum _ModuleFilter { all, unmet, met }
+enum _ModuleFilter { all, met, unmet }
 
-/// 个人学业监测报告详情页：展示培养方案总览、可折叠模块树及分学期汇总。
+/// 学业概览详情页（教务「个人学业监测报告」）：展示培养方案总览、可折叠
+/// 多级课程模块树及分学期学分与绩点汇总。
 class AcademicMonitorPage extends StatefulWidget {
   const AcademicMonitorPage({super.key, this.controller});
 
-  /// 可注入独立状态；默认与学习页卡片共享实例。
+  /// 可注入独立状态；默认使用模块共享单例。
   final AcademicMonitorController? controller;
 
   @override
@@ -59,18 +59,21 @@ class _AcademicMonitorPageState extends State<AcademicMonitorPage> {
             title: const Text('学业监测'),
             actions: [
               if (c.portalBound)
-                TextButton.icon(
+                IconButton(
+                  tooltip: '重新计算并刷新',
                   onPressed: c.loading || c.recalculating
                       ? null
                       : () => refreshWithFeedback(context, c.recalculate),
                   icon: c.recalculating
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: palette.accent,
+                          ),
                         )
-                      : const Icon(Icons.sync, size: 18),
-                  label: const Text('手动更新'),
+                      : const Icon(Icons.refresh),
                 ),
             ],
           ),
@@ -86,6 +89,7 @@ class _AcademicMonitorPageState extends State<AcademicMonitorPage> {
     AcademicMonitorReport? report,
     double bottomPadding,
   ) {
+    final palette = AppPalette.of(context);
     if (!c.portalBound) {
       return ListView(
         padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPadding),
@@ -106,7 +110,7 @@ class _AcademicMonitorPageState extends State<AcademicMonitorPage> {
         padding: EdgeInsets.fromLTRB(16, 12, 16, bottomPadding),
         children: [
           _StateCard(
-            icon: Icons.track_changes_outlined,
+            icon: Icons.school_outlined,
             title: c.recalculating
                 ? (c.recalculateHint ?? '正在重算学业数据…')
                 : c.loading
@@ -127,8 +131,8 @@ class _AcademicMonitorPageState extends State<AcademicMonitorPage> {
         .where(
           (node) => switch (_filter) {
             _ModuleFilter.all => true,
-            _ModuleFilter.unmet => !node.isMet,
             _ModuleFilter.met => node.isMet,
+            _ModuleFilter.unmet => !node.isMet,
           },
         )
         .toList(growable: false);
@@ -171,27 +175,22 @@ class _AcademicMonitorPageState extends State<AcademicMonitorPage> {
                       '${report.metModuleCount}/${report.totalModuleCount} 达标',
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final option in _ModuleFilter.values)
-                      ChoiceChip(
-                        label: Text(switch (option) {
-                          _ModuleFilter.all =>
-                            '全部 (${report.totalModuleCount})',
-                          _ModuleFilter.unmet =>
-                            '未达标 (${report.totalModuleCount - report.metModuleCount})',
-                          _ModuleFilter.met => '已达标 (${report.metModuleCount})',
-                        }),
-                        selected: _filter == option,
-                        onSelected: (_) => setState(() => _filter = option),
-                      ),
-                  ],
+                SizedBox(
+                  height: 38,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _ModuleFilter.values.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, index) => _buildFilterChip(
+                      palette: palette,
+                      option: _ModuleFilter.values[index],
+                      report: report,
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 if (modules.isEmpty)
-                  _StateCard(
+                  const _StateCard(
                     icon: Icons.check_circle_outline,
                     title: '当前筛选下没有模块',
                     subtitle: '切换筛选条件可查看全部培养方案模块。',
@@ -218,6 +217,34 @@ class _AcademicMonitorPageState extends State<AcademicMonitorPage> {
       ),
     );
   }
+
+  Widget _buildFilterChip({
+    required AppPalette palette,
+    required _ModuleFilter option,
+    required AcademicMonitorReport report,
+  }) {
+    final selected = _filter == option;
+    final label = switch (option) {
+      _ModuleFilter.all => '全部 (${report.totalModuleCount})',
+      _ModuleFilter.met => '已达标 (${report.metModuleCount})',
+      _ModuleFilter.unmet =>
+        '未达标 (${report.totalModuleCount - report.metModuleCount})',
+    };
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      selectedColor: palette.accent,
+      backgroundColor: palette.surface,
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : palette.labelText,
+        fontSize: 12,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+      ),
+      side: BorderSide(color: selected ? palette.accent : palette.divider),
+      onSelected: (_) => setState(() => _filter = option),
+    );
+  }
 }
 
 class _SummaryCard extends StatelessWidget {
@@ -234,7 +261,7 @@ class _SummaryCard extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -259,23 +286,13 @@ class _SummaryCard extends StatelessWidget {
                 color: palette.titleText,
               ),
             ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 12,
-            runSpacing: 4,
-            children: [
-              if (report.expectedGraduationDate != null)
-                Text(
-                  '预计毕业：${report.expectedGraduationDate}',
-                  style: TextStyle(fontSize: 12, color: palette.labelText),
-                ),
-              if (report.calculatedTime != null)
-                Text(
-                  '最新计算：${report.calculatedTime}',
-                  style: TextStyle(fontSize: 12, color: palette.hint),
-                ),
-            ],
-          ),
+          if (report.expectedGraduationDate != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              '预计毕业：${report.expectedGraduationDate}',
+              style: TextStyle(fontSize: 12.5, color: palette.labelText),
+            ),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [
@@ -291,22 +308,22 @@ class _SummaryCard extends StatelessWidget {
               ),
               Text(
                 '${formatMonitorCredits(report.programCompletedCredits)} / ${formatMonitorCredits(report.requiredCredits)} 学分',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: kAcademicMonitorColor,
+                  color: palette.accent,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(3),
             child: LinearProgressIndicator(
               value: report.progress,
-              minHeight: 8,
+              minHeight: 6,
               backgroundColor: palette.rowDivider,
-              valueColor: const AlwaysStoppedAnimation(kAcademicMonitorColor),
+              color: palette.accent,
             ),
           ),
           const SizedBox(height: 14),
@@ -337,6 +354,15 @@ class _SummaryCard extends StatelessWidget {
             Text(
               '方案外已获学分：${formatMonitorCredits(report.outOfProgramCredits)}（总学分 ${formatMonitorCredits(report.totalCompletedCredits)}）',
               style: TextStyle(fontSize: 12, color: palette.labelText),
+            ),
+          ],
+          if (report.calculatedTime != null) ...[
+            const SizedBox(height: 12),
+            Divider(height: 1, color: palette.rowDivider),
+            const SizedBox(height: 8),
+            Text(
+              '数据计算于 ${report.calculatedTime}',
+              style: TextStyle(fontSize: 11, color: palette.hint),
             ),
           ],
         ],
@@ -421,7 +447,8 @@ class _ModuleNodeTile extends StatelessWidget {
     final keyId = node.id.isNotEmpty ? node.id : '$depth:${node.name}';
     final isExpandable = node.hasChildren || node.hasCourses;
     final expanded = isExpandable && expandedIds.contains(keyId);
-    final statusColor = node.isMet ? palette.success : palette.danger;
+    final creditColor = node.isMet ? palette.success : palette.labelText;
+    final badgeColor = node.isMet ? palette.success : palette.hint;
     final leftIndent = 14.0 + depth * 12.0;
 
     return Column(
@@ -469,8 +496,10 @@ class _ModuleNodeTile extends StatelessWidget {
                             '要求 ${formatMonitorCredits(node.creditsRequired)} · 计入 ${formatMonitorCredits(node.creditsTaken)}',
                             style: TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: statusColor,
+                              fontWeight: node.isMet
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: creditColor,
                             ),
                           ),
                           if (node.creditsEarned > node.creditsTaken)
@@ -478,7 +507,7 @@ class _ModuleNodeTile extends StatelessWidget {
                               '实获 ${formatMonitorCredits(node.creditsEarned)}',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: palette.labelText,
+                                color: palette.hint,
                               ),
                             ),
                           if (node.creditsSelection > 0)
@@ -501,8 +530,8 @@ class _ModuleNodeTile extends StatelessWidget {
                       : '差 ${formatMonitorCredits(node.shortage)}',
                   style: TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: statusColor,
+                    fontWeight: node.isMet ? FontWeight.w600 : FontWeight.w500,
+                    color: badgeColor,
                   ),
                 ),
               ],
@@ -799,14 +828,14 @@ class _StateCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         children: [
           Icon(
             icon,
             size: 32,
-            color: isError ? palette.danger : kAcademicMonitorColor,
+            color: isError ? palette.danger : palette.accent,
           ),
           const SizedBox(height: 10),
           Text(

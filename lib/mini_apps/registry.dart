@@ -1,6 +1,5 @@
 import '../core/app_registry.dart';
 import 'academic/academic_manifest.dart';
-import 'academic_monitor/academic_monitor_manifest.dart';
 import 'bulletin/bulletin_manifest.dart';
 import 'campus_bus/campus_bus_manifest.dart';
 import 'campus_map/campus_map_manifest.dart';
@@ -33,7 +32,6 @@ final appRegistry = AppRegistry([
   studentInfoManifest,
   academicManifest,
   scoreManifest,
-  academicMonitorManifest,
   innovationCreditManifest,
   laborScoreManifest,
   libraryManifest,

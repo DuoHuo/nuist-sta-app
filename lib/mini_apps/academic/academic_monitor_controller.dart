@@ -8,14 +8,15 @@ import 'academic_monitor_api.dart';
 import 'academic_monitor_models.dart';
 import 'academic_monitor_store.dart';
 
-/// 学业监测的全局状态：学习页卡片与详情页共用一份数据。
+/// 学业监测详情页的状态控制器。
 ///
-/// 平时打开和下拉刷新走快路径直接拉取报告；仅在详情页点击「手动更新」时
-/// 触发教务后台重算（`execute.do` → 轮询 `queryProcess.do` → 重新拉取）。
+/// 仅在用户点入「学业概览 → 查看详情」后才按需请求教务系统，不随外部学业概览
+/// 卡片自动发教务请求；下拉刷新走快路径，点击右上角更新按钮触发教务后台重算。
 class AcademicMonitorController extends ChangeNotifier {
   AcademicMonitorController._()
     : _readCache = AcademicMonitorStore.read,
       _saveCache = AcademicMonitorStore.save,
+      _clearCache = AcademicMonitorStore.clear,
       _fetch = AcademicMonitorApi.fetch,
       _recalculate = AcademicMonitorApi.recalculateAndFetch,
       _bindingCheck = PortalIdentity.isBound;
@@ -25,6 +26,7 @@ class AcademicMonitorController extends ChangeNotifier {
   AcademicMonitorController.forTesting({
     required this._readCache,
     required this._saveCache,
+    Future<void> Function()? clearCache,
     required Future<AcademicMonitorReport> Function({String? programCode})
     fetch,
     required this._bindingCheck,
@@ -33,13 +35,17 @@ class AcademicMonitorController extends ChangeNotifier {
       void Function(String statusText)? onProgress,
     })?
     recalculate,
-  }) : _fetch = fetch,
+  }) : _clearCache = clearCache ?? _noopClear,
+       _fetch = fetch,
        _recalculate =
            recalculate ??
            (({programCode, onProgress}) => fetch(programCode: programCode));
 
+  static Future<void> _noopClear() async {}
+
   final Future<AcademicMonitorReport?> Function() _readCache;
   final Future<void> Function(AcademicMonitorReport) _saveCache;
+  final Future<void> Function() _clearCache;
   final Future<AcademicMonitorReport> Function({String? programCode}) _fetch;
   final Future<AcademicMonitorReport> Function({
     String? programCode,
@@ -83,7 +89,7 @@ class AcademicMonitorController extends ChangeNotifier {
     return _loadingCache = _loadCacheAndBinding();
   }
 
-  /// 读本地缓存，缓存过了自然天才自动刷新一次；重复调用只执行一次。
+  /// 进入详情页时调用：先读本地缓存，缓存为空或过期时按需拉取教务报告。
   Future<void> ensureStarted() {
     if (_started) return _starting ?? Future.value();
     _started = true;
@@ -137,32 +143,29 @@ class AcademicMonitorController extends ChangeNotifier {
     }
   }
 
-  /// 绑定或更换凭据后强制刷新；解绑仅更新状态，已有缓存保留。
+  /// 门户绑定变化时仅重置状态并清理换绑后的旧缓存，不主动发起教务请求。
   Future<void> onPortalBindingChanged(bool bound) async {
     final generation = ++_bindingGeneration;
     _portalBound = bound;
     _selectedProgramCode = null;
     _error = null;
+    _loading = false;
+    _manualRefreshing = false;
     _recalculating = false;
     _recalculateHint = null;
-    _loading = bound;
-    if (!_cacheLoaded) {
-      _cacheLoaded = true;
-      _loadingCache = _readInitialCache(generation);
-    }
-    if (!_started) {
-      _started = true;
-      _starting = _loadingCache;
+    _cacheLoaded = false;
+    _loadingCache = null;
+    _started = false;
+    _starting = null;
+    if (bound) {
+      _report = null;
     }
     notifyListeners();
-    if (!bound) return;
-    await _loadingCache;
-    if (generation != _bindingGeneration) return;
-    await _starting;
-    if (generation != _bindingGeneration) return;
-    await _refreshing;
-    if (generation != _bindingGeneration) return;
-    await _runRefresh(checkBinding: false);
+    if (bound) {
+      await _refreshing;
+      if (generation != _bindingGeneration) return;
+      await _clearCache();
+    }
   }
 
   /// 快路径刷新：直接拉取当前已计算的监测报告。
@@ -245,8 +248,8 @@ class AcademicMonitorController extends ChangeNotifier {
       }
       final succeeded = await SilentRefresh.run(
         useRecalculate
-            ? 'academic_monitor.recalculate'
-            : 'academic_monitor.controller',
+            ? 'academic.monitor.recalculate'
+            : 'academic.monitor.controller',
         action: () async {
           final report = useRecalculate
               ? await _recalculate(

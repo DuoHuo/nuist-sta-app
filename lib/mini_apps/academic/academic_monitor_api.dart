@@ -17,12 +17,11 @@ import 'academic_monitor_models.dart';
 
 /// 教务 EMAP「学业监测统计 / 个人学业监测报告」接口（应用 `xyjctjapp`）。
 ///
-/// 核心数据接口位于 `byshapp` 路径下，异步重算位于 `xyjctjapp/dzrefresh/` 与
-/// `jwpubapp/api/zxjd/` 下。
+/// 仅在进入学业概览详情页后按需调用，外部学业概览卡片仍只走融合门户。
 class AcademicMonitorApi {
   AcademicMonitorApi._();
 
-  static final _log = AppLog.logger('academic_monitor.api');
+  static final _log = AppLog.logger('academic.monitor.api');
   static final _base = 'https://${CampusHosts.jwxt}';
 
   static final Uri _indexUrl = Uri.parse(

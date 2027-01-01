@@ -127,7 +127,7 @@ class MonitorCourse {
     _ => passed ? MonitorCourseStatus.passed : MonitorCourseStatus.other,
   };
 
-  /// 优先显示等级成绩（非空且数字成绩为空），否则显示数字成绩。
+  /// 优先显示数字成绩，否则显示等级成绩。
   String? get displayScore {
     if (score != null && score!.isNotEmpty) {
       final parsed = double.tryParse(score!);
@@ -229,7 +229,7 @@ class MonitorCourse {
   );
 }
 
-/// 培养方案树节点（可递归嵌套，最多常见 4 层）。
+/// 培养方案树节点（可递归嵌套，常见最多 4 层）。
 class MonitorModuleNode {
   const MonitorModuleNode({
     required this.id,
