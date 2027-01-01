@@ -6,6 +6,7 @@ import '../../core/app_snack_bar.dart';
 import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/privacy/privacy_consent_dialog.dart';
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_import_api.dart';
 import 'timetable_import_models.dart';
@@ -265,7 +266,9 @@ class _TimetableImportPageState extends State<TimetableImportPage> {
                     key: const Key('tt_import_preview'),
                     color: palette.surface,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(
+                        AppRadii.of(context).card,
+                      ),
                       side: BorderSide(color: palette.divider),
                     ),
                     child: Padding(

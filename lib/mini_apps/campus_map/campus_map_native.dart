@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../../core/logging/app_log.dart';
+import '../../core/radii.dart';
 import 'campus_map_canvas.dart';
 import 'campus_map_data.dart';
 import 'campus_map_heading.dart';
@@ -3028,7 +3029,7 @@ class _CampusMapNativeState extends State<CampusMapNative>
             right: 80,
             child: Material(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               elevation: 2,
               child: Padding(
                 padding: const EdgeInsets.all(12),

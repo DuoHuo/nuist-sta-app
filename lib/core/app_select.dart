@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart' show MiuixTheme;
 
 import 'colors.dart';
+import 'radii.dart';
 import 'ui/miuix_dialog.dart';
 
 // 绘制与行高测量共用紧凑尺寸，长文字仍可按内容增高。
@@ -164,7 +165,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
       shadowColor: palette.titleText.withValues(alpha: .14),
       elevation: 4,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).settingsGroup),
         side: BorderSide(color: palette.divider),
       ),
       popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
@@ -253,6 +254,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final fieldRadius = BorderRadius.circular(AppRadii.of(context).card);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final selected = widget.options
         .where((option) => option.value == widget.value)
@@ -311,7 +313,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
                         ? Duration.zero
                         : const Duration(milliseconds: 140),
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: fieldRadius,
                       border: Border.all(
                         color: widget.errorText != null
                             ? palette.danger
@@ -330,7 +332,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
                     ),
                     child: Material(
                       color: _active ? palette.surface : palette.pageBg,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: fieldRadius,
                       clipBehavior: Clip.antiAlias,
                       child: InkWell(
                         focusNode: _focus,

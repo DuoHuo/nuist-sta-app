@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/colors.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/pull_to_refresh.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import 'electricity_analytics.dart';
 import 'electricity_controller.dart';
@@ -216,6 +217,7 @@ class _ElectricityPageState extends State<ElectricityPage> {
                 _StatusHeader(controller: c, onRefresh: _handleRefresh),
                 const SizedBox(height: 12),
                 _Card(
+                  radius: AppRadii.of(context).settingsGroup,
                   child: Column(
                     children: [
                       _ActionRow(
@@ -666,15 +668,16 @@ class _ExpandableState extends State<_Expandable>
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.child});
+  const _Card({required this.child, this.radius});
 
   final Widget child;
+  final double? radius;
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: AppPalette.of(context).surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(radius ?? AppRadii.of(context).card),
       clipBehavior: Clip.antiAlias,
       child: child,
     );

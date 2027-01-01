@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
 import '../../core/app_snack_bar.dart';
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_entry_edit_page.dart';
 import 'timetable_entry_form_widgets.dart';
@@ -237,6 +238,7 @@ class _ExamDetailSheetState extends State<ExamDetailSheet> {
         }
         final c = widget.controller;
         final colors = TimetableTheme.colorsOf(context);
+        final cardRadius = AppRadii.of(context).card;
         final accent = scheduleAccentOnWhite(c, e);
         final examKey = e.isFromJwxt ? c.jwxtExamKeyOf(e.id) : null;
         final overridden =
@@ -326,7 +328,7 @@ class _ExamDetailSheetState extends State<ExamDetailSheet> {
               ],
               const SizedBox(height: 10),
               MiuixCard(
-                cornerRadius: 16,
+                cornerRadius: cardRadius,
                 insideMargin: const EdgeInsets.symmetric(
                   horizontal: 14,
                   vertical: 4,
@@ -370,7 +372,7 @@ class _ExamDetailSheetState extends State<ExamDetailSheet> {
               if (overridden) ...[
                 const SizedBox(height: 10),
                 MiuixCard(
-                  cornerRadius: 16,
+                  cornerRadius: cardRadius,
                   insideMargin: const EdgeInsets.fromLTRB(14, 6, 8, 6),
                   child: Row(
                     children: [
@@ -517,7 +519,7 @@ class _ExamInlineNoteRowState extends State<_ExamInlineNoteRow> {
       behavior: HitTestBehavior.translucent,
       onTap: widget.enabled ? () => _focusNode.requestFocus() : null,
       child: MiuixCard(
-        cornerRadius: 16,
+        cornerRadius: AppRadii.of(context).card,
         insideMargin: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,

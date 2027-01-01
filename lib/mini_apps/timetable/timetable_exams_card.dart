@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_manifest.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import 'timetable_controller.dart';
 import 'timetable_schedule_event.dart';
 import 'timetable_schedule_event_layout.dart';
@@ -226,7 +227,7 @@ class _TimetableExamsCardState extends State<TimetableExamsCard>
         final now = examNow();
         final exams = upcomingExams(_controller, today: now);
         final colors = TimetableTheme.colorsOf(context);
-        final radius = BorderRadius.circular(TimetableTheme.cardRadius);
+        final radius = BorderRadius.circular(AppRadii.of(context).card);
 
         if (compact) {
           return Material(

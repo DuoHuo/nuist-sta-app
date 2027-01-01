@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../colors.dart';
+import '../radii.dart';
 import 'weather_controller.dart';
 import 'weather_icons.dart';
 import 'weather_setting.dart';
@@ -76,7 +77,7 @@ class _WeatherHomeBannerState extends State<WeatherHomeBanner> {
             child: Material(
               key: const Key('weather_home_banner'),
               color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               clipBehavior: Clip.antiAlias,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -155,7 +156,7 @@ class _WeatherHomeBannerState extends State<WeatherHomeBanner> {
           child: Material(
             key: const Key('weather_home_banner'),
             color: palette.surface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadii.of(context).card),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: () => showWeatherSheet(context, controller: _controller),

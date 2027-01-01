@@ -5,6 +5,7 @@ import 'package:flutter_miuix/miuix.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_change_alert.dart';
 import 'timetable_controller.dart';
@@ -558,7 +559,7 @@ class _GroupedSurfaceCard extends StatelessWidget {
     final colors = TimetableTheme.colorsOf(context);
     return Material(
       color: colors.surface,
-      borderRadius: BorderRadius.circular(TimetableTheme.cardRadius),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -861,7 +862,7 @@ class _SheetActionRow extends StatelessWidget {
     final colors = TimetableTheme.colorsOf(context);
     return MiuixCard(
       key: rowKey,
-      cornerRadius: 16,
+      cornerRadius: AppRadii.of(context).card,
       insideMargin: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       onPressed: onTap,
       child: Row(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import '../../core/time_format.dart';
 import 'innovation_credit_card.dart'
     show kInnovationColor, gradeColor, gradeLabel, statusColor;
@@ -227,7 +228,7 @@ class _ItemList extends StatelessWidget {
     return DecoratedSliver(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       sliver: SliverList.builder(
         itemCount: items.length,
@@ -438,7 +439,7 @@ class _Card extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       clipBehavior: Clip.antiAlias,
       child: child,

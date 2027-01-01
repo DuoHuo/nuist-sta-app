@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'electricity_analytics.dart';
 import 'electricity_controller.dart';
 import 'electricity_format.dart';
@@ -286,7 +287,7 @@ class _KpiTile extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -405,7 +406,7 @@ class _HistoryTableCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

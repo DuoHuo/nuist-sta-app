@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_manifest.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'bulletin_controller.dart';
 import 'bulletin_models.dart';
 
@@ -115,7 +116,7 @@ class _BulletinHomeCardState extends State<BulletinHomeCard>
         final enabled = controller.subscription.enabled;
         final feed = controller.feed;
         final hideFeed = enabled && controller.feedUnavailable;
-        final radius = BorderRadius.circular(12);
+        final radius = BorderRadius.circular(AppRadii.of(context).card);
 
         if (compact) {
           return _CompactBulletinCard(
@@ -236,7 +237,7 @@ class _CompactBulletinCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final textScaler = MediaQuery.textScalerOf(context);
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppRadii.of(context).card);
     final visibleFeed = hideFeed ? const <Bulletin>[] : feed;
     final silentEmpty =
         visibleFeed.isEmpty && (hideFeed || (enabled && loading));

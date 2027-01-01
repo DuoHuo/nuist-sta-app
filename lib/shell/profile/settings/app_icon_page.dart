@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../../core/navigation/app_page.dart';
 import '../../../core/app_snack_bar.dart';
 import '../../../core/colors.dart';
+import '../../../core/radii.dart';
 import '../../../core/ui/miuix_dialog.dart';
 import 'app_icon_controller.dart';
 import 'app_icon_crop_page.dart';
@@ -497,7 +498,7 @@ class _CustomSection extends StatelessWidget {
     };
     return Material(
       color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),

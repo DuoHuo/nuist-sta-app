@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 
 /// 地图小程序的界面配色，全部由 [AppPalette] 派生，随系统明暗切换。
 ///
@@ -87,20 +88,21 @@ class MapSurface extends StatelessWidget {
   const MapSurface({
     super.key,
     required this.child,
-    this.radius = 20,
+    this.radius,
     this.padding = EdgeInsets.zero,
   });
   final Widget child;
-  final double radius;
+  final double? radius;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final colors = MapPalette.of(context);
+    final r = radius ?? AppRadii.of(context).card;
     return Container(
       decoration: BoxDecoration(
         color: colors.panel.withValues(alpha: .97),
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(r),
         // 深色下面板压在浅色底图上，用细描边代替浅色下的白边勾出轮廓。
         border: Border.all(
           color: colors.isDark
@@ -116,7 +118,7 @@ class MapSurface extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(r),
         child: Material(
           color: Colors.transparent,
           child: Padding(padding: padding, child: child),

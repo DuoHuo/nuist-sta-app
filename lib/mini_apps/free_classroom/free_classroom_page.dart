@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'free_classroom_controller.dart';
 import 'free_classroom_models.dart';
 import 'free_classroom_sheets.dart';
@@ -651,7 +652,9 @@ class _PeriodHeader extends StatelessWidget {
           color: palette.surface,
           borderRadius: pinned
               ? BorderRadius.zero
-              : const BorderRadius.vertical(top: Radius.circular(12)),
+              : BorderRadius.vertical(
+                  top: Radius.circular(AppRadii.of(context).card),
+                ),
           // 投影是半透明纯黑，深色下压在暗底上几乎看不见，但也不会发白，
           // 不随主题改。
           boxShadow: pinned
@@ -927,7 +930,9 @@ class _ListShell extends StatelessWidget {
       child: Material(
         color: AppPalette.of(context).surface,
         borderRadius: isLast
-            ? const BorderRadius.vertical(bottom: Radius.circular(12))
+            ? BorderRadius.vertical(
+                bottom: Radius.circular(AppRadii.of(context).card),
+              )
             : BorderRadius.zero,
         clipBehavior: isLast ? Clip.antiAlias : Clip.none,
         child: child,

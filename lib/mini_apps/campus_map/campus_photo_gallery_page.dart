@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/navigation/app_page.dart';
 import '../../core/logging/app_log.dart';
+import '../../core/radii.dart';
 import 'campus_map_photos.dart';
 import 'campus_map_source.dart';
 import 'campus_map_widgets.dart';
@@ -513,10 +514,9 @@ class _CampusBuildingPhotosEntryState extends State<CampusBuildingPhotosEntry> {
   }
 
   Widget _card(BuildContext context) => MapSurface(
-    radius: 18,
     child: InkWell(
       onTap: _photos.isEmpty ? null : _open,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
         child: Column(

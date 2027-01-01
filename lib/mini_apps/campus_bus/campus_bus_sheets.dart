@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import 'campus_bus_fonts.dart';
 import 'campus_bus_route_data.dart';
@@ -165,7 +166,7 @@ class _VehicleOfflineView extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
           decoration: BoxDecoration(
             color: _cardBackgroundColor(palette),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppRadii.of(context).card),
             border: Border.all(color: palette.divider),
           ),
           child: Column(
@@ -207,6 +208,7 @@ class _VehicleOnlineView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final cardRadius = BorderRadius.circular(AppRadii.of(context).card);
     final mtr = CampusBusMtrPalette.of(context);
     final ringColor = mtr.directionColorFor(vehicle.direction);
     final ringTextColor = _readableDirectionTextColor(
@@ -284,7 +286,7 @@ class _VehicleOnlineView extends StatelessWidget {
               color: palette.accent.withValues(
                 alpha: palette.isDark ? 0.14 : 0.08,
               ),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: cardRadius,
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -320,7 +322,7 @@ class _VehicleOnlineView extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             color: _cardBackgroundColor(palette),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: cardRadius,
             border: Border.all(color: palette.divider),
           ),
           child: Row(
@@ -404,7 +406,7 @@ class _VehicleOnlineView extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
             decoration: BoxDecoration(
               color: _cardBackgroundColor(palette),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: cardRadius,
               border: Border.all(color: palette.divider),
             ),
             child: Row(
@@ -456,7 +458,7 @@ class _VehicleSpeedCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: _cardBackgroundColor(palette),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         border: Border.all(color: palette.divider),
       ),
       child: Column(
@@ -526,7 +528,7 @@ class _VehicleLineCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: _cardBackgroundColor(palette),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         border: Border.all(color: palette.divider),
       ),
       child: Column(
@@ -731,7 +733,7 @@ class _UpcomingStationsTimeline extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: _cardBackgroundColor(palette),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         border: Border.all(color: palette.divider),
       ),
       child: Column(
@@ -1050,7 +1052,7 @@ class _DirectionArrivalCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: _cardBackgroundColor(palette),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         border: Border.all(color: palette.divider),
       ),
       clipBehavior: Clip.antiAlias,

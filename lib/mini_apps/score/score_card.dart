@@ -7,6 +7,7 @@ import '../../core/layout/adaptive_card_grid.dart';
 import '../../core/layout/desktop_study_row.dart';
 import '../../core/layout/study_card_density.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import 'score_controller.dart';
 import 'score_models.dart';
@@ -82,16 +83,17 @@ class _ScoreCardState extends State<ScoreCard> {
           body = _ScoreBody(term: latest, summary: summary!);
         }
 
+        final radius = BorderRadius.circular(AppRadii.of(context).card);
         return InkWell(
           onTap: c.portalBound
               ? () => AppNavigation.push(context, '/apps/scores')
               : null,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: radius,
           child: Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
             decoration: BoxDecoration(
               color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: radius,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import 'pu_models.dart';
 import 'pu_theme.dart';
 
@@ -55,7 +56,7 @@ class PuDesktopGridCard extends StatelessWidget {
     return Material(
       color: palette.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         side: BorderSide(color: palette.divider),
       ),
       clipBehavior: Clip.antiAlias,

@@ -7,6 +7,7 @@ import '../../core/layout/adaptive_card_grid.dart';
 import '../../core/layout/desktop_study_row.dart';
 import '../../core/layout/study_card_density.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import 'labor_score_controller.dart';
 import 'labor_score_models.dart';
@@ -91,16 +92,17 @@ class _LaborScoreCardState extends State<LaborScoreCard> {
           body = _ScoreBody(score: score);
         }
 
+        final radius = BorderRadius.circular(AppRadii.of(context).card);
         return InkWell(
           onTap: score == null
               ? null
               : () => AppNavigation.push(context, '/apps/labor-score'),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: radius,
           child: Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 8, 14),
             decoration: BoxDecoration(
               color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: radius,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

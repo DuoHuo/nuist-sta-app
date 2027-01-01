@@ -11,6 +11,7 @@ import '../../../core/colors.dart';
 import '../../../core/layout/centered_content.dart';
 import '../../../core/logging/app_log.dart';
 import '../../../core/navigation/app_navigation.dart';
+import '../../../core/radii.dart';
 import '../../update/update_controller.dart';
 import '../../update/update_dialog.dart';
 import 'contributor_avatar.dart';
@@ -218,7 +219,7 @@ class _AboutPageState extends State<AboutPage> {
               // Material，列表滚动时不重绘，白底停在原处不跟随。
               Material(
                 color: palette.surface,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadii.of(context).card),
                 clipBehavior: Clip.antiAlias,
                 child: ListenableBuilder(
                   listenable: _updates,
@@ -255,7 +256,7 @@ class _AboutPageState extends State<AboutPage> {
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: palette.surface,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -279,7 +280,7 @@ class _AboutPageState extends State<AboutPage> {
             const SizedBox(height: 12),
             Material(
               color: palette.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(AppRadii.of(context).card),
               clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [

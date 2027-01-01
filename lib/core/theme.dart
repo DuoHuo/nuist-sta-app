@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'app_snack_bar.dart';
 import 'colors.dart';
 import 'navigation/app_page_transitions.dart';
+import 'radii.dart';
 
 /// 浅色主题。[predictiveBack]、[transitionDuration] 见 [_buildTheme]。
 ThemeData appLightTheme({
@@ -83,13 +84,21 @@ ThemeData _buildTheme(
       disabledActionTextColor: palette.labelText,
       elevation: 3,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppRadii.snackBar),
         side: BorderSide(color: palette.divider),
       ),
       behavior: SnackBarBehavior.floating,
       insetPadding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
       // 操作始终与正文同一行；正文在按钮左侧自然换行。
       actionOverflowThreshold: 1,
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: palette.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadii.settingsGroupDefault),
+        side: BorderSide(color: palette.divider),
+      ),
     ),
     appBarTheme: AppBarTheme(
       backgroundColor: palette.surface,
@@ -103,6 +112,6 @@ ThemeData _buildTheme(
         fontWeight: FontWeight.w600,
       ),
     ),
-    extensions: <ThemeExtension<dynamic>>[palette],
+    extensions: <ThemeExtension<dynamic>>[palette, AppRadii.defaults],
   );
 }

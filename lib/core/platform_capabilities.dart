@@ -9,6 +9,10 @@ abstract final class PlatformCapabilities {
   /// 当前是否运行在桌面端平台（目前为 Windows）。
   static bool get isDesktop => _windows;
 
+  /// 当前平台是否支持屏幕圆角自适应（仅原生 Android）。
+  static bool get supportsAdaptiveCardRadius =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   static bool get cameraScan => !_windows;
 }
 

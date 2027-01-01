@@ -10,6 +10,7 @@ import '../../core/colors.dart';
 import '../../core/logging/app_log.dart';
 import '../../core/navigation/app_page.dart';
 import '../../core/network/campus_web_vpn.dart';
+import '../../core/radii.dart';
 import '../../core/windows_webview.dart';
 import 'bulletin_api.dart';
 import 'bulletin_attachment_preview_dialog.dart';
@@ -341,7 +342,7 @@ class _BulletinDetailPageState extends State<BulletinDetailPage> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

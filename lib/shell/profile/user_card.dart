@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 
 /// 「我的」页顶部的统一门户绑定状态卡片。不展示姓名，学号只展示脱敏后的。
 class PortalStatusCard extends StatelessWidget {
@@ -36,7 +37,7 @@ class PortalStatusCard extends StatelessWidget {
     // Material 画底色并按圆角裁剪，水波纹才看得见且不溢出圆角。
     return Material(
       color: palette.surface,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,

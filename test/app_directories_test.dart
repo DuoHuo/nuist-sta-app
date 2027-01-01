@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nuist_sta_app/core/adaptive_card_radius_setting.dart';
 import 'package:nuist_sta_app/core/app_directories.dart';
 import 'package:nuist_sta_app/core/logging/app_log.dart';
 import 'package:nuist_sta_app/core/predictive_back_setting.dart';
 import 'package:nuist_sta_app/core/privacy/privacy_consent.dart';
 import 'package:nuist_sta_app/core/theme_mode.dart';
 import 'package:nuist_sta_app/core/weather/weather_setting.dart';
+import 'package:nuist_sta_app/main.dart' show preloadBeforeFirstFrame;
 import 'package:nuist_sta_app/mini_apps/academic/academic_store.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_detail_store.dart';
 import 'package:nuist_sta_app/mini_apps/bulletin/bulletin_store.dart';
@@ -547,34 +550,67 @@ void main() {
       expect(calls.where((m) => m == 'getTemporaryDirectory'), hasLength(1));
     });
 
+    test('首帧预加载在 Windows 跳过圆角设置，在 Android 仅加载一次', () async {
+      final original = debugDefaultTargetPlatformOverride;
+      addTearDown(() => debugDefaultTargetPlatformOverride = original);
+      var calls = 0;
+      Future<void> skip() async {}
+      Future<void> preload() => preloadBeforeFirstFrame(
+        loadThemeMode: skip,
+        loadPredictiveBack: skip,
+        loadBackAnimationSpeed: skip,
+        loadAdaptiveCardRadius: () async {
+          calls++;
+        },
+        loadPrivacyConsent: skip,
+        initializeSystemBars: skip,
+      );
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await preload();
+      expect(calls, 0);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await preload();
+      expect(calls, 1);
+    });
+
     test('启动小配置冷启动无目录不创建目录，落盘自动建目录并兼容旧单文件读回', () async {
       final supportRoot = Directory('${rootTemp.path}/fresh_support');
       final settingsDir = Directory('${supportRoot.path}/settings');
+      final adaptive = AppAdaptiveCardRadius.instance;
+      final radiusFile = File('${settingsDir.path}/adaptive_card_radius');
       AppDirectories.overrideForTesting(
         applicationSupport: () async => supportRoot,
       );
       AppThemeMode.instance.resetForTest();
       AppPredictiveBack.instance.resetForTest();
       AppBackAnimationSpeed.instance.resetForTest();
+      adaptive.resetForTest();
       AppHomeWeatherBanner.instance.resetForTest();
       addTearDown(() {
         AppThemeMode.instance.resetForTest();
         AppPredictiveBack.instance.resetForTest();
         AppBackAnimationSpeed.instance.resetForTest();
+        adaptive.resetForTest();
         AppHomeWeatherBanner.instance.resetForTest();
       });
 
       final consent = PrivacyConsent();
+      final firstLoad = adaptive.load();
+      expect(adaptive.load(), same(firstLoad));
       await Future.wait([
         AppThemeMode.instance.load(),
         AppPredictiveBack.instance.load(),
         AppBackAnimationSpeed.instance.load(),
+        firstLoad,
         AppHomeWeatherBanner.instance.load(),
         consent.load(),
       ]);
       expect(AppThemeMode.instance.value, ThemeMode.system);
       expect(AppPredictiveBack.instance.value, isTrue);
       expect(AppBackAnimationSpeed.instance.value, BackAnimationSpeed.graceful);
+      expect(adaptive.value, isTrue);
+      await adaptive.set(true);
       expect(AppHomeWeatherBanner.instance.value, isTrue);
       expect(consent.value, PrivacyDecision.undecided);
       expect(settingsDir.existsSync(), isFalse);
@@ -583,26 +619,31 @@ void main() {
         AppThemeMode.instance.set(ThemeMode.dark),
         AppPredictiveBack.instance.set(false),
         AppBackAnimationSpeed.instance.set(BackAnimationSpeed.swift),
+        adaptive.set(false),
         AppHomeWeatherBanner.instance.set(false),
         consent.set(PrivacyDecision.accepted),
       ]);
       expect(settingsDir.existsSync(), isTrue);
+      expect(radiusFile.readAsStringSync(), 'off');
 
       AppThemeMode.instance.resetForTest();
       AppPredictiveBack.instance.resetForTest();
       AppBackAnimationSpeed.instance.resetForTest();
+      adaptive.resetForTest();
       AppHomeWeatherBanner.instance.resetForTest();
       final reloadedConsent = PrivacyConsent();
       await Future.wait([
         AppThemeMode.instance.load(),
         AppPredictiveBack.instance.load(),
         AppBackAnimationSpeed.instance.load(),
+        adaptive.load(),
         AppHomeWeatherBanner.instance.load(),
         reloadedConsent.load(),
       ]);
       expect(AppThemeMode.instance.value, ThemeMode.dark);
       expect(AppPredictiveBack.instance.value, isFalse);
       expect(AppBackAnimationSpeed.instance.value, BackAnimationSpeed.swift);
+      expect(adaptive.value, isFalse);
       expect(AppHomeWeatherBanner.instance.value, isFalse);
       expect(reloadedConsent.value, PrivacyDecision.accepted);
 
@@ -619,20 +660,29 @@ void main() {
       AppThemeMode.instance.resetForTest();
       AppPredictiveBack.instance.resetForTest();
       AppBackAnimationSpeed.instance.resetForTest();
+      adaptive.resetForTest();
       AppHomeWeatherBanner.instance.resetForTest();
       final legacyConsent = PrivacyConsent();
       await Future.wait([
         AppThemeMode.instance.load(),
         AppPredictiveBack.instance.load(),
         AppBackAnimationSpeed.instance.load(),
+        adaptive.load(),
         AppHomeWeatherBanner.instance.load(),
         legacyConsent.load(),
       ]);
       expect(AppThemeMode.instance.value, ThemeMode.light);
       expect(AppPredictiveBack.instance.value, isTrue);
       expect(AppBackAnimationSpeed.instance.value, BackAnimationSpeed.balanced);
+      expect(adaptive.value, isFalse);
       expect(AppHomeWeatherBanner.instance.value, isTrue);
       expect(legacyConsent.value, PrivacyDecision.declined);
+
+      await adaptive.set(true);
+      expect(radiusFile.readAsStringSync(), 'on');
+      adaptive.resetForTest(enabled: false);
+      await adaptive.load();
+      expect(adaptive.value, isTrue);
     });
   });
 }

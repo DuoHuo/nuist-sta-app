@@ -6,6 +6,7 @@ import '../../core/colors.dart';
 import '../../core/layout/adaptive_card_grid.dart';
 import '../../core/layout/study_card_density.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import 'academic_controller.dart';
 import 'academic_models.dart';
@@ -90,7 +91,7 @@ class _AcademicSummaryCardState extends State<AcademicSummaryCard> {
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 16),
           decoration: BoxDecoration(
             color: palette.surface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadii.of(context).card),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

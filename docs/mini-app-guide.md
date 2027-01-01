@@ -127,6 +127,14 @@ const demoWebManifest = AppManifest(
 
 `order` 越小越靠前，同值按 `id` 排序；`group`（`StudyCardGroup.header` / `academicSummary` / `standard`）用于声明语义分组，供桌面壳按分组组合卡片而无需硬编码模块 ID。卡片内部通过 `StudyCardDensityScope.isCompact(context)` 读取壳注入的紧凑密度，不直接判断平台或窗口状态。卡片挂载时自行调用 Controller 的 `ensureStarted()`。
 
+### 卡片圆角
+
+在 `build` 里用 `final radii = AppRadii.of(context);` 读取 `core/` 提供的圆角。普通卡片用 `radii.card`，设置分组容器用 `radii.settingsGroup`。保留组件原有的边框和裁剪形状，只替换圆角数值的来源。
+
+普通卡片（含 `AppNoticeBanner` 顶部横幅、阳光跑总览大卡）默认用 `12dp`，所有设置分组默认用 `16dp`。Windows 始终使用默认值，不做屏幕圆角自适应。仅当 Android 开启自适应且读到有限正值时，两者才统一取 `r`。固定语义常量仅有 `AppRadii.dialog` 和 `AppRadii.snackBar`，详见[全局卡片圆角与屏幕自适应](architecture.md#全局卡片圆角与屏幕自适应)。
+
+禁止硬编码圆角、在小程序内读取 `MediaQuery.displayCornerRadiiOf(context)`，或按平台、窗口宽度自行切换圆角。特殊设计须先与调用者明确确认，仅在指定范围内自行管理圆角。使用 AI 辅助开发时，须遵守 [AGENTS.md](../AGENTS.md) 的圆角确认规则。
+
 ### 接入刷新
 
 - 首页卡片注册 `AppManifest.onHomeRefresh`，学习页卡片注册 `StudyCardContribution.onRefresh`。回调要等实际刷新结束，卡片和 Controller 都不要在回调里弹提示。壳并发执行各回调，整批结束后由发起页按[刷新与结果提示](architecture.md#刷新与结果提示)统一反馈。单项失败时会用 manifest 的 `label`，例如「第二课堂 PU 更新失败」。
@@ -165,5 +173,6 @@ final response = await PortalSession.instance.request(
 - [ ] 页面内跳转用 `AppNavigation.push(context, '/apps/<id>')`
 - [ ] Store 读写都有 `try/catch` 兜底
 - [ ] 取色使用 `AppPalette.of(context)`，适配深浅色模式
+- [ ] 普通卡片与设置分组使用 `AppRadii.of(context)` 的 `card` 和 `settingsGroup`，未硬编码或自行判断屏幕圆角
 - [ ] 所有 WebView 页面按原样提供，未注入 CSS 或脚本改写网页样式与 DOM
 - [ ] 解析和业务逻辑已补单元测试

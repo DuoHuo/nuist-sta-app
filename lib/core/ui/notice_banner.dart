@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../colors.dart';
+import '../radii.dart';
 
 /// 通用弱提醒提示条：供应用公告、版本更新与气象预警等共用。
 ///
@@ -54,7 +55,7 @@ class AppNoticeBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       side: borderColor == null
           ? BorderSide.none
           : BorderSide(color: borderColor!),

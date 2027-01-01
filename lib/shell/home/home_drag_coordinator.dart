@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/colors.dart';
 import '../../core/home/home_card_layout_store.dart';
+import '../../core/radii.dart';
 
 /// 拖拽实体类型。
 enum HomeDragKind {
@@ -664,7 +665,9 @@ class _HomeDragOverlayState extends State<_HomeDragOverlay>
               child: DecoratedBox(
                 decoration: widget.rounded
                     ? BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(
+                          AppRadii.of(context).card,
+                        ),
                         border: isDark
                             ? Border.all(
                                 color: Colors.white.withValues(

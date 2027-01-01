@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/navigation/app_navigation.dart';
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import '../../core/time_format.dart';
 import 'labor_score_card.dart' show kLaborColor;
 import 'labor_score_controller.dart';
@@ -464,7 +465,7 @@ class _Card extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
       ),
       clipBehavior: Clip.antiAlias,
       child: child,

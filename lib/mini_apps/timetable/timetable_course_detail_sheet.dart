@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/app_snack_bar.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/ui/app_bottom_sheet.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_change_format.dart';
@@ -95,6 +96,7 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
     final course = cell.course;
     final slot = cell.slot;
     final colors = TimetableTheme.colorsOf(context);
+    final cardRadius = BorderRadius.circular(AppRadii.of(context).card);
     final slotIndex = _slotIndexOf(course, slot);
     final overrideInfo = slotIndex < 0
         ? null
@@ -313,7 +315,7 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
                 Container(
                   decoration: BoxDecoration(
                     color: colors.pageBg,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: cardRadius,
                   ),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -358,7 +360,7 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
                   Container(
                     decoration: BoxDecoration(
                       color: colors.pageBg,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: cardRadius,
                     ),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -382,7 +384,7 @@ class _CourseDetailSheetState extends State<CourseDetailSheet> {
                 const SizedBox(height: 10),
                 Material(
                   color: colors.pageBg,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: cardRadius,
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     key: const Key('course_detail_note'),

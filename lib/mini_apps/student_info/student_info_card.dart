@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../core/colors.dart';
 import '../../core/layout/study_card_density.dart';
 import '../../core/navigation/app_navigation.dart';
+import '../../core/radii.dart';
 import '../../core/refresh/refresh_feedback.dart';
 import '../../core/time_format.dart';
 import 'student_info_controller.dart';
@@ -89,7 +90,7 @@ class _StudentInfoCardState extends State<StudentInfoCard> {
           decoration: BoxDecoration(
             color: palette.surface,
             border: compact ? Border.all(color: palette.divider) : null,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadii.of(context).card),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,7 +223,7 @@ class _DesktopSemester extends StatelessWidget {
             Color.alphaBlend(p.accent.withValues(alpha: 0.10), p.surface),
           ],
         ),
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(AppRadii.of(context).card),
         border: Border.all(color: p.divider),
       ),
       child: Column(

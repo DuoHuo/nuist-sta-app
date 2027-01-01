@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
 
 import '../../core/colors.dart';
+import '../../core/radii.dart';
 import '../../core/ui/miuix_dialog.dart';
 import 'timetable_controller.dart';
 import 'timetable_exam_list_card.dart';
@@ -198,17 +199,16 @@ class _ExamSettingsCard extends StatelessWidget {
 
   final List<Widget> children;
 
-  static const _radius = MiuixCardDefaults.cornerRadius;
-
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette.of(context);
+    final radius = AppRadii.of(context).settingsGroup;
     return ClipPath(
-      clipper: const ShapeBorderClipper(
-        shape: MiuixSquircleBorder(cornerRadius: _radius),
+      clipper: ShapeBorderClipper(
+        shape: MiuixSquircleBorder(cornerRadius: radius),
       ),
       child: MiuixCard(
-        cornerRadius: _radius,
+        cornerRadius: radius,
         colors: MiuixCardColors(
           color: palette.surface,
           contentColor: palette.titleText,
