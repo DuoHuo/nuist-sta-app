@@ -575,8 +575,13 @@ void main() {
       );
       expect(appRegistry.homeGridApps.last.id, 'campus-bus');
       expect(appRegistry.byId.containsKey('student-info'), isFalse);
-      expect(appRegistry.byId.containsKey('academic'), isFalse);
-      for (final id in ['scores', 'innovation-credit', 'labor-score', 'pu']) {
+      for (final id in [
+        'academic',
+        'scores',
+        'innovation-credit',
+        'labor-score',
+        'pu',
+      ]) {
         expect(appRegistry.byId[id]?.hasEntry, isTrue);
       }
     });
